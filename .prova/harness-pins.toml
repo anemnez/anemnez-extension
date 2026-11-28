@@ -5,7 +5,7 @@
 
 [hydramq-family]
 repo = "anemnez/hydramq"
-rev = "17ff0fd8fe2b"
+rev = "1c606e62360f"
 why = "hydramq-events and its leaves, the log face -serve serves (Events, Watch) and the SDK's replica plane resolves beside it: one copy across the extension, the SDK and hydramq"
 owner = "M"
 
