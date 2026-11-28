@@ -9,6 +9,7 @@ use std::time::Duration;
 use anemnez_clock::Clock;
 use anemnez_extension::describe::{CallReply, CallRequest, WatchFrame, WatchRequest};
 use anemnez_extension::refusal::{END_METADATA_KEY, EVENTS_CALL_UNSERVED, WATCH_RENEW, WATCH_UNSERVED};
+use anemnez_extension::teaching::{InDetails, Outcome, Recovery, teaching_in};
 use hydramq_events::EventsError;
 use hydramq_events::wire::Pulled;
 use prost::Message;
@@ -97,9 +98,9 @@ impl hydramq_events::wire::AsyncFrames for EventsFrames {
             // The product ended the watch at its token's life, typed by its trailer (never its message): the Watcher
             // answers Read::Renew, and the consumer re-opens from where it reached (A m/25222).
             Ok(Err(status)) if renews(&status) => Ok(Pulled::Renew),
-            Ok(Err(status)) => {
-                Err(EventsError::Unclear(format!("Events/Watch: {}: {}", status.code(), status.message())))
-            }
+            Ok(Err(status)) => Err(busy(&status).unwrap_or_else(|| {
+                EventsError::Unclear(format!("Events/Watch: {}: {}", status.code(), status.message()))
+            })),
         }
     }
 }
@@ -112,9 +113,26 @@ pub fn renews(status: &tonic::Status) -> bool {
     status.metadata().get(END_METADATA_KEY).and_then(|v| v.to_str().ok()) == Some(WATCH_RENEW)
 }
 
+/// A product's "the same call, later": its status's teaching is `Failed(Later { after_ms })`, the SDK's one typed
+/// busy form (the face's `unread`, a product's own shed). That is [`EventsError::Busy`] with its wait, read by value
+/// from the status's details and never off its code or words, so the follower's kernel owns the backoff (D m/49764,
+/// rule 1). Every other status, an unreadable teaching included, is not busy, and its caller keeps it Unclear (rule 5).
+fn busy(status: &tonic::Status) -> Option<EventsError> {
+    let InDetails::Taught(teaching) = teaching_in(status.details()) else { return None };
+    match teaching.outcome {
+        Outcome::Failed(Recovery::Later { after_ms }) => {
+            Some(EventsError::Busy { retry_after: Some(Duration::from_millis(after_ms)) })
+        }
+        _ => None,
+    }
+}
+
 /// A product that does not serve the face's method (an older producer, or a Journal) answers
 /// `Unimplemented`: a known answer, so it is refused by `name`, typed, never Unclear; anything else is.
 fn refused_or_unclear(method: &str, name: &str, status: &tonic::Status) -> EventsError {
+    if let Some(busy) = busy(status) {
+        return busy;
+    }
     if status.code() == tonic::Code::Unimplemented {
         return EventsError::Refused(hydramq_events::Refused::ByProducer {
             why: format!("{name}: {method} is not served here: {}", status.message()),

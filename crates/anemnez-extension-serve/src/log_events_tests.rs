@@ -292,6 +292,7 @@ async fn watches_past_the_cap_are_refused_and_none_starved() {
     let busy = face.watch(watch(10)).await.err().expect("refused");
     assert_eq!(busy.code(), tonic::Code::ResourceExhausted);
     assert!(busy.message().starts_with("events-watch-busy"), "{}", busy.message());
+    taught_busy(&busy);
 
     f.publish(1);
     for stream in [&mut a, &mut b] {
@@ -448,6 +449,7 @@ async fn calls_past_the_cap_are_refused_at_once() {
     let busy = second.expect("refused at once, never waiting").expect_err("refused");
     assert_eq!(busy.code(), tonic::Code::ResourceExhausted);
     assert!(busy.message().starts_with("events-call-busy"), "{}", busy.message());
+    taught_busy(&busy);
     assert!(held_ended, "the held call ends at its bound");
     assert_eq!(still_counted, 1, "a read past its bound counts until its thread ends");
     let freed = anemnez_clock::Clock::system()
@@ -647,6 +649,7 @@ async fn a_log_opened_per_read_serves_call_once_per_call_and_says_busy() {
     let busy = face.call(read()).await.expect_err("its writer holds it");
     assert_eq!(busy.code(), tonic::Code::ResourceExhausted);
     assert!(busy.message().starts_with("events-call-busy: the log's writer holds it"), "{}", busy.message());
+    taught_busy(&busy);
     assert_eq!(per_read.opens.load(Ordering::SeqCst), 2, "nothing read while busy");
 
     per_read.busy.store(false, Ordering::SeqCst);
@@ -893,6 +896,7 @@ async fn a_scan_refused_busy_mid_read_names_where_to_read_on() {
     let told = face.events(tonic::Request::new(request)).await.map(|_| ()).expect_err("busy");
     let last = hydramq_events::wire::WATCH_MAX - 1;
     assert_eq!(told.code(), tonic::Code::ResourceExhausted);
+    taught_busy(&told);
     assert!(
         told.message().starts_with("events-call-busy: ")
             && told.message().ends_with(&format!("read on from after = \"{LOG}:{last}\"")),
@@ -992,5 +996,16 @@ fn a_far_caller_reads_only_as_a_house_product_and_every_local_role_reads() {
             Ok(()),
             "{any:?}: a proven house principal reads, whatever its role"
         );
+    }
+}
+
+/// D m/49764: a busy refusal carries its teaching, the same call after BUSY_AFTER, so a client reads it busy by value.
+/// Red when a busy site answers a bare status, or the read-on rebuild drops the details.
+fn taught_busy(status: &tonic::Status) {
+    use anemnez_extension::teaching::{InDetails, Outcome, Recovery, teaching_in};
+    let after_ms = u64::try_from(crate::log_events::BUSY_AFTER.as_millis()).unwrap();
+    match teaching_in(status.details()) {
+        InDetails::Taught(t) => assert_eq!(t.outcome, Outcome::Failed(Recovery::Later { after_ms }), "{status:?}"),
+        other => panic!("a busy refusal carries its teaching: {other:?} in {status:?}"),
     }
 }
