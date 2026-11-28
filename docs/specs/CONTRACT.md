@@ -166,6 +166,13 @@ didn't answer, `events-call-unanswered` for the read. A watch's open is authoriz
 a blocking thread until it ends, even past its bound, so a face holds at most `CALLS_MAX` reads (the product may set
 another), and the next call is refused `events-call-busy` at once (D m/20673).
 
+<!-- claim: busy-is-typed-by-its-teaching -->
+**Busy is typed by its teaching, never its words** (D m/49764). Every busy refusal (`events-call-busy`, the read-on
+form included, and `events-watch-busy`) answers RESOURCE_EXHAUSTED with its teaching, `Failed(Later { after_ms })`,
+the same call after `BUSY_AFTER`. The client reads that teaching by value as `EventsError::Busy { retry_after }`, on a
+call and on a watch alike, so a follower's kernel owns the backoff. Any other status, an unreadable teaching or a
+message that says "busy" included, stays `Unclear` (rule 5).
+
 <!-- claim: a-followed-log-wakes-its-watch-as-its-file-moves -->
 **A followed log wakes its Watch as its file moves** (D m/32441, L m/32438). `Changes::follow(path, beat)` bumps a
 per-read log's changes whenever the file at `path` may hold something new: it's written or extended, it's replaced (a

@@ -63,6 +63,22 @@ pub const AUTHORIZE_WITHIN: Duration = Duration::from_secs(50);
 /// The frames a watch thread may read ahead of its consumer.
 pub const WATCH_BUFFER: usize = 4;
 
+/// The wait a busy refusal asks for before the same call (D m/49764): a read's or a watch's place frees as one ends,
+/// so a second is a fair first wait, and a follower's kernel backs off from it.
+pub const BUSY_AFTER: Duration = Duration::from_secs(1);
+
+/// A busy refusal (`events-call-busy`, `events-watch-busy`), as gRPC answers it: RESOURCE_EXHAUSTED, the house-form
+/// message `said`, and its teaching, the same call after [`BUSY_AFTER`] (`Failed(Later)`). A client reads that as busy
+/// by value, never off the code or the words (D m/49764).
+fn busy(code: &str, said: String) -> tonic::Status {
+    use anemnez_extension::teaching::{Recovery, Teaching, Whose, status_details};
+    let after_ms = u64::try_from(BUSY_AFTER.as_millis()).unwrap_or(u64::MAX);
+    let expected = format!("the same call again, after {BUSY_AFTER:?}");
+    let teaching = Teaching::failed(code, expected, Recovery::Later { after_ms }, Whose::Caller);
+    let details = status_details(tonic::Code::ResourceExhausted as i32, &said, &teaching);
+    tonic::Status::with_details(tonic::Code::ResourceExhausted, said, bytes::Bytes::from(details))
+}
+
 /// Which of the log face's methods is asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
@@ -666,11 +682,12 @@ impl LogEvents {
         deadline: Mono,
     ) -> Result<(Vec<u8>, crate::replica::Seen), tonic::Status> {
         let slot = Slot::take(&self.reading, self.calls_max, &self.closed).ok_or_else(|| {
-            tonic::Status::resource_exhausted(format!(
+            let said = format!(
                 "{}: this product holds {} reads, the most it may; retry",
                 refusal::EVENTS_CALL_BUSY,
                 self.calls_max
-            ))
+            );
+            busy(refusal::EVENTS_CALL_BUSY, said)
         })?;
         let log = self.log.clone();
         // The read's bound is an instant, never a span measured again at registration: what the call's one deadline
@@ -702,10 +719,10 @@ impl LogEvents {
             }
             Ok(Ok(Ok(Some((reply, seen))))) => Ok((reply, seen)),
             Ok(Ok(Ok(None))) => Err(tonic::Status::internal("the log was opened and its read never ran")),
-            Ok(Ok(Err(Unopened::Busy(why)))) => Err(tonic::Status::resource_exhausted(format!(
-                "{}: the log's writer holds it ({why}); retry",
-                refusal::EVENTS_CALL_BUSY
-            ))),
+            Ok(Ok(Err(Unopened::Busy(why)))) => Err(busy(
+                refusal::EVENTS_CALL_BUSY,
+                format!("{}: the log's writer holds it ({why}); retry", refusal::EVENTS_CALL_BUSY),
+            )),
             Ok(Ok(Err(Unopened::Unreadable(why)))) => Err(tonic::Status::failed_precondition(format!(
                 "{}: {why}; a retry won't read it",
                 refusal::EVENTS_LOG_UNREADABLE
@@ -948,11 +965,11 @@ impl pb::events_server::Events for LogEvents {
                     return Err(read_on(&scanned));
                 }
                 // Busy keeps its own name, retryable, and says where to read on too (D m/40700).
-                Err(busy) if scanned.is_some() && busy.message().starts_with(refusal::EVENTS_CALL_BUSY) => {
+                Err(held) if scanned.is_some() && held.message().starts_with(refusal::EVENTS_CALL_BUSY) => {
                     let on = scanned.as_ref().map(log_cursor).unwrap_or_default();
-                    return Err(tonic::Status::new(
-                        busy.code(),
-                        format!("{}; read on from after = {on:?}", busy.message()),
+                    return Err(busy(
+                        refusal::EVENTS_CALL_BUSY,
+                        format!("{}; read on from after = {on:?}", held.message()),
                     ));
                 }
                 read => read?,
@@ -1027,11 +1044,12 @@ impl pb::events_server::Events for LogEvents {
         // Read the request before taking a thread for it.
         wire::watch(&log, &bytes).map_err(|e| tonic::Status::invalid_argument(e.to_string()))?;
         let slot = self.take_slot().ok_or_else(|| {
-            tonic::Status::resource_exhausted(format!(
+            let said = format!(
                 "{}: this product holds {} watches, the most it may; retry, or read with Events/Call",
                 refusal::EVENTS_WATCH_BUSY,
                 self.watches_max
-            ))
+            );
+            busy(refusal::EVENTS_WATCH_BUSY, said)
         })?;
         let (tx, frames) = tokio::sync::mpsc::channel(WATCH_BUFFER);
         let (said, stopper) = tokio::sync::oneshot::channel::<Stopper>();
@@ -1055,7 +1073,7 @@ impl pb::events_server::Events for LogEvents {
                     }
                 }
             })
-            .map_err(|e| tonic::Status::resource_exhausted(format!("{}: {e}", refusal::EVENTS_WATCH_BUSY)))?;
+            .map_err(|e| busy(refusal::EVENTS_WATCH_BUSY, format!("{}: {e}", refusal::EVENTS_WATCH_BUSY)))?;
         let stopper = stopper
             .await
             .map_err(|_| tonic::Status::internal("the watch ended before it began: its request didn't read"))?;

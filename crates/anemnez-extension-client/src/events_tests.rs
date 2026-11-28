@@ -346,3 +346,69 @@ async fn a_stream_that_breaks_mid_page_is_said_broken_never_ended() {
         }
     );
 }
+
+/// A status as a product answers one, carrying `teaching` in its details, or none.
+fn status_with(
+    code: tonic::Code,
+    message: &str,
+    teaching: Option<&anemnez_extension::teaching::Teaching>,
+) -> tonic::Status {
+    match teaching {
+        None => tonic::Status::new(code, message),
+        Some(t) => {
+            let details = anemnez_extension::teaching::status_details(code as i32, message, t);
+            tonic::Status::with_details(code, message, bytes::Bytes::from(details))
+        }
+    }
+}
+
+/// D m/49764 (step 2, ergon:M/busy-typed-client): a product's "the same call, later" (its teaching's
+/// Failed(Later { after_ms })) is EventsError::Busy with that wait, on a call and on a watch alike, read from the
+/// details by value. Red when it stays Unclear, or when the wait is dropped.
+#[test]
+fn a_product_asking_to_be_asked_later_is_busy_with_its_wait() {
+    use anemnez_extension::teaching::{Recovery, Teaching, Whose};
+    let later = Teaching::failed("shed", "ask again later", Recovery::Later { after_ms: 250 }, Whose::Operator);
+    let status = status_with(tonic::Code::Unavailable, "shed: this product is busy", Some(&later));
+    let busy = hydramq_events::EventsError::Busy { retry_after: Some(Duration::from_millis(250)) };
+    assert_eq!(super::refused_or_unclear("Events/Call", "unserved", &status), busy, "on a call");
+    assert_eq!(super::busy(&status), Some(busy), "on a watch");
+    assert_eq!(
+        super::busy(&anemnez_extension_serve::digest::unread())
+            .map(|e| matches!(e, hydramq_events::EventsError::Busy { retry_after: Some(_) })),
+        Some(true),
+        "the face's own unread"
+    );
+}
+
+/// D m/49764, rule 5: only that teaching is busy. A refusal, a retry by class, an unclear teaching, an unreadable
+/// one, and a status with no teaching (whatever its code or words, "busy" among them) stay Unclear. Red when Busy is
+/// read off a code or the message.
+#[test]
+fn busy_is_read_by_value_never_off_a_code_or_words() {
+    use anemnez_extension::teaching::{Recovery, RetryClass, Teaching, Whose};
+    let not_busy = [
+        Teaching::refused("bad", "a good one", RetryClass::Scoped, Whose::Caller),
+        Teaching::failed("flaky", "again", Recovery::Retry(RetryClass::Blanket), Whose::Operator),
+        Teaching::unclear("unanswered", "read it back", Whose::Operator),
+    ];
+    let mut statuses: Vec<tonic::Status> =
+        not_busy.iter().map(|t| status_with(tonic::Code::Unavailable, "busy: ask again later", Some(t))).collect();
+    statuses.push(status_with(tonic::Code::ResourceExhausted, "busy: ask again later", None));
+    statuses.push(status_with(tonic::Code::Unavailable, "busy", None));
+    statuses.push(tonic::Status::with_details(
+        tonic::Code::Unavailable,
+        "busy",
+        bytes::Bytes::from_static(b"\xff\xff"),
+    ));
+    for status in &statuses {
+        assert_eq!(super::busy(status), None, "{status:?}");
+        assert!(
+            matches!(
+                super::refused_or_unclear("Events/Call", "unserved", status),
+                hydramq_events::EventsError::Unclear(_)
+            ),
+            "{status:?}"
+        );
+    }
+}
