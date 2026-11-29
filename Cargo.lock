@@ -22,7 +22,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-extension"
-version = "0.10.83"
+version = "0.10.84"
 dependencies = [
  "anemnez-trust",
  "base64",
@@ -34,11 +34,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
 ]
 
 [[package]]
 name = "anemnez-extension-client"
-version = "0.10.83"
+version = "0.10.84"
 dependencies = [
  "anemnez-clock",
  "anemnez-extension",
@@ -60,7 +61,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-extension-fixture"
-version = "0.10.83"
+version = "0.10.84"
 dependencies = [
  "anemnez-clock",
  "anemnez-extension",
@@ -78,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-extension-serve"
-version = "0.10.83"
+version = "0.10.84"
 dependencies = [
  "anemnez-clock",
  "anemnez-extension",
@@ -141,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-trust"
-version = "0.10.83"
+version = "0.10.84"
 
 [[package]]
 name = "anyhow"

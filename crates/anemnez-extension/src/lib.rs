@@ -57,12 +57,50 @@ pub mod protos {
             if let Some(dir) = file.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            // Written only when different, so a build script does not re-trigger a rebuild.
+            // Written only when different, so a build script does not re-trigger a rebuild. A file it writes is stamped
+            // with the epoch: a fresh OUT_DIR's first write is otherwise newer than the build script's own run, so
+            // cargo reads each rerun-if-changed proto as changed on the next build and reruns every consumer's build
+            // script once more (C: a second workspace build of 200 to 325 s on every fresh gate tree). A real contract
+            // change still reruns them, since this crate's version is in their fingerprint.
             if std::fs::read_to_string(&file).ok().as_deref() != Some(text) {
                 std::fs::write(&file, text)?;
+                std::fs::File::options().write(true).open(&file)?.set_modified(std::time::UNIX_EPOCH)?;
             }
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::time::UNIX_EPOCH;
+
+        /// C's ask: every proto write_all writes is stamped with the epoch, so a fresh OUT_DIR's protos never read as
+        /// changed after the build script that wrote them. Red without the stamp.
+        #[test]
+        fn a_written_proto_is_stamped_with_the_epoch() {
+            let dir = tempfile::tempdir().expect("a temp dir");
+            super::write_all(dir.path()).expect("written");
+            for (path, text) in super::FILES {
+                let file = dir.path().join(path);
+                assert_eq!(std::fs::read_to_string(&file).expect("read"), text, "{path}");
+                let modified = std::fs::metadata(&file).expect("its metadata").modified().expect("an mtime");
+                assert_eq!(modified, UNIX_EPOCH, "{path}");
+            }
+        }
+
+        /// A proto whose bytes already match is left as it is, its own mtime kept: only a write is stamped.
+        #[test]
+        fn a_proto_that_matches_is_not_written_again() {
+            let dir = tempfile::tempdir().expect("a temp dir");
+            super::write_all(dir.path()).expect("written");
+            let (path, text) = super::FILES[0];
+            let file = dir.path().join(path);
+            std::fs::write(&file, text).expect("rewritten by hand, its mtime now its own");
+            let kept = std::fs::metadata(&file).expect("its metadata").modified().expect("an mtime");
+            super::write_all(dir.path()).expect("again");
+            assert_eq!(std::fs::metadata(&file).expect("its metadata").modified().expect("an mtime"), kept);
+            assert_ne!(kept, UNIX_EPOCH, "the hand write gave it a time of its own");
+        }
     }
 }
 
