@@ -5,24 +5,24 @@
 
 [hydramq-family]
 repo = "anemnez/hydramq"
-rev = "411702b27a97"
+rev = "00d4428149e3"
 why = "hydramq-events and its leaves, the log face -serve serves (Events, Watch) and the SDK's replica plane resolves beside it: one copy across the extension, the SDK and hydramq"
 owner = "M"
 
 [anemnez-clock-family]
 repo = "anemnez/anemnez-clock"
-rev = "92307ea4fe1e"
+rev = "cc48b6531297"
 why = "the injected clock every kernel and host here takes (rule 3), the same git copy as hydramq's and the SDK's, so cargo builds one"
 owner = "M"
 
 [anemnez-layout-family]
 repo = "anemnez/anemnez-layout"
-rev = "cee4bbce7601"
+rev = "53f62928d2c4"
 why = "where data lives and the durable replace (rule 8), on the same clock as the rest of the family"
 owner = "M"
 
 [anemnez-sim-family]
 repo = "anemnez/anemnez-sim"
-rev = "6f8624fb33f1"
+rev = "c8801bc41ba9"
 why = "the deterministic simulation's runner, dev-only (MACHINES §4), its clock the same rev as ours"
 owner = "M"
