@@ -60,8 +60,11 @@ pub mod protos {
             // Written only when different, so a build script does not re-trigger a rebuild. A file it writes is stamped
             // with the epoch: a fresh OUT_DIR's first write is otherwise newer than the build script's own run, so
             // cargo reads each rerun-if-changed proto as changed on the next build and reruns every consumer's build
-            // script once more (C: a second workspace build of 200 to 325 s on every fresh gate tree). A real contract
-            // change still reruns them, since this crate's version is in their fingerprint.
+            // script once more (C: a second workspace build of 200 to 325 s on every fresh gate tree). Mtime never decides
+            // a rebuild here (D, review of 2f2ca61): every caller writes into its own OUT_DIR from its own build.rs and
+            // compiles from it in that run. New bytes come only from a new build of this crate, a build dependency of
+            // that script, so cargo reruns the script itself, which rewrites the files (their bytes differ) and compiles
+            // them then. The stamp only stops the next build reading its own write as a change.
             if std::fs::read_to_string(&file).ok().as_deref() != Some(text) {
                 std::fs::write(&file, text)?;
                 std::fs::File::options().write(true).open(&file)?.set_modified(std::time::UNIX_EPOCH)?;
@@ -86,6 +89,20 @@ pub mod protos {
                 let modified = std::fs::metadata(&file).expect("its metadata").modified().expect("an mtime");
                 assert_eq!(modified, UNIX_EPOCH, "{path}");
             }
+        }
+
+        /// D, review of 2f2ca61: a proto with stale bytes, an older contract's, is rewritten to this one's, so a build
+        /// script that runs (as cargo runs it when this crate changes) compiles the new contract. Red if a differing
+        /// file is left as it is.
+        #[test]
+        fn a_proto_with_stale_bytes_is_rewritten_to_the_contract() {
+            let dir = tempfile::tempdir().expect("a temp dir");
+            let (path, text) = super::FILES[0];
+            let file = dir.path().join(path);
+            std::fs::create_dir_all(file.parent().expect("its directory")).expect("made");
+            std::fs::write(&file, "// an older contract's options.proto").expect("stale");
+            super::write_all(dir.path()).expect("written");
+            assert_eq!(std::fs::read_to_string(&file).expect("read"), text, "the contract's bytes, not the stale ones");
         }
 
         /// A proto whose bytes already match is left as it is, its own mtime kept: only a write is stamped.
