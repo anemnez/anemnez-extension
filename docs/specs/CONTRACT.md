@@ -1104,7 +1104,7 @@ Agora (N m/43758). Only Agora's own call, unstamped (its delivery as a client), 
 
 <!-- claim: a-remote-plane-has-one-far-rule -->
 **A plane reachable from another host has one far rule, over every service on it** (E m/48132;
-ergon:M/remote-plane-one-authorize). `ApiPlaneLayer::far` decides a carried call before any service or other rule
+ergon:M/remote-plane-one-authorize). `ApiFaces::far`, the product's word to `serve`, decides a carried call before any service or other rule
 reads it: `Far::HouseOnly` answers only a house product (its preface proving the house's team), and `Far::Named` is the
 same except for the methods it names by full path. Any other far caller is refused `far-caller-not-house` by name, so a
 service, or a method, added later is closed to a stranger until its product names it. It only narrows: what it lets

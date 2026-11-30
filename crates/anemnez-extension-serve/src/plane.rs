@@ -948,6 +948,11 @@ impl ApiPlaneLayer {
         ApiPlaneLayer { far: Some(far), ..self }
     }
 
+    /// [`ApiPlaneLayer::far`], or none.
+    pub(crate) fn far_ruled(self, far: Option<Far>) -> ApiPlaneLayer {
+        ApiPlaneLayer { far, ..self }
+    }
+
     /// The far rule this plane takes, so whoever serves it can refuse a remote access with none.
     #[must_use]
     pub fn far_rule(&self) -> Option<&Far> {

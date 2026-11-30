@@ -432,3 +432,58 @@ fn a_binder_taken_before_bound_decided_still_binds() {
         assert!(faces.bound.keeps(&bound, "/h.v1.H/Land"), "kept whenever the binder was taken");
     }
 }
+
+/// K m/59068: a product sets its far rule on the faces it hands to `serve`, and it holds over the wire. A carried
+/// stranger to Describe is refused far-caller-not-house, a house product is answered, and without a rule the stranger is
+/// answered as before. Red with the faces' rule not handed to the plane, which is how it first shipped (0.10.105).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_far_rule_on_the_faces_holds_on_the_served_plane() {
+    use crate::plane::Far;
+    use anemnez_extension::carried::{CodeIdentity, Holder, Preface, encode};
+
+    let preface =
+        || Preface::new("node-far", vec![0x30, 0x01, 0x02], Holder { unique_id: 7, boot: "1795300000.1".into() });
+    let code = |team: &str| CodeIdentity { team: team.into(), identifier: "ai.anemnez.ergond".into() };
+    let house = || preface().with_code(code(anemnez_trust::ANEMNEZ_TEAM));
+    let other = || preface().with_code(code("OTHERTEAM1"));
+    let refused = Some(tonic::Code::PermissionDenied);
+    let cases = [
+        (None, preface(), None),
+        (Some(Far::HouseOnly), preface(), refused),
+        (Some(Far::HouseOnly), other(), refused),
+        (Some(Far::HouseOnly), house(), None),
+        (Some(Far::Named(&["/anemnez.extension.v1.Describe/Get"])), preface(), None),
+        (Some(Far::Named(&["/h.v1.H/Land"])), preface(), refused),
+    ];
+    for (far, sent, expect) in cases {
+        let manual = ManualClock::new();
+        let journal = Journal::new("a1b2c3d4.boot1", 8, manual.clock());
+        let events = EventsService::new(journal.clone(), crate::principal_tests::verifier(&manual, false));
+        let faces = ApiFaces::new(Describe::new(Vec::new()), Board::new(journal), events);
+        let faces = if let Some(far) = far.clone() { faces.far(far) } else { faces };
+        assert_eq!(faces.far_rule(), far.as_ref());
+        let (_dir, socket, incoming) =
+            crate::serve_tests::listen_as(|io| Accepted::new(io, peer(Role::Carried), Role::Carried));
+        let stop = Stop { signal: std::future::pending::<()>(), within: WINDOW, clock: manual.clock() };
+        tokio::spawn(serve_admitted(SeesCarried::default(), faces, ProductRoutes::new(), &[], incoming, stop));
+        let line = encode(&sent).expect("encodes");
+        let channel = tonic::transport::Endpoint::from_static("http://[::]:50051")
+            .connect_with_connector(tower::service_fn(move |_: tonic::transport::Uri| {
+                let (path, line) = (socket.clone(), line.clone());
+                async move {
+                    use tokio::io::AsyncWriteExt as _;
+                    let mut io = tokio::net::UnixStream::connect(path).await?;
+                    io.write_all(&line).await?;
+                    Ok::<_, std::io::Error>(hyper_util::rt::TokioIo::new(io))
+                }
+            }))
+            .await
+            .expect("connects");
+        let answered = pb::describe_client::DescribeClient::new(channel).get(pb::DescribeRequest::default()).await;
+        let got = answered.as_ref().err().map(tonic::Status::code);
+        assert_eq!(got, expect, "{far:?} {sent:?}: {answered:?}");
+        if let Err(status) = answered {
+            assert!(status.message().starts_with("far-caller-not-house: "), "{status}");
+        }
+    }
+}
