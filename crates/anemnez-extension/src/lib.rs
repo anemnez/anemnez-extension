@@ -100,6 +100,7 @@ pub mod protos {
                 crate::refusal::COMMIT_PAST_END,
                 crate::refusal::CURSOR_ITEM_UNREADABLE,
                 crate::refusal::CURSOR_MARKS_UNREAD,
+                crate::refusal::CURSOR_MARK_UNSPECIFIED,
             ] {
                 assert!(text.contains(&format!("`{name}`")), "the face's doc names {name}");
             }
@@ -225,6 +226,9 @@ pub mod refusal {
     /// `Cursor/Next` couldn't read the recipient's marks from the product's store (M m/58308): never read as a fresh
     /// recipient's, which would hand every item again.
     pub const CURSOR_MARKS_UNREAD: &str = "cursor-marks-unread";
+    /// `Cursor/Commit` naming no mark (M m/58440): never read as `acked`, which would move the load-bearing mark on a
+    /// request that didn't say so.
+    pub const CURSOR_MARK_UNSPECIFIED: &str = "cursor-mark-unspecified";
 }
 
 /// The principal token (CONTRACT.md `#every-call-carries-its-callers-principal`).
