@@ -40,6 +40,7 @@
 use std::task::{Context, Poll};
 
 use anemnez_extension::mcp::STAMP_METADATA_KEY;
+use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -887,6 +888,120 @@ impl Far {
     }
 }
 
+/// A call [`Far`] would refuse, as [`FarSaid`] counts it: which method, from where, why, and whom it claims to be.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub struct WouldRefuse {
+    /// The method's full path, cut at [`FAR_SAID_PATH_MAX`] bytes: a far caller writes it.
+    pub path: String,
+    /// The node its preface named, when it sent one.
+    pub node: Option<String>,
+    /// Why it isn't a house product: [`house_signed`]'s refusal.
+    pub why: &'static str,
+    /// Its code identity's identifier and team, when the preface carries one.
+    pub code: Option<String>,
+    /// The lane its stamp claims: a claim, for whoever reads this to find it by.
+    pub claim: Option<String>,
+}
+
+impl std::fmt::Display for WouldRefuse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let or = |said: &Option<String>| said.clone().unwrap_or_else(|| "none".to_owned());
+        let WouldRefuse { path, node, why, code, claim } = self;
+        write!(f, "{path} from node {} ({why}; code {}; claims {})", or(node), or(code), or(claim))
+    }
+}
+
+/// How many distinct would-refuses [`FarSaid`] keeps: past it, a new one is counted only in its total.
+pub const FAR_SAID_AT_MOST: usize = 256;
+/// The longest path a [`WouldRefuse`] keeps, in bytes.
+pub const FAR_SAID_PATH_MAX: usize = 128;
+
+/// What a far rule at say would have refused (D m/59322, m/59341; E m/59342): each call counted and said, and admitted,
+/// so a product turns its rule on only once a day's counts read clean. Kept in memory, bounded; a product reads it into
+/// its Health or its metrics. Cheap to clone: every clone is the same counts.
+#[derive(Clone, Debug, Default)]
+pub struct FarSaid(Arc<std::sync::Mutex<Counts>>);
+
+#[derive(Debug, Default)]
+struct Counts {
+    total: u64,
+    by: BTreeMap<WouldRefuse, u64>,
+}
+
+impl FarSaid {
+    /// Every call that would have been refused since this was made.
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.0.lock().map_or(0, |counts| counts.total)
+    }
+
+    /// Each distinct one kept, with its count: at most [`FAR_SAID_AT_MOST`], whose counts may sum under the total.
+    #[must_use]
+    pub fn counts(&self) -> Vec<(WouldRefuse, u64)> {
+        self.0.lock().map(|counts| counts.by.iter().map(|(k, n)| (k.clone(), *n)).collect()).unwrap_or_default()
+    }
+
+    /// Count one, answering its count when that is to be said: its first, then each tenfold, so a caller that repeats
+    /// for a day costs the log a handful of lines.
+    fn count(&self, one: WouldRefuse) -> Option<u64> {
+        let mut counts = self.0.lock().ok()?;
+        counts.total = counts.total.saturating_add(1);
+        if !counts.by.contains_key(&one) && counts.by.len() >= FAR_SAID_AT_MOST {
+            return None;
+        }
+        let n = counts.by.entry(one).or_default();
+        *n = n.saturating_add(1);
+        said_at(*n).then_some(*n)
+    }
+}
+
+/// Whether a repeated would-refuse is said at its `n`th: 1, 10, 100 and each tenfold.
+pub(crate) fn said_at(n: u64) -> bool {
+    std::iter::successors(Some(1_u64), |p| p.checked_mul(10)).take_while(|p| *p <= n).any(|p| p == n)
+}
+
+/// A far rule and whether it refuses what it names, or says it.
+#[derive(Clone, Debug)]
+pub(crate) struct FarRule {
+    pub(crate) far: Far,
+    /// At say: what would be refused is counted here, and admitted.
+    pub(crate) said: Option<FarSaid>,
+}
+
+/// A path as [`WouldRefuse`] keeps it: whole, or cut at a character's edge.
+fn kept_path(path: &str) -> String {
+    let mut end = path.len().min(FAR_SAID_PATH_MAX);
+    while !path.is_char_boundary(end) {
+        end -= 1;
+    }
+    path[..end].to_owned()
+}
+
+impl FarRule {
+    /// Whether the call goes on: [`Far::admits`], or at say, always, with what it would refuse counted and said.
+    fn admits(&self, request: &http::Request<BoxBody>) -> Result<(), &'static str> {
+        let judged = request.extensions().get::<Judged>();
+        let path = request.uri().path();
+        let Err(name) = self.far.admits(judged, path) else { return Ok(()) };
+        let Some(said) = &self.said else { return Err(name) };
+        let preface = judged.and_then(|j| j.carried.as_ref());
+        let stamp = request.headers().get(STAMP_METADATA_KEY).map(|v| stamp_bytes(v.as_bytes()));
+        let one = WouldRefuse {
+            path: kept_path(path),
+            node: preface.map(|p| p.node.clone()),
+            why: judged.and_then(|j| house_signed(j).err()).unwrap_or(name),
+            code: preface.and_then(|p| p.code.as_ref()).map(|c| format!("{} {}", c.team, c.identifier)),
+            claim: stamp.and_then(|bytes| Stamp::from_metadata(&bytes).claimed_lane().map(str::to_owned)),
+        };
+        let line = one.to_string();
+        if let Some(n) = said.count(one) {
+            tracing::warn!(count = n, "far rule at say: {name} would refuse {line}: admitted");
+        }
+        Ok(())
+    }
+}
+
 /// The API plane's rules as a layer on the product's server: each call is admitted by [`api_admits`] and
 /// [`carried_admits`] or answered PERMISSION_DENIED with the refusal's name and why ([`said`]), before any service
 /// sees it.
@@ -897,7 +1012,7 @@ pub struct ApiPlaneLayer {
     claimed: ClaimedWrites,
     products: ProductCallers,
     bound: BoundDecided,
-    far: Option<Far>,
+    far: Option<FarRule>,
 }
 
 impl ApiPlaneLayer {
@@ -945,18 +1060,24 @@ impl ApiPlaneLayer {
     /// takes one; without it far callers meet the plane's other rules alone, as before.
     #[must_use]
     pub fn far(self, far: Far) -> ApiPlaneLayer {
-        ApiPlaneLayer { far: Some(far), ..self }
+        ApiPlaneLayer { far: Some(FarRule { far, said: None }), ..self }
     }
 
-    /// [`ApiPlaneLayer::far`], or none.
-    pub(crate) fn far_ruled(self, far: Option<Far>) -> ApiPlaneLayer {
+    /// The same at say: what `far` would refuse is counted in `said` and said, and admitted as with no rule.
+    #[must_use]
+    pub fn far_said(self, far: Far, said: FarSaid) -> ApiPlaneLayer {
+        ApiPlaneLayer { far: Some(FarRule { far, said: Some(said) }), ..self }
+    }
+
+    /// The faces' rule, or none.
+    pub(crate) fn far_ruled(self, far: Option<FarRule>) -> ApiPlaneLayer {
         ApiPlaneLayer { far, ..self }
     }
 
     /// The far rule this plane takes, so whoever serves it can refuse a remote access with none.
     #[must_use]
     pub fn far_rule(&self) -> Option<&Far> {
-        self.far.as_ref()
+        self.far.as_ref().map(|rule| &rule.far)
     }
 }
 
@@ -991,7 +1112,7 @@ pub struct ApiPlaneService<S> {
     claimed: ClaimedWrites,
     products: ProductCallers,
     bound: BoundDecided,
-    far: Option<Far>,
+    far: Option<FarRule>,
 }
 
 type BoxFuture<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'static>>;
@@ -1020,8 +1141,8 @@ where
     fn call(&mut self, mut request: http::Request<BoxBody>) -> Self::Future {
         use futures_util::future::Either;
         // The far rule first: a stranger from another host is answered before any service or other rule reads the call.
-        if let Some(far) = &self.far
-            && let Err(name) = far.admits(request.extensions().get::<Judged>(), request.uri().path())
+        if let Some(rule) = &self.far
+            && let Err(name) = rule.admits(&request)
         {
             return Either::Left(std::future::ready(Ok(forbidden(request.headers(), name, request.uri().path()))));
         }

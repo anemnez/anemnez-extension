@@ -85,7 +85,7 @@ pub struct ApiFaces {
     claimed: crate::plane::ClaimedWrites,
     products: crate::plane::ProductCallers,
     pub(crate) bound: crate::plane::BoundDecided,
-    far: Option<crate::plane::Far>,
+    far: Option<crate::plane::FarRule>,
 }
 
 impl ApiFaces {
@@ -198,13 +198,21 @@ impl ApiFaces {
     /// m/59068).
     #[must_use]
     pub fn far(self, far: crate::plane::Far) -> ApiFaces {
-        ApiFaces { far: Some(far), ..self }
+        ApiFaces { far: Some(crate::plane::FarRule { far, said: None }), ..self }
+    }
+
+    /// [`ApiFaces::far`] at say (D m/59341, E m/59342): what `far` would refuse is counted in `said`, said, and admitted
+    /// as with no rule. A product's own switch picks this or [`ApiFaces::far`], and turns to it once a day's counts read
+    /// clean on every host.
+    #[must_use]
+    pub fn far_said(self, far: crate::plane::Far, said: crate::plane::FarSaid) -> ApiFaces {
+        ApiFaces { far: Some(crate::plane::FarRule { far, said: Some(said) }), ..self }
     }
 
     /// The far rule these faces take, so whoever serves them can refuse a remote access with none.
     #[must_use]
     pub fn far_rule(&self) -> Option<&crate::plane::Far> {
-        self.far.as_ref()
+        self.far.as_ref().map(|rule| &rule.far)
     }
 
     /// The binder whose bounds this plane keeps (D m/44694, M m/44889): the SDK's carried verify mints each
