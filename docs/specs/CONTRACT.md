@@ -338,8 +338,8 @@ replayed as another. The algorithm tag is framed from day one, so a new algorith
 Secure Enclave key; a SEC1 key and a fixed 64-byte `r ‖ s` signature, never DER, B 2026-11-07). `signed::verify` checks the
 signature and `signed::fresh` the window from `SKEW_MS` and `MAX_TTL_MS`, given the verifier's own
 clock reading. Each schema keeps its own refusal steps (audience, method, nonce) beside these. A keyed
-hash or a digest takes the framing alone, `signed::framed` (N m/59017), under a domain of its own, never a signed
-schema's: it has no algorithm's tag, so it is never signed.
+hash or a digest takes the framing alone, `signed::framed` (N m/59017): its bytes open with `FRAMED_MARK`, which isn't
+UTF-8 and so is never a domain, so no framed value is ever a signed message's bytes (E m/59042).
 
 <!-- claim: a-bytes-field-may-say-it-is-an-image -->
 **A bytes field may say it is an image** (K, I m/20935, 2026-11-21). A field option,

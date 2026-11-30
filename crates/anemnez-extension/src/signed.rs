@@ -114,25 +114,35 @@ impl std::fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-/// The exact bytes a signature covers: [`framed`], with `alg`'s tag framed right after the domain.
-///
-/// # Errors
-/// As [`framed`].
-pub fn message(domain: &str, alg: Alg, parts: &[Part<'_>]) -> Result<Vec<u8>, Refusal> {
-    let all: Vec<Part<'_>> = std::iter::once(Part::Str(alg.tag())).chain(parts.iter().copied()).collect();
-    framed(domain, &all)
-}
-
-/// The one framing alone, for a keyed hash or a digest, never a signature (N m/59017): `domain`, then each part, each as
-/// its length (u32, big-endian) and its bytes, so no two different lists of parts frame alike. It has no algorithm's
-/// tag, which is a signature's to bind: sign only through [`sign`]. Each use names a `domain` of its own, never a signed
-/// schema's, so its bytes are never a signed message's.
+/// The exact bytes a signature covers: `domain`, `alg`'s tag, then each part, each as its length (u32, big-endian) and
+/// its bytes.
 ///
 /// # Errors
 /// [`Refusal::Malformed`] for a part longer than a u32 length can frame (no schema has one; a
 /// token is at most 1 KiB).
+pub fn message(domain: &str, alg: Alg, parts: &[Part<'_>]) -> Result<Vec<u8>, Refusal> {
+    let mut out = Vec::new();
+    frame(&mut out, domain.as_bytes())?;
+    frame(&mut out, alg.tag().as_bytes())?;
+    for part in parts {
+        frame(&mut out, &part.bytes())?;
+    }
+    Ok(out)
+}
+
+/// What [`framed`]'s bytes open with, framed as a part: not UTF-8, so never a domain, which a message opens with. No
+/// framed value is ever a signed message's bytes, whatever its domain (E m/59042).
+pub const FRAMED_MARK: [u8; 1] = [0xff];
+
+/// The one framing alone, for a keyed hash or a digest, never a signature (N m/59017): [`FRAMED_MARK`], `domain`, then
+/// each part, framed as a message's are, so no two different lists of parts frame alike. It has no algorithm's tag,
+/// which is a signature's to bind: sign only through [`sign`].
+///
+/// # Errors
+/// As [`message`].
 pub fn framed(domain: &str, parts: &[Part<'_>]) -> Result<Vec<u8>, Refusal> {
     let mut out = Vec::new();
+    frame(&mut out, &FRAMED_MARK)?;
     frame(&mut out, domain.as_bytes())?;
     for part in parts {
         frame(&mut out, &part.bytes())?;
@@ -271,19 +281,16 @@ mod tests {
         assert_eq!(m, want);
     }
 
-    /// N m/59017: the framing alone, byte for byte, with no algorithm's tag; it is what a message frames, so the two never
-    /// drift; and no two lists of parts frame alike, whichever boundary a byte moves across, the domain's included.
+    /// N m/59017: the framing alone, byte for byte, its mark first and no algorithm's tag; and no two lists of parts
+    /// frame alike, whichever boundary a byte moves across, the domain's included.
     #[test]
-    fn the_framing_alone_is_the_domain_and_each_part_length_prefixed() {
+    fn the_framing_alone_is_its_mark_the_domain_and_each_part_length_prefixed() {
         let bytes = framed("d", &[Part::U64(2), Part::Str("ab"), Part::Str("")]).unwrap();
-        let mut want = vec![0, 0, 0, 1, b'd'];
+        let mut want = vec![0, 0, 0, 1, 0xff, 0, 0, 0, 1, b'd'];
         want.extend_from_slice(&[0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 2]);
         want.extend_from_slice(&[0, 0, 0, 2, b'a', b'b']);
         want.extend_from_slice(&[0, 0, 0, 0]);
         assert_eq!(bytes, want);
-        let signed = message(DOMAIN, Alg::P256, &parts("a")).unwrap();
-        let [one, two, three] = parts("a");
-        assert_eq!(framed(DOMAIN, &[Part::Str(Alg::P256.tag()), one, two, three]).unwrap(), signed);
 
         let lists: [(&str, &[&str]); 7] = [
             (DOMAIN, &["ab", "c"]),
@@ -298,6 +305,23 @@ mod tests {
         for (domain, texts) in lists {
             let parts: Vec<Part<'_>> = texts.iter().map(|t| Part::Str(t)).collect();
             assert!(seen.insert(framed(domain, &parts).unwrap()), "{domain} {texts:?} frames like another");
+        }
+    }
+
+    /// E m/59042: no framed value is a signed message's bytes, by construction. The mark isn't UTF-8 and a domain is, so
+    /// the two differ in their first part whatever is asked of either; here, where a name alone would let them meet.
+    #[test]
+    fn no_framed_value_is_a_messages_bytes() {
+        assert!(String::from_utf8(FRAMED_MARK.to_vec()).is_err(), "the mark is never a domain");
+        for alg in [Alg::Ed25519, Alg::P256] {
+            let tag = Part::Str(alg.tag());
+            let [one, two, three] = parts("a");
+            let signed = message(DOMAIN, alg, &[one, two, three]).unwrap();
+            for parts in [&[tag, one, two, three][..], &[one, two, three]] {
+                for domain in [DOMAIN, alg.tag(), ""] {
+                    assert_ne!(framed(domain, parts).unwrap(), signed, "{alg:?} {domain:?}");
+                }
+            }
         }
     }
 
