@@ -162,8 +162,10 @@ pub fn admits(caller: Caller<'_>, recipient: &str, products: &[&str]) -> Result<
     }
 }
 
-/// One page the host read from the product's log, at the offset the scan asked.
+/// One page the host read from the product's log, at the offset the scan asked. Non-exhaustive (M m/58449): a page the
+/// log learns to say later is a patch for every host.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Page<E> {
     /// The events read, each at its offset, and the offset the next read starts at. No events and `next` where the
     /// read started: the log's head.
@@ -187,8 +189,9 @@ pub enum Page<E> {
     },
 }
 
-/// What `Cursor/Next` answers.
+/// What `Cursor/Next` answers. Non-exhaustive (M m/58449), as `Page` is.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Answer<E> {
     /// The recipient's items past `after`, at most `max`, and how far the scan read: `scanned_to` at the head with no
     /// items is caught up; short of it, read on from `scanned_to`.
