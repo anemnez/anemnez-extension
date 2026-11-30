@@ -85,6 +85,7 @@ pub struct ApiFaces {
     claimed: crate::plane::ClaimedWrites,
     products: crate::plane::ProductCallers,
     pub(crate) bound: crate::plane::BoundDecided,
+    far: Option<crate::plane::Far>,
 }
 
 impl ApiFaces {
@@ -131,6 +132,7 @@ impl ApiFaces {
             claimed: crate::plane::ClaimedWrites::default(),
             products,
             bound: crate::plane::BoundDecided::default(),
+            far: None,
         }
     }
 
@@ -189,6 +191,20 @@ impl ApiFaces {
         // The faces' seal is kept, so a binder taken before this still binds (D m/45019).
         let bound = crate::plane::BoundDecided::of(self.describe.descriptor(), methods)?.sealed_as(&self.bound);
         Ok(ApiFaces { bound, ..self })
+    }
+
+    /// The same, with the API plane answering callers from another host by `far`, before any service or other rule
+    /// (CONTRACT.md `#a-remote-plane-has-one-far-rule`): how a product served through [`serve`] sets its rule (K
+    /// m/59068).
+    #[must_use]
+    pub fn far(self, far: crate::plane::Far) -> ApiFaces {
+        ApiFaces { far: Some(far), ..self }
+    }
+
+    /// The far rule these faces take, so whoever serves them can refuse a remote access with none.
+    #[must_use]
+    pub fn far_rule(&self) -> Option<&crate::plane::Far> {
+        self.far.as_ref()
     }
 
     /// The binder whose bounds this plane keeps (D m/44694, M m/44889): the SDK's carried verify mints each
@@ -432,6 +448,7 @@ where
         .layer(admit)
         .layer(
             ApiPlaneLayer::new(crate::plane::Reads::of(faces.describe.descriptor()))
+                .far_ruled(faces.far)
                 .reading_on(stop.clock.clone())
                 .claiming(faces.claimed)
                 .bound_decided(faces.bound)
