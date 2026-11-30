@@ -1325,3 +1325,47 @@ async fn an_unjudged_call_is_never_served_past_a_far_rule() {
         assert!(seen.got().is_none(), "layer {i}: no service saw it");
     }
 }
+
+/// What is kept at say is bounded by what a far caller can write: at most [`FAR_SAID_AT_MOST`] distinct calls, each path
+/// cut, the rest in the total; and one caller repeating is said at 1, 10 and 100, never each time.
+#[tokio::test]
+async fn a_far_rule_at_say_is_bounded_whatever_a_stranger_sends() {
+    use crate::plane::{FAR_SAID_AT_MOST, FAR_SAID_PATH_MAX, FarSaid};
+
+    let said = FarSaid::default();
+    let layer = ApiPlaneLayer::new(Reads::default()).far_said(Far::HouseOnly, said.clone());
+    let many = u64::try_from(FAR_SAID_AT_MOST).expect("fits") + 50;
+    for n in 0..many {
+        reaches(&layer, carried(Some("node-b")), &format!("/h.v1.H/M{n}/{}", "x".repeat(300))).await;
+    }
+    assert_eq!(said.total(), many);
+    assert_eq!(said.counts().len(), FAR_SAID_AT_MOST);
+    assert!(said.counts().iter().all(|(one, n)| one.path.len() <= FAR_SAID_PATH_MAX && *n == 1));
+
+    let said = FarSaid::default();
+    let layer = ApiPlaneLayer::new(Reads::default()).far_said(Far::HouseOnly, said.clone());
+    for _ in 0..120 {
+        reaches(&layer, carried(Some("node-b")), LAND).await;
+    }
+    assert_eq!(said.counts().first().map(|(_, n)| *n), Some(120), "one kept, counted each time");
+    let spoken: Vec<u64> = (1..=120).filter(|n| crate::plane::said_at(*n)).collect();
+    assert_eq!(spoken, [1, 10, 100]);
+}
+
+/// At say it still only counts: a call the plane's other rules refuse is refused as with no rule, and this host's own
+/// peers are never counted.
+#[tokio::test]
+async fn a_far_rule_at_say_changes_no_other_rule() {
+    use crate::plane::FarSaid;
+
+    let said = FarSaid::default();
+    let write = ApiPlaneLayer::new(Reads::default()).far_said(Far::HouseOnly, said.clone());
+    assert_eq!(reaches(&write, carried(Some("node-b")), LAND).await, (http::StatusCode::FORBIDDEN, false), "unbound");
+    assert_eq!(said.total(), 1, "counted, then refused by the rule after it");
+    let reads = ApiPlaneLayer::new(Reads::of(&land_descriptor_as(pb::Effect::Read, pb::Callers::Agent)));
+    let reads = reads.far_said(Far::HouseOnly, said.clone());
+    assert_eq!(reaches(&reads, judged(Role::Other), LAND).await, (http::StatusCode::OK, true));
+    let house = carried_signed(anemnez_trust::ANEMNEZ_TEAM, "ai.anemnez.ergond");
+    assert_eq!(reaches(&reads, house, LAND).await, (http::StatusCode::OK, true));
+    assert_eq!(said.total(), 1);
+}
