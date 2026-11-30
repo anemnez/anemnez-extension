@@ -284,3 +284,44 @@ fn every_short_commit_sequence_keeps_the_marks_rising() {
         }
     }
 }
+
+/// A's ruling (m/44156) as it landed (hydramq-events `Refused::Trimmed`, a refusal by name, never a `Read` variant): a
+/// read below the retained start, with no floor, says `to`, the first offset the log still holds. The host hands it on
+/// as `Page::Trimmed`, and the face answers `Trimmed { from, to }` inclusive: through position `to`, the last trimmed,
+/// so a client that acks through it is handed the first retained item next. Red with the trim read as the head.
+#[test]
+fn a_read_refused_trimmed_answers_trimmed_by_name() {
+    let (now, deadline) = soon();
+    // The host knows no retained start before it reads (Face says none): it scans from `after` and meets the trim.
+    let (mut scan, step) = Scan::<&str>::new(4, 5, deadline, 0);
+    assert_eq!(step, Step::Read { from: 4 });
+    let step = scan.page(Page::Trimmed { to: 12 }, now, |_| true);
+    assert_eq!(step, Step::Answer(Answer::Trimmed { from: 5, to: 12 }), "offsets 4 to 11: positions 5 to 12");
+
+    // Acked through `to`, the next call reads the first retained offset, 12: position 13.
+    let log = ["H"; 20];
+    let next = scan_all(&log, 12, 1, 12, 10, Duration::ZERO, "H");
+    assert_eq!(next, Answer::Items { items: vec![(13, "H")], scanned_to: 13 }, "the first retained");
+
+    // A trim racing a scan with items in hand answers the items; the next call is told of the gap.
+    let (mut scan, _) = Scan::new(0, 5, deadline, 0);
+    let step = scan.page(Page::Read { events: vec![(0, "H")], next: 1 }, now, |_| true);
+    assert_eq!(step, Step::Read { from: 1 });
+    let step = scan.page(Page::Trimmed { to: 6 }, now, |_| true);
+    assert_eq!(step, Step::Answer(Answer::Items { items: vec![(1, "H")], scanned_to: 1 }));
+}
+
+/// D's and E's nit on the kernel (m/44198, m/44406): a page fed after the scan answered is the host's mistake, caught
+/// as a broken invariant, never quietly answered as an empty page. So a host that keeps paging past its answer is red
+/// in a row. Red with the late page answered and nothing said.
+#[test]
+fn a_page_fed_after_the_answer_breaks_the_scans_invariants() {
+    let (now, deadline) = soon();
+    let (mut scan, _) = Scan::new(0, 1, deadline, 0);
+    let step = scan.page(Page::Read { events: vec![(0, "H")], next: 1 }, now, |_| true);
+    assert!(matches!(step, Step::Answer(Answer::Items { .. })), "max 1: answered at the first item");
+    scan.invariants().expect("answered once: nothing broken");
+    let _late = scan.page(Page::Read { events: vec![(1, "H")], next: 2 }, now, |_| true);
+    let broken = scan.invariants().expect_err("a page after the answer");
+    assert!(broken.contains("after the scan answered"), "{broken}");
+}
