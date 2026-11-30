@@ -578,6 +578,11 @@ async fn a_far_rule_at_say_is_one_health_part() {
         if let Some(part) = part {
             assert_eq!(part.state, pb::State::Serving as i32, "it never fails the product");
             assert!(part.detail.starts_with("at say: 1 would have been refused") && part.detail.contains("claims M"));
+            board.sync_parts([("own/part", anemnez_extension::health::State::Serving, "")]);
+            let after: Vec<String> = board.get().parts.iter().map(|p| p.name.clone()).collect();
+            assert_eq!(after, [FAR_SAID_PART, "own/part"], "a product's sync keeps the part serve owns (D m/59388)");
+            board.sync_parts([]);
+            assert_eq!(board.get().parts.len(), 1, "and only it");
         }
     }
 }
