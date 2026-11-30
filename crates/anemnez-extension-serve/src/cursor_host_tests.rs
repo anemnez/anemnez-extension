@@ -1,0 +1,250 @@
+//! The cursor face host's rows (CONTRACT.md §2a), over a real hydramq-events log and a marks port that decides with the
+//! kernel's own `cursor_face::commit`, as a leader does.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use anemnez_clock::ManualClock;
+use anemnez_extension::refusal::{
+    COMMIT_PAST_END, CURSOR_ITEM_UNREADABLE, CURSOR_MARK_UNSPECIFIED, CURSOR_MARKS_UNREAD, CURSOR_NOT_YOURS,
+    CURSOR_SKIP_NOT_UNREADABLE, CURSOR_SKIP_UNNAMED,
+};
+use hydramq_cursor::Marks;
+use hydramq_events::{Event, Events, Face};
+
+use super::{CommitFailed, Committing, CursorFace, CursorItems, CursorMarks, Skip};
+use crate::cursor_face::{self, Commit, Mark, Pos};
+use crate::pb;
+
+/// A product whose events' subject is `<recipient>/<n>`, and whose kind `bad` is one it can't read as an item.
+struct ByPrefix;
+
+impl CursorItems for ByPrefix {
+    fn item(&self, event: &Event, recipient: &str) -> Result<Option<pb::CursorItem>, String> {
+        if event.kind == "bad" {
+            return Err("its body doesn't decode".to_owned());
+        }
+        let whose = event.subject.split('/').next().unwrap_or_default();
+        Ok((whose == recipient).then(|| pb::CursorItem {
+            source_key: event.subject.clone(),
+            kind: event.kind.clone(),
+            sender: event.producer.clone(),
+            ..pb::CursorItem::default()
+        }))
+    }
+}
+
+/// A leader's marks in memory: decided by the kernel's own commit against the log's end, the skips it recorded kept.
+struct Leader {
+    log: Arc<Events>,
+    held: Mutex<BTreeMap<String, Marks>>,
+    skips: Mutex<Vec<(String, Skip)>>,
+    unread: AtomicBool,
+}
+
+impl CursorMarks for Leader {
+    fn marks(&self, recipient: &str) -> Result<Marks, String> {
+        if self.unread.load(Ordering::SeqCst) {
+            return Err("the store didn't answer".to_owned());
+        }
+        Ok(self.held.lock().expect("held").get(recipient).cloned().unwrap_or_default())
+    }
+
+    fn commit<'a>(&'a self, recipient: &'a str, mark: Mark, through: Pos, skip: Option<Skip>) -> Committing<'a> {
+        Box::pin(async move {
+            let end = self.log.next_offset().unwrap_or(0);
+            let mut held = self.held.lock().expect("held");
+            let marks = held.entry(recipient.to_owned()).or_default();
+            match cursor_face::commit(marks, mark, through, end) {
+                Err(cursor_face::CommitRefused::PastEnd { end }) => Err(CommitFailed::PastEnd { end }),
+                Ok(Commit::Done(now)) => Ok(now),
+                Ok(Commit::Write(change)) => {
+                    // The record first, then the mark (M m/58584).
+                    if let Some(skip) = skip {
+                        self.skips.lock().expect("skips").push((recipient.to_owned(), skip));
+                    }
+                    marks.apply(&change);
+                    Ok(cursor_face::marked(marks))
+                }
+            }
+        })
+    }
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    log: Arc<Events>,
+    leader: Arc<Leader>,
+    face: CursorFace,
+}
+
+/// A log of `kinds`, each `(subject, kind)`, served for products `agora` only.
+fn fixture(kinds: &[(&str, &str)]) -> Fixture {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let log_clock = ManualClock::new();
+    let log = Arc::new(
+        Events::open(
+            &dir.path().join("log"),
+            "stoad",
+            "lanes",
+            hydramq_events::Settings::default(),
+            &log_clock.clock(),
+        )
+        .expect("the log opens"),
+    );
+    drop(log_clock);
+    for (subject, kind) in kinds {
+        let body = hydramq_events::body("stoa.posted", &[]).expect("encodes");
+        log.publish_next(subject, kind, &body, 1).expect("published");
+    }
+    let leader = Arc::new(Leader {
+        log: Arc::clone(&log),
+        held: Mutex::new(BTreeMap::new()),
+        skips: Mutex::new(Vec::new()),
+        unread: AtomicBool::new(false),
+    });
+    let face = CursorFace::new(
+        Arc::clone(&log) as Arc<dyn Face>,
+        Arc::clone(&leader) as Arc<dyn CursorMarks>,
+        Arc::new(ByPrefix),
+        vec!["agora".to_owned()],
+        ManualClock::new().clock(),
+    );
+    Fixture { _dir: dir, log, leader, face }
+}
+
+/// A request carried for `principal`, as the plane leaves a bound carried call.
+fn carried<T>(principal: &str, message: T) -> tonic::Request<T> {
+    let mut request = tonic::Request::new(message);
+    request
+        .extensions_mut()
+        .insert(crate::plane::CarriedBound::minted_by_the_sdks_carried_verify(principal.to_owned(), "mb16".to_owned()));
+    request
+}
+
+fn next(recipient: &str, after: u64, max: u32) -> pb::CursorNextRequest {
+    pb::CursorNextRequest { recipient: recipient.into(), after, max }
+}
+
+fn commit(recipient: &str, through: u64, skip: Option<(u64, &str)>) -> pb::CursorCommitRequest {
+    pb::CursorCommitRequest {
+        recipient: recipient.into(),
+        mark: pb::CursorMark::Acked as i32,
+        through,
+        session: String::new(),
+        skip: skip.map(|(position, why)| pb::CursorSkip { position, why: why.into() }),
+    }
+}
+
+fn items(reply: &pb::CursorNextReply) -> Vec<(u64, String)> {
+    match reply.answer.as_ref().expect("an answer") {
+        pb::cursor_next_reply::Answer::Items(found) => {
+            found.items.iter().map(|i| (i.position, i.source_key.clone())).collect()
+        }
+        pb::cursor_next_reply::Answer::Trimmed(t) => panic!("trimmed {t:?}"),
+    }
+}
+
+fn refused<T: std::fmt::Debug>(answer: Result<T, tonic::Status>, name: &str) -> String {
+    let status = answer.expect_err("refused");
+    assert!(status.message().starts_with(name), "{name}: {}", status.message());
+    status.message().to_owned()
+}
+
+/// `Next` answers the recipient's own items, one-based, with its marks and a Wall stamp, filtered by the product's item
+/// function; a commit moves the mark, and the next `Next` reads on past it. Another's call is `cursor-not-yours`.
+#[tokio::test]
+async fn next_answers_the_recipients_items_and_a_commit_moves_its_mark() {
+    let f = fixture(&[("h/1", "posted"), ("d/1", "posted"), ("h/2", "posted")]);
+    let reply = f.face.next_for(&carried("H", ()), &next("h", 0, 10)).await.expect("answered");
+    assert_eq!(items(&reply), vec![(1, "h/1".to_owned()), (3, "h/2".to_owned())]);
+    assert_eq!(reply.marks, Some(pb::CursorMarks { acked: 0, handed: 0 }));
+
+    let committed = f.face.commit_for(&carried("H", ()), &commit("h", 3, None)).await.expect("committed");
+    assert_eq!(committed.marks, Some(pb::CursorMarks { acked: 3, handed: 3 }));
+    let after = f.face.next_for(&carried("H", ()), &next("h", 3, 10)).await.expect("answered");
+    assert!(items(&after).is_empty(), "caught up");
+
+    refused(f.face.next_for(&carried("D", ()), &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
+    refused(f.face.commit_for(&carried("D", ()), &commit("h", 1, None)).await, CURSOR_NOT_YOURS);
+}
+
+/// M m/58308: marks the store can't read are refused by name, never read as a fresh recipient's (which would hand
+/// every item again). Red with an unread store answered as Marks::default().
+#[tokio::test]
+async fn marks_the_store_cant_read_are_refused_never_fresh() {
+    let f = fixture(&[("h/1", "posted")]);
+    f.leader.unread.store(true, Ordering::SeqCst);
+    refused(f.face.next_for(&carried("H", ()), &next("h", 0, 10)).await, CURSOR_MARKS_UNREAD);
+    refused(f.face.commit_for(&carried("H", ()), &commit("h", 1, None)).await, CURSOR_MARKS_UNREAD);
+}
+
+/// M m/58308: an event the product can't read ends the page before it, and with nothing found is refused by name,
+/// naming its position, never skipped.
+#[tokio::test]
+async fn an_unreadable_event_is_refused_by_position_never_skipped() {
+    let f = fixture(&[("h/1", "posted"), ("h/2", "bad"), ("h/3", "posted")]);
+    let reply = f.face.next_for(&carried("H", ()), &next("h", 0, 10)).await.expect("answered");
+    assert_eq!(items(&reply), vec![(1, "h/1".to_owned())], "the page ends before it");
+    let message = refused(f.face.next_for(&carried("H", ()), &next("h", 1, 10)).await, CURSOR_ITEM_UNREADABLE);
+    assert!(message.contains("position 2"), "{message}");
+}
+
+/// D m/58574, M m/58584: a rising acked commit across an unreadable position is refused unless it names it, nothing
+/// written; named, it commits and the leader records the skip first. A second unreadable in the range is refused at it.
+/// Red with the range not read (the commit admitted across the loss).
+#[tokio::test]
+async fn a_commit_across_an_unreadable_position_must_name_it() {
+    let f = fixture(&[("h/1", "posted"), ("h/2", "bad"), ("h/3", "posted"), ("h/4", "bad"), ("h/5", "posted")]);
+    let message = refused(f.face.commit_for(&carried("H", ()), &commit("h", 3, None)).await, CURSOR_SKIP_UNNAMED);
+    assert!(message.contains("position 2"), "{message}");
+    assert_eq!(f.leader.marks("h").map(|m| cursor_face::marked(&m).acked), Ok(0), "nothing written");
+
+    let committed =
+        f.face.commit_for(&carried("H", ()), &commit("h", 3, Some((2, "a body this build can't read")))).await;
+    assert_eq!(committed.expect("committed").marks.map(|m| m.acked), Some(3));
+    let recorded = f.leader.skips.lock().expect("skips").clone();
+    assert_eq!(recorded, vec![("h".to_owned(), Skip { position: 2, why: "a body this build can't read".to_owned() })]);
+
+    // One skip names one position: from 3, the range to 5 crosses 4, named by nothing, refused at it.
+    let message = refused(f.face.commit_for(&carried("H", ()), &commit("h", 5, None)).await, CURSOR_SKIP_UNNAMED);
+    assert!(message.contains("position 4"), "{message}");
+}
+
+/// M m/58594 and m/58440: a skip with no why, a skip on a handed commit, a skip past through, and a commit naming no
+/// mark are each refused by name; a skip at or below the mark is the repeat of one that landed, and passes.
+#[tokio::test]
+async fn a_skip_or_a_mark_that_says_nothing_is_refused() {
+    let f = fixture(&[("h/1", "posted"), ("h/2", "bad"), ("h/3", "posted")]);
+    refused(f.face.commit_for(&carried("H", ()), &commit("h", 3, Some((2, " ")))).await, CURSOR_SKIP_UNNAMED);
+    let mut handed = commit("h", 3, Some((2, "why")));
+    handed.mark = pb::CursorMark::Handed as i32;
+    refused(f.face.commit_for(&carried("H", ()), &handed).await, CURSOR_SKIP_UNNAMED);
+    refused(f.face.commit_for(&carried("H", ()), &commit("h", 1, Some((2, "why")))).await, CURSOR_SKIP_NOT_UNREADABLE);
+    // A skip naming a position that reads fine is refused, so the record only ever names a real loss.
+    let readable = fixture(&[("h/1", "posted"), ("h/2", "posted")]);
+    let message = refused(
+        readable.face.commit_for(&carried("H", ()), &commit("h", 2, Some((2, "why")))).await,
+        CURSOR_SKIP_NOT_UNREADABLE,
+    );
+    assert!(message.contains("position 2"), "{message}");
+    let mut unnamed = commit("h", 1, None);
+    unnamed.mark = pb::CursorMark::Unspecified as i32;
+    refused(f.face.commit_for(&carried("H", ()), &unnamed).await, CURSOR_MARK_UNSPECIFIED);
+
+    f.face.commit_for(&carried("H", ()), &commit("h", 3, Some((2, "why")))).await.expect("committed");
+    // Its retry after a lost answer: at the mark, Done, the skip not judged again.
+    let again = f.face.commit_for(&carried("H", ()), &commit("h", 3, Some((2, "why")))).await;
+    assert_eq!(again.expect("done").marks.map(|m| m.acked), Some(3));
+    assert_eq!(f.leader.skips.lock().expect("skips").len(), 1, "recorded once");
+}
+
+/// §2a: a commit past the log's end is refused by the deciding writer, naming the end.
+#[tokio::test]
+async fn a_commit_past_the_end_is_refused_naming_it() {
+    let f = fixture(&[("h/1", "posted")]);
+    let message = refused(f.face.commit_for(&carried("H", ()), &commit("h", 5, None)).await, COMMIT_PAST_END);
+    assert!(message.contains("ends at 1"), "{message}");
+    assert_eq!(f.log.next_offset(), Some(1));
+}
