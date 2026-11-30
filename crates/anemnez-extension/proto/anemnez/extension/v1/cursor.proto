@@ -121,7 +121,10 @@ message CursorCommitRequest {
   // the refusal gave and why it is given up. The leader records it as a fact on the product's log.
   // An `acked` commit that crosses an unreadable position without naming it here is refused
   // `cursor-skip-unnamed`, and one naming a position that reads fine is refused
-  // `cursor-skip-not-unreadable`, so the record only ever names a real loss.
+  // `cursor-skip-not-unreadable`, so the record only ever names a real loss. One skip names one
+  // position: a range crossing two unreadable positions is refused at the second. A range that
+  // can't be read within the call's bound is `cursor-range-unread`, naming how far it read
+  // (`read_to`): commit through that first, so the mark rises in steps.
   CursorSkip skip = 5;
 }
 

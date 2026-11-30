@@ -621,7 +621,12 @@ refuses `cursor-face-unserved` by name, as `events-call-unserved` is refused tod
   check is total and never a new hole: positions below the retained start pass on the trim's own rule (a client acking
   a `Trimmed` answer), and only retained positions are read. The read is bounded by the call's own bound as well as its
   span, since a client back from a long sleep can commit a large one, and a read that can't finish in it, or a store
-  read that fails, is Unclear by name with nothing written, never admitted unread.
+  read that fails, is Unclear by name with nothing written, never admitted unread. A read cut by the bound is
+  `cursor-range-unread`, naming how far it read (`read_to`), and the client commits through `read_to` first, so the
+  mark rises in steps and a large range is always got past (M m/58584). One skip names one position, so a range
+  crossing two unreadable positions is refused at the second. The record is written before the mark, keyed by
+  (recipient, position): a commit that dies between them leaves the record and an unmoved mark, and asking again
+  writes the same record once, never a moved mark with no record (M m/58584).
 - **`Cursor/Commit { recipient, mark: acked | handed, through, session }`**: moves that mark to `through`. The answer
   is the mark as it now stands. A commit at or below the mark is done (a repeat is harmless), and the client reads
   "ours or further" from the answer (rule 5). A commit naming no mark is refused `cursor-mark-unspecified`, never
