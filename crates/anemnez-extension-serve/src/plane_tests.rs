@@ -7,14 +7,14 @@ use anemnez_extension::mcp::Stamp;
 use anemnez_extension::peer::{
     BOUND_DECIDED_NOT_A_METHOD, CARRIED_CLAIM_NOT_A_LANE, CARRIED_NO_PREFACE, CARRIED_WRITE_UNBOUND,
     CLAIMED_METHOD_NOT_A_READ_OR_WRITE, CLAIMED_WRITE_NOT_A_WRITE, Code, FABRICD_READS_DESCRIBE_ONLY,
-    HOUSE_READS_FACES_ONLY, NOT_JUDGED, Peer, Role, STAMP_NOT_FROM_AGORA,
+    FAR_CALLER_NOT_HOUSE, HOUSE_READS_FACES_ONLY, NOT_JUDGED, Peer, Role, STAMP_NOT_FROM_AGORA,
 };
 
 use crate::accepted::{Accepted, Judged};
 use crate::journal::{CALL_METHOD, EVENTS_METHOD, WATCH_METHOD};
 use crate::pb;
 use crate::plane::{
-    ApiPlaneLayer, BoundDecided, CarriedBound, Claimed, ClaimedMethods, ClaimedWrites, PLANE_REFUSALS, Reads,
+    ApiPlaneLayer, BoundDecided, CarriedBound, Claimed, ClaimedMethods, ClaimedWrites, Far, PLANE_REFUSALS, Reads,
     api_admits, bound_admits, carried_admits, carried_call_admits, carried_claim, plane_admits, refused, said, said_on,
     stamp_bytes, taught,
 };
@@ -1232,4 +1232,71 @@ async fn the_layer_reads_a_house_readers_call_by_its_kind_and_refuses_by_its_own
     let (_, got, message) = through_the_plane(Role::HouseReader, FUNCTIONAL, b"x".to_vec()).await;
     assert_eq!(got, None, "a product method is never reached");
     assert!(message.starts_with("house-reads-faces-only: "), "{message}");
+}
+
+// ── The plane's one far rule (ergon:M/remote-plane-one-authorize) ─────────────────────────────────────────────────
+
+/// A call to `path` through `layer` on `judged`: the status, and whether a service on the plane saw it.
+async fn reaches(layer: &ApiPlaneLayer, judged: Judged, path: &str) -> (http::StatusCode, bool) {
+    use tower_layer::Layer as _;
+    use tower_service::Service as _;
+
+    let seen = Seen::<Claimed>::default();
+    let mut service = layer.layer(seen.clone());
+    let mut request = http::Request::builder().uri(path).body(tonic::body::empty_body()).expect("a request");
+    request.extensions_mut().insert(judged);
+    let response = service.call(request).await.expect("answered");
+    (response.status(), seen.got().is_some())
+}
+
+/// E m/48132's shape: a service with no rule of its own, every method a read, on a plane with a far rule. A far caller
+/// with no house preface, or another team's, is refused before it; a house product is served. Without the far rule the
+/// same stranger reads it, which is the hole.
+#[tokio::test]
+async fn a_service_with_no_rule_of_its_own_is_closed_to_a_far_stranger() {
+    const OWED: &str = LAND;
+    let reads = || Reads::of(&land_descriptor_as(pb::Effect::Read, pb::Callers::Agent));
+    let open = ApiPlaneLayer::new(reads());
+    let stranger = || carried(Some("node-b"));
+    let house = || carried_signed(anemnez_trust::ANEMNEZ_TEAM, "ai.anemnez.ergond");
+    assert_eq!(reaches(&open, stranger(), OWED).await, (http::StatusCode::OK, true), "no far rule: the hole");
+    let closed = ApiPlaneLayer::new(reads()).far(Far::HouseOnly);
+    assert_eq!(reaches(&closed, stranger(), OWED).await, (http::StatusCode::FORBIDDEN, false), "refused first");
+    assert_eq!(reaches(&closed, carried(None), OWED).await, (http::StatusCode::FORBIDDEN, false), "no preface");
+    let other = carried_signed("OTHERTEAM", "ai.anemnez.ergond");
+    assert_eq!(reaches(&closed, other, OWED).await, (http::StatusCode::FORBIDDEN, false), "another team");
+    assert_eq!(reaches(&closed, house(), OWED).await, (http::StatusCode::OK, true), "a house product reads it");
+    assert_eq!(closed.far_rule(), Some(&Far::HouseOnly));
+    assert_eq!(open.far_rule(), None);
+}
+
+/// Each arm, by value: named methods answer a far stranger and no others do, by full path; this host's peers are never
+/// far, whatever their role; and the refusal is far-caller-not-house, said and taught.
+#[test]
+fn the_far_rule_decides_carried_callers_alone() {
+    const OTHER: &str = "/horai.v1.Horai/Survey";
+    let stranger = carried(Some("node-b"));
+    let named = Far::Named(&[LAND]);
+    assert_eq!(named.admits(Some(&stranger), LAND), Ok(()));
+    assert_eq!(named.admits(Some(&stranger), OTHER), Err(FAR_CALLER_NOT_HOUSE), "a method added later is closed");
+    let longer = format!("{LAND}More");
+    assert_eq!(named.admits(Some(&stranger), &longer), Err(FAR_CALLER_NOT_HOUSE), "the whole path, never a prefix");
+    for role in [Role::Fabricd, Role::Agora, Role::Other, Role::HouseReader] {
+        assert_eq!(Far::HouseOnly.admits(Some(&judged(role)), OTHER), Ok(()), "{role:?} isn't far");
+    }
+    assert_eq!(Far::HouseOnly.admits(None, OTHER), Ok(()), "unjudged: not-judged is the plane's to say");
+    let status = crate::plane::refused(FAR_CALLER_NOT_HOUSE, OTHER);
+    assert!(status.message().starts_with("far-caller-not-house: "), "{}", status.message());
+}
+
+/// It only narrows: a named write that isn't a claimed one is still carried-write-unbound, and a claimed write the far
+/// rule doesn't name is refused first, its claim never read.
+#[tokio::test]
+async fn the_far_rule_never_admits_what_another_rule_refuses() {
+    let named = ApiPlaneLayer::new(Reads::default()).far(Far::Named(&[LAND]));
+    assert_eq!(reaches(&named, carried(Some("node-b")), LAND).await, (http::StatusCode::FORBIDDEN, false), "unbound");
+    let claiming = || ApiPlaneLayer::new(Reads::default()).claiming(claiming_land());
+    assert_eq!(carried_land(&claiming().far(Far::HouseOnly), None).await, (http::StatusCode::FORBIDDEN, None));
+    let claimed = Some(Some(Claimed { lane: "K".into(), via: "node-b".into() }));
+    assert_eq!(carried_land(&claiming().far(Far::Named(&[LAND])), None).await, (http::StatusCode::OK, claimed));
 }

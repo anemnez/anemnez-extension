@@ -48,9 +48,9 @@ use anemnez_extension::options::Effect;
 use anemnez_extension::peer::{
     BOUND_DECIDED_NOT_A_METHOD, CARRIED_CLAIM_NOT_A_LANE, CARRIED_NO_PREFACE, CARRIED_WRITE_UNBOUND,
     CLAIMED_METHOD_NOT_A_READ_OR_WRITE, CLAIMED_WRITE_NOT_A_WRITE, DESCRIPTOR_UNCHECKED, FABRICD_READS_DESCRIBE_ONLY,
-    HOUSE_READS_FACES_ONLY, NOT_JUDGED, PRODUCT_CALLER_NOT_ALLOWED, PRODUCT_CALLER_STAMPED, PRODUCT_CALLER_UNPROVEN,
-    PRODUCT_CALLER_UNTRUSTED, PRODUCT_CALLERS_NOT_A_PRODUCT_METHOD, PRODUCT_CALLERS_TWICE, PRODUCT_CALLERS_UNNAMED,
-    Role, STAMP_NOT_FROM_AGORA,
+    FAR_CALLER_NOT_HOUSE, HOUSE_READS_FACES_ONLY, NOT_JUDGED, PRODUCT_CALLER_NOT_ALLOWED, PRODUCT_CALLER_STAMPED,
+    PRODUCT_CALLER_UNPROVEN, PRODUCT_CALLER_UNTRUSTED, PRODUCT_CALLERS_NOT_A_PRODUCT_METHOD, PRODUCT_CALLERS_TWICE,
+    PRODUCT_CALLERS_UNNAMED, Role, STAMP_NOT_FROM_AGORA,
 };
 use anemnez_extension::teaching::{RetryClass, Teaching, Whose, status_details};
 use tonic::body::BoxBody;
@@ -86,11 +86,12 @@ pub enum PlaneRefusal {
     DescriptorUnchecked,
     BoundDecidedNotAMethod,
     HouseReadsFacesOnly,
+    FarCallerNotHouse,
 }
 
 impl PlaneRefusal {
     /// Every refusal, in the one order [`PLANE_REFUSALS`] lists their names.
-    pub const ALL: [PlaneRefusal; 18] = [
+    pub const ALL: [PlaneRefusal; 19] = [
         PlaneRefusal::NotJudged,
         PlaneRefusal::FabricdReadsDescribeOnly,
         PlaneRefusal::StampNotFromAgora,
@@ -109,6 +110,7 @@ impl PlaneRefusal {
         PlaneRefusal::DescriptorUnchecked,
         PlaneRefusal::BoundDecidedNotAMethod,
         PlaneRefusal::HouseReadsFacesOnly,
+        PlaneRefusal::FarCallerNotHouse,
     ];
 
     /// Its name on the wire, as every reader matches it.
@@ -133,6 +135,7 @@ impl PlaneRefusal {
             PlaneRefusal::DescriptorUnchecked => DESCRIPTOR_UNCHECKED,
             PlaneRefusal::BoundDecidedNotAMethod => BOUND_DECIDED_NOT_A_METHOD,
             PlaneRefusal::HouseReadsFacesOnly => HOUSE_READS_FACES_ONLY,
+            PlaneRefusal::FarCallerNotHouse => FAR_CALLER_NOT_HOUSE,
         }
     }
 
@@ -191,6 +194,11 @@ impl PlaneRefusal {
                 "a house reader, admitted by its team alone, reads the contract's faces: Describe, Health and the log's \
                  events, its Call by a read's kind",
             ),
+            PlaneRefusal::FarCallerNotHouse => Some(
+                "this plane answers another host's call to this method only from a house product, and this one came \
+                 through aegisd without a preface proving the house's team: call from a team-signed house build, or ask \
+                 the product's owner to name the method in its far rule",
+            ),
         }
     }
 
@@ -215,7 +223,8 @@ impl PlaneRefusal {
             | PlaneRefusal::ProductCallersTwice
             | PlaneRefusal::DescriptorUnchecked
             | PlaneRefusal::BoundDecidedNotAMethod
-            | PlaneRefusal::HouseReadsFacesOnly => Whose::Caller,
+            | PlaneRefusal::HouseReadsFacesOnly
+            | PlaneRefusal::FarCallerNotHouse => Whose::Caller,
         }
     }
 
@@ -240,7 +249,8 @@ impl PlaneRefusal {
             | PlaneRefusal::ProductCallersTwice
             | PlaneRefusal::DescriptorUnchecked
             | PlaneRefusal::BoundDecidedNotAMethod
-            | PlaneRefusal::HouseReadsFacesOnly => self.name(),
+            | PlaneRefusal::HouseReadsFacesOnly
+            | PlaneRefusal::FarCallerNotHouse => self.name(),
         }
     }
 
@@ -812,8 +822,8 @@ pub fn said_on(name: &'static str, path: &str) -> String {
 
 /// Every name the API plane refuses with, at a call or when the plane is built: the one list [`said`] and [`taught`]
 /// answer for, held by a row that reads this file's own refusals, so a new name can't go untaught (D m/30986).
-pub const PLANE_REFUSALS: [&str; 18] = {
-    let mut names = [""; 18];
+pub const PLANE_REFUSALS: [&str; 19] = {
+    let mut names = [""; 19];
     let mut i = 0;
     while i < PlaneRefusal::ALL.len() {
         names[i] = PlaneRefusal::ALL[i].name();
@@ -845,6 +855,35 @@ pub fn refused(name: &'static str, path: &str) -> tonic::Status {
     tonic::Status::with_details(tonic::Code::PermissionDenied, said, bytes::Bytes::from(details))
 }
 
+/// Who a plane reachable from another host answers, decided once for every service on it before any handler
+/// (ergon:M/remote-plane-one-authorize): a service or a method added later is closed to a far stranger until its
+/// product names it. A far caller is one aegisd carried here ([`Role::Carried`]); this host's own peers are judged by
+/// the plane's other rules, untouched. It only narrows: what it lets through still meets every other rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Far {
+    /// A far caller only as a house product, its preface proving the house's team ([`house_signed`]).
+    HouseOnly,
+    /// As [`Far::HouseOnly`], except these methods, by full path (`/pkg.Service/Method`), which answer any far caller
+    /// the plane's other rules admit.
+    Named(&'static [&'static str]),
+}
+
+impl Far {
+    /// Whether a call to `path` on a connection judged `judged` may go on to the plane's other rules. Pure.
+    ///
+    /// # Errors
+    /// [`FAR_CALLER_NOT_HOUSE`].
+    pub fn admits(&self, judged: Option<&Judged>, path: &str) -> Result<(), &'static str> {
+        let Some(far) = judged.filter(|j| j.role == Role::Carried) else { return Ok(()) };
+        let named = match self {
+            Far::HouseOnly => false,
+            Far::Named(methods) => methods.contains(&path),
+        };
+        if named || house_signed(far).is_ok() { Ok(()) } else { Err(PlaneRefusal::FarCallerNotHouse.name()) }
+    }
+}
+
 /// The API plane's rules as a layer on the product's server: each call is admitted by [`api_admits`] and
 /// [`carried_admits`] or answered PERMISSION_DENIED with the refusal's name and why ([`said`]), before any service
 /// sees it.
@@ -855,6 +894,7 @@ pub struct ApiPlaneLayer {
     claimed: ClaimedWrites,
     products: ProductCallers,
     bound: BoundDecided,
+    far: Option<Far>,
 }
 
 impl ApiPlaneLayer {
@@ -867,6 +907,7 @@ impl ApiPlaneLayer {
             claimed: ClaimedWrites::default(),
             products: ProductCallers::default(),
             bound: BoundDecided::default(),
+            far: None,
         }
     }
 
@@ -896,6 +937,19 @@ impl ApiPlaneLayer {
     pub fn bound_decided(self, bound: BoundDecided) -> ApiPlaneLayer {
         ApiPlaneLayer { bound, ..self }
     }
+
+    /// The same, answering callers from another host by `far`, before any other rule. A plane whose access is remote
+    /// takes one; without it far callers meet the plane's other rules alone, as before.
+    #[must_use]
+    pub fn far(self, far: Far) -> ApiPlaneLayer {
+        ApiPlaneLayer { far: Some(far), ..self }
+    }
+
+    /// The far rule this plane takes, so whoever serves it can refuse a remote access with none.
+    #[must_use]
+    pub fn far_rule(&self) -> Option<&Far> {
+        self.far.as_ref()
+    }
 }
 
 impl<S> tower_layer::Layer<S> for ApiPlaneLayer {
@@ -909,6 +963,7 @@ impl<S> tower_layer::Layer<S> for ApiPlaneLayer {
             claimed: self.claimed.clone(),
             products: self.products.clone(),
             bound: self.bound.clone(),
+            far: self.far.clone(),
         }
     }
 }
@@ -928,6 +983,7 @@ pub struct ApiPlaneService<S> {
     claimed: ClaimedWrites,
     products: ProductCallers,
     bound: BoundDecided,
+    far: Option<Far>,
 }
 
 type BoxFuture<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'static>>;
@@ -955,6 +1011,12 @@ where
     /// ([`carried_call_admits`]), the polled inner taken for it and a clone left in its place (tower's rule).
     fn call(&mut self, mut request: http::Request<BoxBody>) -> Self::Future {
         use futures_util::future::Either;
+        // The far rule first: a stranger from another host is answered before any service or other rule reads the call.
+        if let Some(far) = &self.far
+            && let Err(name) = far.admits(request.extensions().get::<Judged>(), request.uri().path())
+        {
+            return Either::Left(std::future::ready(Ok(forbidden(request.headers(), name, request.uri().path()))));
+        }
         // A bound this plane didn't seal is removed before anything reads it: the rules below, and the product's own
         // service (D m/44694).
         if request
@@ -1031,24 +1093,11 @@ where
                     };
                     match carried_call_admits(&bytes).map_err(|_| name) {
                         Ok(()) => inner.call(http::Request::from_parts(parts, replay(bytes))).await,
-                        Err(name) => Ok(answer_refusal(
-                            &parts.headers,
-                            refused(name, parts.uri.path()),
-                            http::StatusCode::FORBIDDEN,
-                            None,
-                        )),
+                        Err(name) => Ok(forbidden(&parts.headers, name, parts.uri.path())),
                     }
                 })))
             }
-            Err(name) => {
-                let refused = answer_refusal(
-                    request.headers(),
-                    refused(name, request.uri().path()),
-                    http::StatusCode::FORBIDDEN,
-                    None,
-                );
-                Either::Left(std::future::ready(Ok(refused)))
-            }
+            Err(name) => Either::Left(std::future::ready(Ok(forbidden(request.headers(), name, request.uri().path())))),
             Ok(admitted) => {
                 match admitted {
                     Some(Admitted::Claimed(claimed)) => {
@@ -1063,6 +1112,11 @@ where
             }
         }
     }
+}
+
+/// A plane refusal of a call to `path` as its caller reads it: [`refused`], PERMISSION_DENIED or HTTP 403.
+fn forbidden(headers: &http::HeaderMap, name: &'static str, path: &str) -> http::Response<BoxBody> {
+    answer_refusal(headers, refused(name, path), http::StatusCode::FORBIDDEN, None)
 }
 
 /// Whether a request is a gRPC call, by its content type (`application/grpc`, `application/grpc+proto`, ...): what

@@ -1087,6 +1087,16 @@ Agora carrying a caller's stamp is an agent's, never Agora's own: to a listed me
 `product-caller-stamped` by name, even where the list names Agora's identifier, so no agent reaches a product method as
 Agora (N m/43758). Only Agora's own call, unstamped (its delivery as a client), is judged as a product caller.
 
+<!-- claim: a-remote-plane-has-one-far-rule -->
+**A plane reachable from another host has one far rule, over every service on it** (E m/48132;
+ergon:M/remote-plane-one-authorize). `ApiPlaneLayer::far` decides a carried call before any service or other rule
+reads it: `Far::HouseOnly` answers only a house product (its preface proving the house's team), and `Far::Named` is the
+same except for the methods it names by full path. Any other far caller is refused `far-caller-not-house` by name, so a
+service, or a method, added later is closed to a stranger until its product names it. It only narrows: what it lets
+through still meets every other rule. This host's own peers aren't far. An agent's claimed call and a bound principal's
+come carried too, so a product that answers them from other hosts names those methods. Two steps: a plane with no far
+rule keeps today's rules until the SDK refuses to serve a remote access without one (`far_rule`).
+
 <!-- claim: a-carried-connection-says-its-preface-once -->
 **A carried connection says where it came from once, at accept** (K m/25625; M m/25661; D m/25623). aegisd writes
 one line before the product's HTTP/2, `anemnez-carried/1 <node> <base64 DER> <unique_id>:<boot>`, through the one

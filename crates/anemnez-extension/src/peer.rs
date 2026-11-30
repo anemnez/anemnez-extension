@@ -31,6 +31,8 @@ pub const CARRIED_WRITE_UNBOUND: &str = "carried-write-unbound";
 /// anything but the contract's faces (Describe, Health, the log's Watch and Events, and its Call by a read's kind):
 /// refused by name, so the grant never reaches a product's own method, whatever its effect.
 pub const HOUSE_READS_FACES_ONLY: &str = "house-reads-faces-only";
+/// A carried caller with no house preface, on a plane whose far rule admits house products alone to the method.
+pub const FAR_CALLER_NOT_HOUSE: &str = "far-caller-not-house";
 /// A carried call to a method whose descriptor says `callers = PRODUCT`, with no code identity in aegisd's preface: an
 /// older aegisd's line, or a caller its judge refused (D m/32662). One meaning, unproven, never admitted on silence.
 pub const PRODUCT_CALLER_UNPROVEN: &str = "product-caller-unproven";
