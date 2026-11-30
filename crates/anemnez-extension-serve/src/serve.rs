@@ -198,7 +198,7 @@ impl ApiFaces {
     /// m/59068).
     #[must_use]
     pub fn far(self, far: crate::plane::Far) -> ApiFaces {
-        ApiFaces { far: Some(crate::plane::FarRule { far, said: None }), ..self }
+        ApiFaces { far: Some(crate::plane::FarRule { far, said: None, board: None }), ..self }
     }
 
     /// [`ApiFaces::far`] at say (D m/59341, E m/59342): what `far` would refuse is counted in `said`, said, and admitted
@@ -206,7 +206,12 @@ impl ApiFaces {
     /// clean on every host.
     #[must_use]
     pub fn far_said(self, far: crate::plane::Far, said: crate::plane::FarSaid) -> ApiFaces {
-        ApiFaces { far: Some(crate::plane::FarRule { far, said: Some(said) }), ..self }
+        ApiFaces { far: Some(crate::plane::FarRule { far, said: Some(said), board: None }), ..self }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn board(&self) -> Board {
+        self.health.clone()
     }
 
     /// The far rule these faces take, so whoever serves them can refuse a remote access with none.
@@ -456,7 +461,7 @@ where
         .layer(admit)
         .layer(
             ApiPlaneLayer::new(crate::plane::Reads::of(faces.describe.descriptor()))
-                .far_ruled(faces.far)
+                .far_ruled(faces.far.map(|rule| rule.on(&faces.health)))
                 .reading_on(stop.clock.clone())
                 .claiming(faces.claimed)
                 .bound_decided(faces.bound)

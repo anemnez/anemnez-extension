@@ -1116,8 +1116,9 @@ service, or a method, added later is closed to a stranger until its product name
 through still meets every other rule. This host's own peers aren't far. An agent's claimed call and a bound principal's
 come carried too, so a product that answers them from other hosts names those methods. A product may take its rule at say first
 (`ApiFaces::far_said`, D m/59341, E m/59342): what it would refuse is admitted, counted in a `FarSaid` by method, node,
-why, code and claim, bounded, and said at its first and each tenfold, so a product enforces only once a day's counts
-read clean on every host. Two steps: a plane with no far
+why, code and claim, bounded, and said at its first, each tenfold and at least hourly while it goes on, so an hour with no line is an hour
+with none; its Health serves `far/would-refuse`, never failing, with the total and the top callers. A product enforces
+only once a day's log reads clean on every host. Two steps: a plane with no far
 rule keeps today's rules until the SDK refuses to serve a remote access without one (`far_rule`).
 
 <!-- claim: a-carried-connection-says-its-preface-once -->
