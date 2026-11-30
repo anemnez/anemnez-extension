@@ -687,6 +687,11 @@ re-encoding. `unary` calls the exact method path over a raw-bytes codec, and `de
 back into JSON with the proto's own field names and every field present. Substrate's Lua mount and
 Agora's MCP face both call it.
 
+<!-- claim: a-client-call-rides-what-it-is-handed -->
+**A client call rides what it is handed** (METRICS.md §6; Q's ask, 2026-11-30). `unary`, `events_page`, `health`,
+`EventsCall` and `EventsFrames` take anything that carries a gRPC call as a tonic `Channel` does (`Carries`), so a channel
+under a layer, such as the SDK's traced one, stamps every call, and no caller forks one to wrap it.
+
 ## 5. A name a person reads: `label::plain_label` (D, H, 2026-11-09)
 
 <!-- claim: a-name-is-judged-by-one-check-from-unicodes-own-data -->
