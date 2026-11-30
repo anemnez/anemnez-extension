@@ -67,6 +67,7 @@ pub const DESCRIBE_PREFIX: &str = "/anemnez.extension.v1.Describe/";
 /// its wire name, its why, and whose it is to fix are exhaustive matches, so a new refusal is said and taught or the
 /// crate doesn't build. The pub fns keep answering `&'static str` names ([`PlaneRefusal::name`]), so no signature moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PlaneRefusal {
     NotJudged,
     FabricdReadsDescribeOnly,
@@ -870,7 +871,9 @@ pub enum Far {
 }
 
 impl Far {
-    /// Whether a call to `path` on a connection judged `judged` may go on to the plane's other rules. Pure.
+    /// Whether a call to `path` on a connection judged `judged` may go on to the plane's other rules. Pure. A call no
+    /// accept judged goes on, and the plane's next rule refuses it ([`api_admits`]'s `not-judged`), so a missing judgement
+    /// is never a way round this one (E m/57801).
     ///
     /// # Errors
     /// [`FAR_CALLER_NOT_HOUSE`].

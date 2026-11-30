@@ -1300,3 +1300,28 @@ async fn the_far_rule_never_admits_what_another_rule_refuses() {
     let claimed = Some(Some(Claimed { lane: "K".into(), via: "node-b".into() }));
     assert_eq!(carried_land(&claiming().far(Far::Named(&[LAND])), None).await, (http::StatusCode::OK, claimed));
 }
+
+/// E m/57801: a call no accept judged is refused by the plane's own rule, whatever the far rule: never served, on a read,
+/// on a method the far rule names, or on a bound-decided one.
+#[tokio::test]
+async fn an_unjudged_call_is_never_served_past_a_far_rule() {
+    use tower_layer::Layer as _;
+    use tower_service::Service as _;
+
+    let reads = || Reads::of(&land_descriptor_as(pb::Effect::Read, pb::Callers::Agent));
+    let layers = [
+        ApiPlaneLayer::new(reads()).far(Far::HouseOnly),
+        ApiPlaneLayer::new(reads()).far(Far::Named(&[LAND])),
+        ApiPlaneLayer::new(Reads::default()).claiming(claiming_land()).far(Far::Named(&[LAND])),
+        ApiPlaneLayer::new(Reads::default()).bound_decided(deciding(pb::Effect::Act)).far(Far::Named(&[LAND])),
+    ];
+    for (i, layer) in layers.into_iter().enumerate() {
+        let seen = Seen::<Claimed>::default();
+        let mut service = layer.layer(seen.clone());
+        let mut request = http::Request::builder().uri(LAND).body(tonic::body::empty_body()).expect("a request");
+        request.extensions_mut().insert(bound());
+        let response = service.call(request).await.expect("answered");
+        assert_eq!(response.status(), http::StatusCode::FORBIDDEN, "layer {i}");
+        assert!(seen.got().is_none(), "layer {i}: no service saw it");
+    }
+}

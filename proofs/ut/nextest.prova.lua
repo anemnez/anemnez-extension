@@ -279,6 +279,7 @@ spoken_for("a-carried-write-may-be-admitted-for-a-claimed-lane (reads)", "plane_
 spoken_for("a-carried-write-may-be-admitted-for-a-claimed-lane (attribution)", "plane_tests::a_listed_carried_read_is_attributed_when_its_claim_holds_and_served_when_it_doesnt")
 spoken_for("a-remote-plane-has-one-far-rule", "plane_tests::a_service_with_no_rule_of_its_own_is_closed_to_a_far_stranger")
 spoken_for("a-remote-plane-has-one-far-rule (each arm)", "plane_tests::the_far_rule_decides_carried_callers_alone")
+spoken_for("a-remote-plane-has-one-far-rule (unjudged)", "plane_tests::an_unjudged_call_is_never_served_past_a_far_rule")
 spoken_for("a-remote-plane-has-one-far-rule (it only narrows)", "plane_tests::the_far_rule_never_admits_what_another_rule_refuses")
 spoken_for("a-carried-connection-says-its-preface-once", "serve_fn_tests::a_carried_connections_preface_rides_its_requests_and_http2_after_it_is_served")
 spoken_for("a-carried-connection-says-its-preface-once (only a carried peer)", "opening::tests::only_a_carried_peer_may_open_with_a_preface_line")
