@@ -114,26 +114,38 @@ impl std::fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-/// The exact bytes a signature covers.
+/// The exact bytes a signature covers: [`framed`], with `alg`'s tag framed right after the domain.
+///
+/// # Errors
+/// As [`framed`].
+pub fn message(domain: &str, alg: Alg, parts: &[Part<'_>]) -> Result<Vec<u8>, Refusal> {
+    let all: Vec<Part<'_>> = std::iter::once(Part::Str(alg.tag())).chain(parts.iter().copied()).collect();
+    framed(domain, &all)
+}
+
+/// The one framing alone, for a keyed hash or a digest, never a signature (N m/59017): `domain`, then each part, each as
+/// its length (u32, big-endian) and its bytes, so no two different lists of parts frame alike. It has no algorithm's
+/// tag, which is a signature's to bind: sign only through [`sign`]. Each use names a `domain` of its own, never a signed
+/// schema's, so its bytes are never a signed message's.
 ///
 /// # Errors
 /// [`Refusal::Malformed`] for a part longer than a u32 length can frame (no schema has one; a
 /// token is at most 1 KiB).
-pub fn message(domain: &str, alg: Alg, parts: &[Part<'_>]) -> Result<Vec<u8>, Refusal> {
-    fn put(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), Refusal> {
-        let len = u32::try_from(bytes.len())
-            .map_err(|_| Refusal::Malformed(format!("a {}-byte part is too long to frame", bytes.len())))?;
-        out.extend_from_slice(&len.to_be_bytes());
-        out.extend_from_slice(bytes);
-        Ok(())
-    }
+pub fn framed(domain: &str, parts: &[Part<'_>]) -> Result<Vec<u8>, Refusal> {
     let mut out = Vec::new();
-    put(&mut out, domain.as_bytes())?;
-    put(&mut out, alg.tag().as_bytes())?;
+    frame(&mut out, domain.as_bytes())?;
     for part in parts {
-        put(&mut out, &part.bytes())?;
+        frame(&mut out, &part.bytes())?;
     }
     Ok(out)
+}
+
+fn frame(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), Refusal> {
+    let len = u32::try_from(bytes.len())
+        .map_err(|_| Refusal::Malformed(format!("a {}-byte part is too long to frame", bytes.len())))?;
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(bytes);
+    Ok(())
 }
 
 /// Sign `parts` under `domain` with the private key `seed` (the minting side: Substrate for a
@@ -257,6 +269,36 @@ mod tests {
         want.extend_from_slice(&[0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 2]);
         want.extend_from_slice(&[0, 0, 0, 2, 9, 9]);
         assert_eq!(m, want);
+    }
+
+    /// N m/59017: the framing alone, byte for byte, with no algorithm's tag; it is what a message frames, so the two never
+    /// drift; and no two lists of parts frame alike, whichever boundary a byte moves across, the domain's included.
+    #[test]
+    fn the_framing_alone_is_the_domain_and_each_part_length_prefixed() {
+        let bytes = framed("d", &[Part::U64(2), Part::Str("ab"), Part::Str("")]).unwrap();
+        let mut want = vec![0, 0, 0, 1, b'd'];
+        want.extend_from_slice(&[0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 2]);
+        want.extend_from_slice(&[0, 0, 0, 2, b'a', b'b']);
+        want.extend_from_slice(&[0, 0, 0, 0]);
+        assert_eq!(bytes, want);
+        let signed = message(DOMAIN, Alg::P256, &parts("a")).unwrap();
+        let [one, two, three] = parts("a");
+        assert_eq!(framed(DOMAIN, &[Part::Str(Alg::P256.tag()), one, two, three]).unwrap(), signed);
+
+        let lists: [(&str, &[&str]); 7] = [
+            (DOMAIN, &["ab", "c"]),
+            (DOMAIN, &["a", "bc"]),
+            (DOMAIN, &["abc"]),
+            (DOMAIN, &["abc", ""]),
+            (DOMAIN, &["device", "_id:x"]),
+            (DOMAIN, &["device_id", ":x"]),
+            ("anemnez-test/1a", &["b", "c"]),
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        for (domain, texts) in lists {
+            let parts: Vec<Part<'_>> = texts.iter().map(|t| Part::Str(t)).collect();
+            assert!(seen.insert(framed(domain, &parts).unwrap()), "{domain} {texts:?} frames like another");
+        }
     }
 
     /// A length prefix keeps part boundaries: moving a byte across them changes the message.
