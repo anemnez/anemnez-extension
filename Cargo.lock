@@ -663,12 +663,12 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 [[package]]
 name = "hydramq-cursor"
 version = "0.5.0"
-source = "git+ssh://git@github.com/anemnez/hydramq.git?rev=ccbf7f15f45d#ccbf7f15f45d178ccfe131e35bcfb8706c20ac5b"
+source = "git+ssh://git@github.com/anemnez/hydramq.git?rev=1d26fca5da01#1d26fca5da0137a0c1f38b08439d3ca5cdbca67b"
 
 [[package]]
 name = "hydramq-cursors"
 version = "0.5.0"
-source = "git+ssh://git@github.com/anemnez/hydramq.git?rev=ccbf7f15f45d#ccbf7f15f45d178ccfe131e35bcfb8706c20ac5b"
+source = "git+ssh://git@github.com/anemnez/hydramq.git?rev=1d26fca5da01#1d26fca5da0137a0c1f38b08439d3ca5cdbca67b"
 dependencies = [
  "hydramq-cursor",
  "hydramq-log",
@@ -678,7 +678,7 @@ dependencies = [
 [[package]]
 name = "hydramq-events"
 version = "0.5.0"
-source = "git+ssh://git@github.com/anemnez/hydramq.git?rev=ccbf7f15f45d#ccbf7f15f45d178ccfe131e35bcfb8706c20ac5b"
+source = "git+ssh://git@github.com/anemnez/hydramq.git?rev=1d26fca5da01#1d26fca5da0137a0c1f38b08439d3ca5cdbca67b"
 dependencies = [
  "anemnez-clock",
  "hydramq-cursor",
@@ -691,7 +691,7 @@ dependencies = [
 [[package]]
 name = "hydramq-log"
 version = "0.5.0"
-source = "git+ssh://git@github.com/anemnez/hydramq.git?rev=ccbf7f15f45d#ccbf7f15f45d178ccfe131e35bcfb8706c20ac5b"
+source = "git+ssh://git@github.com/anemnez/hydramq.git?rev=1d26fca5da01#1d26fca5da0137a0c1f38b08439d3ca5cdbca67b"
 dependencies = [
  "anemnez-clock",
  "anemnez-layout",
@@ -706,17 +706,17 @@ dependencies = [
 [[package]]
 name = "hydramq-log-kernel"
 version = "0.5.0"
-source = "git+ssh://git@github.com/anemnez/hydramq.git?rev=ccbf7f15f45d#ccbf7f15f45d178ccfe131e35bcfb8706c20ac5b"
+source = "git+ssh://git@github.com/anemnez/hydramq.git?rev=1d26fca5da01#1d26fca5da0137a0c1f38b08439d3ca5cdbca67b"
 
 [[package]]
 name = "hydramq-message"
 version = "0.5.0"
-source = "git+ssh://git@github.com/anemnez/hydramq.git?rev=ccbf7f15f45d#ccbf7f15f45d178ccfe131e35bcfb8706c20ac5b"
+source = "git+ssh://git@github.com/anemnez/hydramq.git?rev=1d26fca5da01#1d26fca5da0137a0c1f38b08439d3ca5cdbca67b"
 
 [[package]]
 name = "hydramq-queue"
 version = "0.5.0"
-source = "git+ssh://git@github.com/anemnez/hydramq.git?rev=ccbf7f15f45d#ccbf7f15f45d178ccfe131e35bcfb8706c20ac5b"
+source = "git+ssh://git@github.com/anemnez/hydramq.git?rev=1d26fca5da01#1d26fca5da0137a0c1f38b08439d3ca5cdbca67b"
 dependencies = [
  "anemnez-clock",
  "hydramq-cursor",
@@ -725,7 +725,7 @@ dependencies = [
 [[package]]
 name = "hydramq-topics"
 version = "0.5.0"
-source = "git+ssh://git@github.com/anemnez/hydramq.git?rev=ccbf7f15f45d#ccbf7f15f45d178ccfe131e35bcfb8706c20ac5b"
+source = "git+ssh://git@github.com/anemnez/hydramq.git?rev=1d26fca5da01#1d26fca5da0137a0c1f38b08439d3ca5cdbca67b"
 dependencies = [
  "anemnez-clock",
  "anemnez-layout",
