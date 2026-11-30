@@ -616,6 +616,14 @@ refuses `cursor-face-unserved` by name, as `events-call-unserved` is refused tod
   (D m/58507): the product writes a fact where it writes its own facts, naming the position, the recipient, who
   committed past it and why ("skipped unreadable at n for <recipient> by <caller>"), so an audit finds every item a
   recipient never got. A commit past an unreadable position with no such record is a silent skip with extra steps.
+  So the skip is named on the wire (D m/58574): `Commit` carries an optional `skip { position, why }`, and the leader
+  records the fact from it. The host reads every rising `acked` commit's range (`acked`, `through`] with the product's
+  item function, and refuses a crossing of an unreadable position that names no skip, `cursor-skip-unnamed`, naming
+  the position and writing nothing. A skip naming a position that reads fine is `cursor-skip-not-unreadable`. The
+  check is total and never a new hole: positions below the retained start pass on the trim's own rule (a client acking
+  a `Trimmed` answer), and only retained positions are read. The read is bounded by the call's own bound as well as its
+  span, since a client back from a long sleep can commit a large one, and a read that can't finish in it, or a store
+  read that fails, is Unclear by name with nothing written, never admitted unread.
 - **`Cursor/Commit { recipient, mark: acked | handed, through, session }`**: moves that mark to `through`. The answer
   is the mark as it now stands. A commit at or below the mark is done (a repeat is harmless), and the client reads
   "ours or further" from the answer (rule 5). A commit naming no mark is refused `cursor-mark-unspecified`, never

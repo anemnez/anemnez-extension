@@ -117,6 +117,20 @@ message CursorCommitRequest {
   uint64 through = 3;
   // The session that was handed it: rides `handed`, for diagnosis only.
   string session = 4;
+  // The deliberate way past an event the product can't read (`cursor-item-unreadable`): the position
+  // the refusal gave and why it is given up. The leader records it as a fact on the product's log.
+  // An `acked` commit that crosses an unreadable position without naming it here is refused
+  // `cursor-skip-unnamed`, and one naming a position that reads fine is refused
+  // `cursor-skip-not-unreadable`, so the record only ever names a real loss.
+  CursorSkip skip = 5;
+}
+
+// A position given up on purpose: an event the product can't read as an item.
+message CursorSkip {
+  // The position the `cursor-item-unreadable` refusal named.
+  uint64 position = 1;
+  // Why it is given up, for the record an audit reads.
+  string why = 2;
 }
 
 message CursorCommitReply {
