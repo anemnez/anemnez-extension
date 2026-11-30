@@ -17,6 +17,9 @@ use crate::pb;
 /// The event kind a health change is published as.
 pub const KIND: &str = "health";
 
+/// The parts -serve itself serves on a product's board: a product's own sync never removes one.
+pub const SERVE_PARTS: [&str; 1] = [crate::plane::FAR_SAID_PART];
+
 /// An extension's health board. Cloning it shares the one board.
 #[derive(Clone)]
 pub struct Board {
@@ -69,9 +72,9 @@ impl Board {
         true
     }
 
-    /// Make the parts exactly `parts`, for a product that recomputes them all on a period: parts not
-    /// named are removed, and ONE event is published only if anything changed. Answers whether
-    /// anything did.
+    /// Make the product's parts exactly `parts`, for a product that recomputes them all on a period: parts not
+    /// named are removed, but those -serve itself serves ([`SERVE_PARTS`]: D m/59388), and ONE event is published
+    /// only if anything changed. Answers whether anything did.
     pub fn sync_parts<'a, I>(&self, parts: I) -> bool
     where
         I: IntoIterator<Item = (&'a str, State, &'a str)>,
@@ -85,7 +88,7 @@ impl Board {
             named.push(name);
         }
         let before = reply.parts.len();
-        reply.parts.retain(|p| named.contains(&p.name.as_str()));
+        reply.parts.retain(|p| named.contains(&p.name.as_str()) || SERVE_PARTS.contains(&p.name.as_str()));
         changed |= reply.parts.len() != before;
         if changed {
             self.publish(&mut reply);
