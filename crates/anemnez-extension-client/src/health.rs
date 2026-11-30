@@ -53,11 +53,7 @@ impl std::error::Error for HealthUnread {}
 ///
 /// # Errors
 /// [`HealthUnread`], by name: unanswered within the bound or unreachable, refused, or not a `HealthReply`.
-pub async fn health(
-    channel: tonic::transport::Channel,
-    clock: &Clock,
-    within: Duration,
-) -> Result<Health, HealthUnread> {
+pub async fn health(channel: impl crate::Carries, clock: &Clock, within: Duration) -> Result<Health, HealthUnread> {
     // `HealthRequest` has no fields: its encoding is empty.
     let call = crate::unary(channel, HEALTH_PATH, Vec::new(), tonic::metadata::MetadataMap::new());
     let answered = clock

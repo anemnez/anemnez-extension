@@ -277,6 +277,8 @@ spoken_for("a-local-product-caller-is-judged-as-a-carried-one (a stamped Agora c
 spoken_for("a-local-product-caller-is-judged-as-a-carried-one (two steps)", "plane_tests::a_local_caller_to_a_method_with_no_list_keeps_todays_path")
 spoken_for("a-carried-write-may-be-admitted-for-a-claimed-lane (reads)", "plane_tests::a_carried_read_with_a_stamp_is_admitted_as_a_read_and_its_stamp_unused")
 spoken_for("a-carried-write-may-be-admitted-for-a-claimed-lane (attribution)", "plane_tests::a_listed_carried_read_is_attributed_when_its_claim_holds_and_served_when_it_doesnt")
+spoken_for("a-client-call-rides-what-it-is-handed", "carries_tests::every_call_rides_the_layer_it_is_handed")
+spoken_for("a-client-call-rides-what-it-is-handed (a channel, layered or not)", "carries_tests::a_channel_and_a_layered_channel_carry")
 spoken_for("a-remote-plane-has-one-far-rule", "plane_tests::a_service_with_no_rule_of_its_own_is_closed_to_a_far_stranger")
 spoken_for("a-remote-plane-has-one-far-rule (each arm)", "plane_tests::the_far_rule_decides_carried_callers_alone")
 spoken_for("a-remote-plane-has-one-far-rule (unjudged)", "plane_tests::an_unjudged_call_is_never_served_past_a_far_rule")

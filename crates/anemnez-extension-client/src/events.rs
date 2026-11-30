@@ -22,19 +22,19 @@ pub const WATCH_PATH: &str = "/anemnez.extension.v1.Events/Watch";
 
 /// One product's `Events/Call`, on `channel`, bounded on `clock`.
 #[derive(Clone)]
-pub struct EventsCall {
-    channel: tonic::transport::Channel,
+pub struct EventsCall<C = tonic::transport::Channel> {
+    channel: C,
     clock: Clock,
 }
 
-impl EventsCall {
+impl<C: crate::Carries> EventsCall<C> {
     #[must_use]
-    pub fn new(channel: tonic::transport::Channel, clock: Clock) -> EventsCall {
+    pub fn new(channel: C, clock: Clock) -> EventsCall<C> {
         EventsCall { channel, clock }
     }
 }
 
-impl hydramq_events::wire::AsyncCall for EventsCall {
+impl<C: crate::Carries> hydramq_events::wire::AsyncCall for EventsCall<C> {
     async fn call(&self, request: &[u8], bound: Duration) -> Result<Vec<u8>, EventsError> {
         let sent = CallRequest { request: request.to_vec() }.encode_to_vec();
         let call = crate::unary(self.channel.clone(), CALL_PATH, sent, tonic::metadata::MetadataMap::new());
@@ -64,7 +64,7 @@ impl EventsFrames {
     /// # Errors
     /// The product refused it, or did not answer within `bound`: [`EventsError::Unclear`].
     pub async fn open(
-        channel: tonic::transport::Channel,
+        channel: impl crate::Carries,
         clock: Clock,
         request: &[u8],
         bound: Duration,
@@ -73,7 +73,7 @@ impl EventsFrames {
         let path = http::uri::PathAndQuery::from_static(WATCH_PATH);
         let open = async {
             let mut grpc = tonic::client::Grpc::new(channel);
-            grpc.ready().await.map_err(|e| tonic::Status::unavailable(e.to_string()))?;
+            grpc.ready().await.map_err(crate::not_ready)?;
             grpc.server_streaming(tonic::Request::new(sent), path, crate::Raw).await
         };
         let opened = clock

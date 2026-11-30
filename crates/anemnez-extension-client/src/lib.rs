@@ -196,13 +196,49 @@ fn where_in(e: &serde_json::Error, path: &str) -> String {
     format!("more than one JSON value, for {path} ({})", place(e))
 }
 
+/// What a call rides: a tonic `Channel`, or anything that carries a gRPC call as one does, such as a channel wrapped by a
+/// layer that stamps each request (the SDK's traced channel, METRICS.md §6). Implemented for every such service, never by
+/// hand, so a call is traced by what it is handed and no caller forks one to wrap it (Q's ask, 2026-11-30).
+pub trait Carries:
+    tonic::client::GrpcService<
+        tonic::body::BoxBody,
+        ResponseBody: tonic::codegen::Body<Data = bytes::Bytes, Error: Into<tonic::codegen::StdError>> + Send + 'static,
+        Error: Into<tonic::codegen::StdError>,
+        Future: Send,
+    > + Clone
+    + Send
+    + Sync
+    + 'static
+{
+}
+
+impl<C> Carries for C where
+    C: tonic::client::GrpcService<
+            tonic::body::BoxBody,
+            ResponseBody: tonic::codegen::Body<Data = bytes::Bytes, Error: Into<tonic::codegen::StdError>>
+                              + Send
+                              + 'static,
+            Error: Into<tonic::codegen::StdError>,
+            Future: Send,
+        > + Clone
+        + Send
+        + Sync
+        + 'static
+{
+}
+
+/// Why a channel isn't ready for a call: the transport's words, unavailable.
+pub(crate) fn not_ready(e: impl Into<tonic::codegen::StdError>) -> tonic::Status {
+    tonic::Status::unavailable(e.into().to_string())
+}
+
 /// A unary call to `path` with `request`, exactly the bytes [`Calls::encode`] answered, and `metadata`
 /// (the principal token, when minted), answering the reply's bytes.
 ///
 /// # Errors
 /// The product's status, or the transport's (boxed: a `Status` is large).
 pub async fn unary(
-    channel: tonic::transport::Channel,
+    channel: impl Carries,
     path: &str,
     request: Vec<u8>,
     metadata: tonic::metadata::MetadataMap,
@@ -210,7 +246,7 @@ pub async fn unary(
     let path: http::uri::PathAndQuery =
         path.parse().map_err(|_| Box::new(tonic::Status::invalid_argument(format!("{path} is not a method path"))))?;
     let mut grpc = tonic::client::Grpc::new(channel);
-    grpc.ready().await.map_err(|e| Box::new(tonic::Status::unavailable(e.to_string())))?;
+    grpc.ready().await.map_err(|e| Box::new(not_ready(e)))?;
     let mut call = tonic::Request::new(request);
     *call.metadata_mut() = metadata;
     grpc.unary(call, path, Raw).await.map(tonic::Response::into_inner).map_err(Box::new)
@@ -275,7 +311,7 @@ struct EventCursor {
 /// # Errors
 /// The stream couldn't be opened within `within`, or the product refused it: its status.
 pub async fn events_page(
-    channel: tonic::transport::Channel,
+    channel: impl Carries,
     path: &str,
     request: Vec<u8>,
     metadata: tonic::metadata::MetadataMap,
@@ -292,7 +328,7 @@ pub async fn events_page(
     let opened = clock
         .timeout(left(clock), async {
             let mut grpc = tonic::client::Grpc::new(channel);
-            grpc.ready().await.map_err(|e| tonic::Status::unavailable(e.to_string()))?;
+            grpc.ready().await.map_err(not_ready)?;
             let mut call = tonic::Request::new(request);
             *call.metadata_mut() = metadata;
             grpc.server_streaming(call, path, Raw).await
@@ -386,3 +422,7 @@ impl tonic::codec::Decoder for Raw {
 
 #[cfg(test)]
 mod client_tests;
+
+#[cfg(test)]
+#[path = "carries_tests.rs"]
+mod carries_tests;
