@@ -603,9 +603,19 @@ refuses `cursor-face-unserved` by name, as `events-call-unserved` is refused tod
   as Events/Events does (D m/40656), and a scan cut short by the bound answers what it found with `scanned_to`, where
   to read on. So an empty answer with `scanned_to` at the head is caught up, and one short of the head is not, and is
   never taken as caught up (M m/43563 3, D m/43564 1).
+  Two refusals of `Next`, by name (M m/58308). Marks the product's store couldn't read are `cursor-marks-unread`,
+  never read as a fresh recipient's, which would hand every item again. An event the product can't read as an item
+  is never taken as not the recipient's, which would move `scanned_to` past it and lose it silently: it ends the page
+  before it (items found are answered with `scanned_to` short of it), and with none found it is
+  `cursor-item-unreadable`, naming its position, and the product says it in its Health. Since its reader can't say
+  whose it is, it stops every recipient of that log at that position until the reader is fixed. The way past it is
+  deliberate, never an automatic skip (M m/58449): a `Commit { acked, through }` naming the position the refusal
+  gave, so the item is given up by someone who read why.
 - **`Cursor/Commit { recipient, mark: acked | handed, through, session }`**: moves that mark to `through`. The answer
   is the mark as it now stands. A commit at or below the mark is done (a repeat is harmless), and the client reads
-  "ours or further" from the answer (rule 5). Two refusals, by name (M 1, 2):
+  "ours or further" from the answer (rule 5). A commit naming no mark is refused `cursor-mark-unspecified`, never
+  read as `acked`, and one asked of a replica that couldn't reach the leader is Unclear, naming the leader, never
+  refused (M m/58440). Two rules of the mark, by name (M 1, 2):
   - `commit-past-end`, naming the log's end: `through` past the end is refused, since a client can't have been
     handed it, and committing it would skip the items between for good. The end is the deciding writer's, where the
     mark is fenced (the leader the commit reaches through Reach), never a lagging replica's, so an item a fresher

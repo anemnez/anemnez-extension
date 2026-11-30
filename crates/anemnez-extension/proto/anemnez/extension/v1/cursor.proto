@@ -18,7 +18,9 @@ service Cursor {
   // Moves one mark to `through`. The answer is the mark as it now stands: a commit at or below it
   // is done (a repeat is harmless). Past the log's end it is refused `commit-past-end`, naming the
   // end. An `acked` past `handed` raises `handed` with it. A commit goes to the product's leader;
-  // asked of another, it is refused naming the leader to ask.
+  // asked of another that couldn't reach it, it is answered Unclear naming the leader, never refused:
+  // nothing was committed, and asking the leader again is safe, since a mark only rises. A commit
+  // whose mark is unspecified is refused `cursor-mark-unspecified`, never read as `acked`.
   rpc Commit(CursorCommitRequest) returns (CursorCommitReply);
 }
 
@@ -33,6 +35,8 @@ message CursorMarks {
 
 // How soon an item asks to reach its recipient (hydramq-deliver's urgency).
 enum CursorUrgency {
+  // An item whose producer says no urgency (an older build, or a field it never sets): every
+  // client reads it as LATER, never sooner, so no client wakes a recipient on a guess.
   CURSOR_URGENCY_UNSPECIFIED = 0;
   CURSOR_URGENCY_LATER = 1;
   CURSOR_URGENCY_SOON = 2;
@@ -50,6 +54,7 @@ message CursorItem {
   string kind = 3;
   CursorUrgency urgency = 4;
   // What it is the latest value of, when it is one: the newest per (sender, subject) supersedes.
+  // Empty: none.
   string subject = 5;
   // The position of the item it answers, in the same log; 0 for none.
   uint64 re = 6;
@@ -62,7 +67,7 @@ message CursorNextRequest {
   string recipient = 1;
   // Items past this position: the recipient's `acked`, or the last position the client saw.
   uint64 after = 2;
-  // At most this many items (at least one).
+  // At most this many items. 0 reads as 1: every call can be answered an item.
   uint32 max = 3;
 }
 
@@ -96,6 +101,7 @@ message CursorTrimmed {
 
 // Which of a recipient's two marks a commit moves.
 enum CursorMark {
+  // No mark named: a commit with it is refused `cursor-mark-unspecified`, never read as ACKED.
   CURSOR_MARK_UNSPECIFIED = 0;
   // The newest position a turn ended Ok with: load-bearing.
   CURSOR_MARK_ACKED = 1;
