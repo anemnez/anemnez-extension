@@ -1,0 +1,331 @@
+//! One row per path of the identity census (prosopon IDENTITY-CENSUS.md, A to O), each by value; then what no caller may
+//! raise, and what is said of what was set aside.
+
+use super::*;
+use crate::carried::{CodeIdentity, Holder};
+use crate::mcp::StampLease;
+
+fn code(identifier: &str) -> Result<Code, String> {
+    Ok(Code { identifier: identifier.into(), team: "HOUSE".into() })
+}
+
+fn name(said: &str) -> Name {
+    Name::new(said).expect("a plain label")
+}
+
+fn local(role: Role, code: &Result<Code, String>) -> Option<Accept<'_>> {
+    Some(Accept { role, code, carried: None })
+}
+
+fn preface(code: Option<&str>) -> Preface {
+    let preface = Preface::new("node-far", vec![0x30, 0x01], Holder { unique_id: 7, boot: "1.1".into() });
+    match code {
+        None => preface,
+        Some(identifier) => preface.with_code(CodeIdentity { team: "HOUSE".into(), identifier: identifier.into() }),
+    }
+}
+
+fn said(lane: Option<&str>, cwd: Option<&str>, lease: Option<StampLease>) -> Stamp {
+    Stamp::new(lane.map(str::to_owned), cwd.map(str::to_owned), lease)
+}
+
+/// A stamp's bytes, as a peer that nothing vouches for sends them.
+fn stamp(lane: Option<&str>, cwd: Option<&str>, lease: Option<StampLease>) -> Vec<u8> {
+    said(lane, cwd, lease).to_metadata()
+}
+
+fn live() -> Option<StampLease> {
+    Some(StampLease::new(7, false))
+}
+
+fn someone() -> Principal {
+    let principal = Principal::new("ybor", "0198-opaque").expect("well formed");
+    principal.workload(Some("user:0198".into())).expect("well formed")
+}
+
+fn named(caller: &Caller) -> Option<(&str, Proof)> {
+    caller.on_behalf.name.as_ref().map(|(name, proof)| (name.as_str(), *proof))
+}
+
+/// A, B: an MCP client through Agora. Placed when Agora's stamp has a kernel-proven place and a live lease; a claim
+/// without either; nobody with no lane, or when the stamp doesn't parse. The session's own claim and placement aren't
+/// the peer's (the peer is agorad), so neither is read.
+#[test]
+fn a_b_an_agent_through_agora_is_placed_only_by_a_proven_place_and_a_live_lease() {
+    let agora = code("ai.anemnez.agora");
+    let cases = [
+        (Some(said(Some("M"), Some("/repo"), live())), Some(("M", Proof::Placed))),
+        (Some(said(Some("M"), Some("/repo"), Some(StampLease::new(7, true)))), Some(("M", Proof::Claimed))),
+        (Some(said(Some("M"), None, live())), Some(("M", Proof::Claimed))),
+        (Some(said(Some("M"), Some("/repo"), None)), Some(("M", Proof::Claimed))),
+        (Some(said(None, Some("/repo"), None)), None),
+        (Some(Stamp::unvouched()), None),
+        (None, None),
+    ];
+    let bytes = stamp(Some("Z"), Some("/repo"), live());
+    for (vouched, want) in cases {
+        let presented = Presented {
+            stamp: Some(&bytes),
+            vouched: vouched.clone(),
+            claim: Some(name("X")),
+            placement: Placement::Bound(name("Y")),
+            ..Presented::default()
+        };
+        let caller = judge(local(Role::Agora, &agora), presented).expect("a caller");
+        assert_eq!(named(&caller), want, "{vouched:?}: the bytes themselves are believed for nothing");
+        assert_eq!(caller.via, Via { at: At::Local, code: agora.clone() });
+    }
+}
+
+/// C, D: Agora's own tools and its own calls carry no stamp: Agora for itself, on nobody's behalf, and never confused
+/// with Agora for a lane, which is stamped.
+#[test]
+fn c_d_agora_for_itself_is_on_nobodys_behalf() {
+    let agora = code("ai.anemnez.agora");
+    let caller = judge(local(Role::Agora, &agora), Presented::default()).expect("a caller");
+    assert!(caller.on_behalf.is_nobody());
+    assert_eq!(caller.via.code, agora);
+}
+
+/// E, F: a house CLI or a hook calls as itself. Agora's placement of its process names it, over its own claim; unasked,
+/// unread or unplaced, its claim is a claim; in no session, or a Fabric instance, it is no agent, whatever it claims.
+#[test]
+fn e_f_a_cli_or_a_hook_is_named_by_its_placement_never_raised_by_its_claim() {
+    let cli = code("ai.anemnez.ergon");
+    type Case = (Placement, Option<&'static str>, Option<(&'static str, Proof)>, &'static [&'static str]);
+    let cases: [Case; 9] = [
+        (Placement::Bound(name("M")), Some("M"), Some(("M", Proof::Placed)), &[]),
+        (Placement::Bound(name("M")), None, Some(("M", Proof::Placed)), &[]),
+        (Placement::Bound(name("M")), Some("K"), Some(("M", Proof::Placed)), &[CLAIM_NOT_PLACED]),
+        (Placement::Unasked, Some("M"), Some(("M", Proof::Claimed)), &[]),
+        (
+            Placement::Unread("agora silent".into()),
+            Some("M"),
+            Some(("M", Proof::Claimed)),
+            &["caller-placement-unread"],
+        ),
+        (Placement::Unplaced, Some("M"), Some(("M", Proof::Claimed)), &[]),
+        (Placement::NoSession, Some("M"), None, &[CLAIM_NOT_PLACED]),
+        (Placement::NoSession, None, None, &[]),
+        (Placement::Instance("ergond".into()), Some("M"), None, &[CLAIM_NOT_PLACED]),
+    ];
+    for role in [Role::Other, Role::HouseReader] {
+        for (placement, claim, want, notes) in cases.clone() {
+            let presented = Presented { claim: claim.map(name), placement: placement.clone(), ..Presented::default() };
+            let caller = judge(local(role, &cli), presented).expect("a caller");
+            assert_eq!(named(&caller), want, "{role:?} {placement:?} {claim:?}");
+            assert_eq!(caller.noted.iter().map(|(n, _)| *n).collect::<Vec<_>>(), notes, "{placement:?} {claim:?}");
+        }
+    }
+}
+
+/// G, H: a launched session's near token, verified and bound to its process, proves its principal; its name only
+/// through its seat. With no mapping read, the name stays at its own proof beside the principal.
+#[test]
+fn g_h_a_near_token_proves_the_principal_and_a_name_only_by_its_seat() {
+    let cli = code("ai.anemnez.stoa");
+    let cases = [
+        (Seat::Unread, Some("M"), Some(("M", Proof::Placed))),
+        (Seat::Is(name("M")), Some("M"), Some(("M", Proof::Token))),
+        (Seat::Is(name("M")), None, Some(("M", Proof::Token))),
+        (Seat::None, Some("M"), None),
+        (Seat::None, None, None),
+    ];
+    for (seat, bound, want) in cases {
+        let presented = Presented {
+            token: Token::Verified(someone()),
+            placement: bound.map_or(Placement::Unasked, |b| Placement::Bound(name(b))),
+            seat: seat.clone(),
+            ..Presented::default()
+        };
+        let caller = judge(local(Role::Other, &cli), presented).expect("a caller");
+        assert_eq!(caller.on_behalf.principal, Some(someone()), "{seat:?}: the principal stands by itself");
+        assert_eq!(named(&caller), want, "{seat:?} {bound:?}");
+        let set_aside = seat == Seat::None && bound.is_some();
+        assert_eq!(caller.noted.iter().any(|(n, _)| *n == NAME_NOT_SEATED), set_aside, "{seat:?} {bound:?}");
+    }
+}
+
+/// I, K: across hosts. Via is the far caller's code, from the preface, never aegisd's own; a stamp is a claim whatever
+/// its place and lease say; only a far token raises a carried call; a preface or a code identity missing is said.
+#[test]
+fn i_k_a_carried_call_is_claimed_at_most_unless_a_far_token_proves_it() {
+    let aegisd = code("ai.anemnez.aegisd");
+    let bytes = stamp(Some("M"), Some("/repo"), live());
+    let (full, bare) = (preface(Some("ai.anemnez.ergon")), preface(None));
+    for (carried, far) in [(Some(&full), true), (Some(&bare), false), (None, false)] {
+        let accept = || Some(Accept { role: Role::Carried, code: &aegisd, carried });
+        let presented = Presented {
+            stamp: Some(&bytes),
+            claim: Some(name("X")),
+            placement: Placement::Bound(name("Y")),
+            ..Presented::default()
+        };
+        let caller = judge(accept(), presented.clone()).expect("a caller");
+        assert_eq!(named(&caller), Some(("M", Proof::Claimed)));
+        assert_eq!(caller.via.at, At::Carried(carried.map(|p| p.node.clone())));
+        assert_eq!(caller.via.code.as_ref().map(|c| c.identifier.as_str()).ok(), far.then_some("ai.anemnez.ergon"));
+        let proven = Presented { token: Token::Verified(someone()), seat: Seat::Is(name("M")), ..presented };
+        let caller = judge(accept(), proven).expect("a caller");
+        assert_eq!(named(&caller), Some(("M", Proof::Token)));
+    }
+    let unstamped =
+        judge(Some(Accept { role: Role::Carried, code: &aegisd, carried: Some(&full) }), Presented::default());
+    assert!(unstamped.expect("a caller").on_behalf.is_nobody());
+}
+
+/// J, L, O: a product calling as itself, on this host or through Fabric's dial, is its code and nobody's; an unreadable
+/// code identity is a fact with its why, never a default.
+#[test]
+fn j_l_o_a_product_for_itself_is_its_code_and_nobodys() {
+    let unreadable = Err("its audit token cannot be read".to_owned());
+    for (role, code) in [
+        (Role::Other, code("ai.anemnez.ergond")),
+        (Role::HouseReader, code("ai.anemnez.themisd")),
+        (Role::Fabricd, code("ai.anemnez.fabricd")),
+        (Role::Other, unreadable),
+    ] {
+        let placed = Placement::Instance("ergond".into());
+        let caller =
+            judge(local(role, &code), Presented { placement: placed, ..Presented::default() }).expect("a caller");
+        assert!(caller.on_behalf.is_nobody(), "{role:?}");
+        assert_eq!(caller.via, Via { at: At::Local, code: code.clone() });
+    }
+}
+
+/// M, N: substrated isn't a presenter yet (step (iv)): a stamp it sends names no one, noted; its agent's token, once
+/// minted into the vocabulary, proves the agent.
+#[test]
+fn m_n_substrated_names_its_agent_by_a_token_never_by_a_stamp() {
+    let substrated = code("ai.anemnez.substrated");
+    let bytes = stamp(Some("M"), Some("/repo"), live());
+    let vouched = Some(said(Some("M"), Some("/repo"), live()));
+    let stamped = Presented { stamp: Some(&bytes), vouched, ..Presented::default() };
+    let caller = judge(local(Role::Other, &substrated), stamped).expect("a caller");
+    assert!(caller.on_behalf.is_nobody());
+    assert_eq!(caller.noted.first().map(|(n, _)| *n), Some(STAMP_NOT_FROM_A_PRESENTER));
+    let token = Presented { token: Token::Verified(someone()), ..Presented::default() };
+    let caller = judge(local(Role::Other, &substrated), token).expect("a caller");
+    assert_eq!(caller.on_behalf.principal, Some(someone()));
+}
+
+/// A token judged bad refuses the call, whatever else it presents; one that couldn't be judged is noted and raises
+/// nothing, and its seat is never read.
+#[test]
+fn a_refused_token_refuses_and_an_unread_one_raises_nothing() {
+    let agora = code("ai.anemnez.agora");
+    let vouched = || Some(said(Some("M"), Some("/repo"), live()));
+    let presented = |token| Presented { vouched: vouched(), token, seat: Seat::Is(name("Z")), ..Presented::default() };
+    let refused = judge(local(Role::Agora, &agora), presented(Token::Refused("bad-signature".into()))).unwrap_err();
+    assert_eq!(refused.to_string(), "caller-token-refused: bad-signature");
+    for (token, notes) in [(Token::Unread("unknown-key".into()), 1), (Token::Absent, 0)] {
+        let caller = judge(local(Role::Agora, &agora), presented(token.clone())).expect("a caller");
+        assert_eq!(named(&caller), Some(("M", Proof::Placed)), "{token:?}");
+        assert_eq!(caller.on_behalf.principal, None);
+        assert_eq!(caller.noted.len(), notes, "{token:?}");
+    }
+}
+
+/// A token seated as one name beside a call that presents another is refused by name, whichever way the other was
+/// presented; a connection no accept judged has no caller.
+#[test]
+fn a_seat_that_names_another_and_an_unjudged_connection_are_refused() {
+    let (agora, cli) = (code("ai.anemnez.agora"), code("ai.anemnez.ergon"));
+    let bytes = stamp(Some("M"), Some("/repo"), live());
+    let seated = || Presented { token: Token::Verified(someone()), seat: Seat::Is(name("K")), ..Presented::default() };
+    let vouched = Some(said(Some("M"), Some("/repo"), live()));
+    let by_stamp = judge(local(Role::Agora, &agora), Presented { vouched, ..seated() });
+    let by_place = judge(local(Role::Other, &cli), Presented { placement: Placement::Bound(name("M")), ..seated() });
+    let by_claim = judge(local(Role::Other, &cli), Presented { claim: Some(name("M")), ..seated() });
+    for refused in [by_stamp, by_place, by_claim] {
+        let refused = refused.unwrap_err();
+        assert_eq!(refused, Refusal::Disagrees { seat: name("K"), presented: name("M") });
+        assert!(refused.to_string().starts_with("caller-disagrees: "), "{refused}");
+    }
+    assert_eq!(judge(None, Presented { stamp: Some(&bytes), ..seated() }).unwrap_err().name(), NOT_JUDGED);
+}
+
+/// The same sub at two issuers is two principals, and a name is asked for by its least proof.
+#[test]
+fn a_principal_is_its_issuer_and_sub_and_a_name_is_asked_by_its_least_proof() {
+    let at = |iss: &str| Principal::new(iss, "7").expect("well formed");
+    assert_ne!(at("ybor"), at("acme"));
+    assert_eq!(at("ybor"), at("ybor").workload(Some("user:1".into())).expect("well formed"), "an owner learned later");
+    for (iss, sub, what) in
+        [("", "7", "iss"), ("a\nb", "7", "iss"), ("ybor", "", "sub"), ("ybor", &"s".repeat(257), "sub")]
+    {
+        assert_eq!(Principal::new(iss, sub).unwrap_err().what, what, "{iss:?}");
+    }
+    assert_eq!(at("ybor").workload(Some(String::new())).unwrap_err().what, "owner");
+    assert!(Proof::Token > Proof::Placed && Proof::Placed > Proof::Claimed);
+    let cli = code("ai.anemnez.ergon");
+    let claimed = Presented { claim: Some(name("M")), ..Presented::default() };
+    let caller = judge(local(Role::Other, &cli), claimed).expect("a caller");
+    assert_eq!(caller.name_at_least(Proof::Claimed).map(Name::as_str), Some("M"));
+    assert_eq!(caller.name_at_least(Proof::Placed), None);
+    assert!(Name::new("").is_err() && Name::new("M\n").is_err());
+}
+
+/// Every combination, against the rules: nothing is Placed but by Agora's live stamp or placement, nothing is Token but
+/// by a seat, a principal is there exactly when a token verified, and a carried name is never Placed.
+#[test]
+fn no_combination_raises_what_it_wasnt_proven() {
+    let peer = code("ai.anemnez.x");
+    let far = preface(Some("ai.anemnez.y"));
+    let stamps = [None, Some(said(Some("M"), Some("/r"), live())), Some(said(Some("M"), None, None))];
+    let tokens = [Token::Absent, Token::Verified(someone()), Token::Unread("u".into())];
+    let placements = [
+        Placement::Unasked,
+        Placement::Unread("u".into()),
+        Placement::Bound(name("M")),
+        Placement::NoSession,
+        Placement::Instance("i".into()),
+        Placement::Unplaced,
+    ];
+    let seats = [Seat::Unread, Seat::None, Seat::Is(name("M")), Seat::Is(name("K"))];
+    let mut walked = 0;
+    for role in [Role::Fabricd, Role::Agora, Role::Other, Role::Carried, Role::HouseReader] {
+        for stamp in &stamps {
+            for claim in [None, Some(name("M"))] {
+                for token in &tokens {
+                    for placement in &placements {
+                        for seat in &seats {
+                            walked += 1;
+                            let accept = Accept { role, code: &peer, carried: (role == Role::Carried).then_some(&far) };
+                            let bytes = stamp.as_ref().map(Stamp::to_metadata);
+                            let presented = Presented {
+                                stamp: bytes.as_deref(),
+                                vouched: stamp.clone(),
+                                claim: claim.clone(),
+                                token: token.clone(),
+                                placement: placement.clone(),
+                                seat: seat.clone(),
+                            };
+                            let case = format!("{role:?} {presented:?}");
+                            let verified = matches!(token, Token::Verified(_));
+                            match judge(Some(accept), presented) {
+                                Err(refused) => {
+                                    assert!(verified && *seat == Seat::Is(name("K")), "{case}: {refused}");
+                                }
+                                Ok(caller) => {
+                                    assert_eq!(caller.on_behalf.principal.is_some(), verified, "{case}");
+                                    let by_stamp = role == Role::Agora && stamp.as_ref() == stamps[1].as_ref();
+                                    let own = matches!(role, Role::Fabricd | Role::Other | Role::HouseReader);
+                                    let by_place = own && matches!(placement, Placement::Bound(_));
+                                    match named(&caller).map(|(_, proof)| proof) {
+                                        Some(Proof::Token) => {
+                                            assert!(verified && matches!(seat, Seat::Is(_)), "{case}")
+                                        }
+                                        Some(Proof::Placed) => assert!(by_stamp || by_place, "{case}"),
+                                        Some(Proof::Claimed) | None => {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(walked, 5 * 3 * 2 * 3 * 6 * 4);
+}
