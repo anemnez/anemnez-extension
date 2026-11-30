@@ -337,7 +337,9 @@ replayed as another. The algorithm tag is framed from day one, so a new algorith
 (principal keys, Iris devices) and `p256` (a Fabric node's identity attesting a record, later a
 Secure Enclave key; a SEC1 key and a fixed 64-byte `r ‖ s` signature, never DER, B 2026-11-07). `signed::verify` checks the
 signature and `signed::fresh` the window from `SKEW_MS` and `MAX_TTL_MS`, given the verifier's own
-clock reading. Each schema keeps its own refusal steps (audience, method, nonce) beside these.
+clock reading. Each schema keeps its own refusal steps (audience, method, nonce) beside these. A keyed
+hash or a digest takes the framing alone, `signed::framed` (N m/59017), under a domain of its own, never a signed
+schema's: it has no algorithm's tag, so it is never signed.
 
 <!-- claim: a-bytes-field-may-say-it-is-an-image -->
 **A bytes field may say it is an image** (K, I m/20935, 2026-11-21). A field option,
