@@ -206,6 +206,14 @@ pub enum Answer<E> {
         /// The last position trimmed.
         to: Pos,
     },
+    /// The event at the recipient's next position is one the product can't read as an item (M m/58308), so nothing
+    /// past it is answered: the host refuses it `cursor-item-unreadable`, naming `at` and `why`, never skips it.
+    Unreadable {
+        /// Its position.
+        at: Pos,
+        /// The product's words.
+        why: String,
+    },
 }
 
 /// What the host does next for a scan.
@@ -272,8 +280,21 @@ impl<E> Scan<E> {
         self.max.saturating_sub(self.items.len()).max(1)
     }
 
-    /// Take the page read, at `now`, keeping what `whose` says is this recipient's.
+    /// Take the page read, at `now`, keeping what `whose` says is this recipient's: [`Scan::page_read`] for a `whose`
+    /// that reads every event.
     pub fn page(&mut self, page: Page<E>, now: Mono, mut whose: impl FnMut(&E) -> bool) -> Step<E> {
+        self.page_read(page, now, |e| Ok(whose(e)))
+    }
+
+    /// Take the page read, at `now`, keeping what `whose` says is this recipient's, and stopping at an event it can't
+    /// read (M m/58308): items found before it are answered with `scanned_to` short of it, and with none found the scan
+    /// answers [`Answer::Unreadable`] at its position. Never taken as not the recipient's, so never skipped.
+    pub fn page_read(
+        &mut self,
+        page: Page<E>,
+        now: Mono,
+        mut whose: impl FnMut(&E) -> Result<bool, String>,
+    ) -> Step<E> {
         if self.answered {
             // The host read on past its answer: said by `invariants`, never answered as if nothing happened.
             self.fed_after_answer = true;
@@ -306,8 +327,14 @@ impl<E> Scan<E> {
                     if at <= self.scanned_to {
                         continue;
                     }
+                    let mine = match whose(&event) {
+                        Ok(mine) => mine,
+                        // Ends the page before it: `scanned_to` stays short of it, so the next call meets it again.
+                        Err(why) if self.items.is_empty() => return self.answer(Answer::Unreadable { at, why }),
+                        Err(_) => return self.items_answer(),
+                    };
                     self.scanned_to = at;
-                    if whose(&event) {
+                    if mine {
                         self.items.push((at, event));
                         if self.items.len() >= self.max {
                             return self.items_answer();

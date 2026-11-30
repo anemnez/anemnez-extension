@@ -325,3 +325,28 @@ fn a_page_fed_after_the_answer_breaks_the_scans_invariants() {
     let broken = scan.invariants().expect_err("a page after the answer");
     assert!(broken.contains("after the scan answered"), "{broken}");
 }
+
+/// M m/58308: an event the product can't read as an item is never taken as not the recipient's, which would move
+/// `scanned_to` past it and lose it silently. It ends the page before it: items found are answered with `scanned_to`
+/// short of it, and with none found the scan answers `Unreadable` at its position, which the host refuses
+/// `cursor-item-unreadable`. Red with an unreadable event read as not the recipient's.
+#[test]
+fn an_event_the_product_cant_read_ends_the_page_before_it() {
+    let whose = |e: &&str| match *e {
+        "bad" => Err("its body doesn't decode".to_owned()),
+        other => Ok(other == "H"),
+    };
+    let (now, deadline) = soon();
+    // H at offsets 0 and 1, then an unreadable one at 2: H's two are answered, the scan stopping at position 2.
+    let (mut scan, _) = Scan::new(0, 5, deadline, 0);
+    let step =
+        scan.page_read(Page::Read { events: vec![(0, "H"), (1, "H"), (2, "bad"), (3, "H")], next: 4 }, now, whose);
+    assert_eq!(step, Step::Answer(Answer::Items { items: vec![(1, "H"), (2, "H")], scanned_to: 2 }));
+    scan.invariants().expect("ended before it");
+
+    // Asked again from 2, the unreadable one comes first: nothing found, so it is said by position, never skipped.
+    let (mut scan, _) = Scan::new(2, 5, deadline, 0);
+    let step = scan.page_read(Page::Read { events: vec![(2, "bad"), (3, "H")], next: 4 }, now, whose);
+    assert_eq!(step, Step::Answer(Answer::Unreadable { at: 3, why: "its body doesn't decode".to_owned() }));
+    scan.invariants().expect("answered once");
+}
