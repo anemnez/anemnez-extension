@@ -1107,6 +1107,17 @@ Agora carrying a caller's stamp is an agent's, never Agora's own: to a listed me
 `product-caller-stamped` by name, even where the list names Agora's identifier, so no agent reaches a product method as
 Agora (N m/43758). Only Agora's own call, unstamped (its delivery as a client), is judged as a product caller.
 
+<!-- claim: a-call-has-one-caller-judged-once -->
+**A call has one caller, judged once** (D m/59168, m/59188, m/59192; prosopon IDENTITY-CENSUS.md). `caller::judge` reads
+what the accept judged, the stamp, the token as its host verified it, Agora's placement of the peer's own process and the
+seat, and answers one `Caller`: `via`, the code that presented the call, or why it couldn't be read; and `on_behalf`, a
+lane's name and a principal, (iss, sub), kept apart until a seat proves them one, each with its own proof (`Token` over
+`Placed` over `Claimed`), never lent. A stamp names a caller only as `product::peer::caller` believed it, from
+Agora's judged peer (`stamp-not-from-a-presenter` otherwise); a carried one is a claim, whatever it says. A placement names the peer's own process alone, over what it
+claims. A fact not read raises nothing and refuses nothing; one read and bad refuses: `caller-token-refused`, or
+`caller-disagrees` when the seat is one name and the call presents another. What is set aside is noted, never dropped in
+silence. The old readers (`peer::caller`, `ProductCaller`) stand until their adopters move.
+
 <!-- claim: a-remote-plane-has-one-far-rule -->
 **A plane reachable from another host has one far rule, over every service on it** (E m/48132;
 ergon:M/remote-plane-one-authorize). `ApiFaces::far`, the product's word to `serve`, decides a carried call before any service or other rule

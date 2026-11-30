@@ -1,0 +1,421 @@
+//! Who called, decided once (D m/59168, m/59188, m/59192; ergon:P/identity-end-to-end step (i)): the one reading of a
+//! call's caller, for every product and every path the identity census names (prosopon IDENTITY-CENSUS.md).
+//!
+//! Pure (rule 1): the host reads what the accept judged, the stamp's bytes, the token's verification, Agora's placement
+//! of the peer's process and the seat, and hands each in as the fact it is. [`judge`] answers one [`Caller`], or a
+//! refusal by name. It raises nothing it wasn't proven and drops nothing in silence: what it sets aside, it says
+//! ([`Caller::noted`]).
+//!
+//! - **Via** is the peer, from the accept: the code that presented the call, or why that couldn't be read. It is never
+//!   the caller a call is made for.
+//! - **A name and a principal are two things** until a seat says they are one ([`Subject`]). A lane's name comes from a
+//!   stamp, a placement or a claim; a principal, (iss, sub), from a verified token alone. Each carries its own proof,
+//!   and neither lends it to the other.
+//! - **Proof is named, never inferred**: [`Proof::Token`] over [`Proof::Placed`] over [`Proof::Claimed`].
+//! - **A fact not read never raises and never refuses.** A fact read and found bad refuses: a token judged bad
+//!   ([`TOKEN_REFUSED`]), or a seat that names another ([`CALLER_DISAGREES`]).
+
+use crate::carried::Preface;
+use crate::label;
+use crate::mcp::Stamp;
+use crate::peer::{Code, NOT_JUDGED, Role};
+
+/// The token presented was judged bad: its own refusal follows the name.
+pub const TOKEN_REFUSED: &str = "caller-token-refused";
+/// The token's seat is one name and the call presents another.
+pub const CALLER_DISAGREES: &str = "caller-disagrees";
+/// A stamp from a peer that isn't a presenter: set aside, noted.
+pub const STAMP_NOT_FROM_A_PRESENTER: &str = "stamp-not-from-a-presenter";
+/// The peer's own claim and Agora's placement of it differ: the placement stands, noted.
+pub const CLAIM_NOT_PLACED: &str = "claim-not-placed";
+/// A name presented beside a principal that holds no seat: set aside, noted.
+pub const NAME_NOT_SEATED: &str = "name-not-seated";
+
+/// How a name or a principal is known. Ordered: a later one is proven more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum Proof {
+    /// Said by the caller's own environment or call.
+    Claimed,
+    /// Agora's kernel-proven placement of the calling process, with its lane's live lease.
+    Placed,
+    /// A token verified, its binding included.
+    Token,
+}
+
+/// A lane's name: a [`label::plain_label`], never empty.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Name(String);
+
+impl Name {
+    /// The name `said`.
+    ///
+    /// # Errors
+    /// The label rule it breaks.
+    pub fn new(said: &str) -> Result<Name, label::LabelRefusal> {
+        label::plain_label(said)?;
+        Ok(Name(said.to_owned()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The longest a principal's `sub` or `owner` may be, in bytes: prosopon-kernel's `MAX_NAME_BYTES` (N m/59198).
+pub const SUB_MAX: usize = 256;
+
+/// A principal as its token proves it: `sub` at the issuer `iss`, opaque and stable. It is (iss, sub) and nothing else
+/// (N m/59198): two issuers' equal subs are two principals, and one whose owner is learned later is the same one. Made
+/// from verified claims alone (the host's verification, which this crate doesn't do).
+#[derive(Clone, Debug)]
+pub struct Principal {
+    iss: String,
+    sub: String,
+    owner: Option<String>,
+    workload: bool,
+}
+
+impl PartialEq for Principal {
+    fn eq(&self, other: &Principal) -> bool {
+        (&self.iss, &self.sub) == (&other.iss, &other.sub)
+    }
+}
+
+impl Eq for Principal {}
+
+impl std::hash::Hash for Principal {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (&self.iss, &self.sub).hash(state);
+    }
+}
+
+/// Why a principal's words were refused: which, and the rule it breaks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Malformed {
+    pub what: &'static str,
+    pub why: String,
+}
+
+impl std::fmt::Display for Malformed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "malformed: a principal's {}: {}", self.what, self.why)
+    }
+}
+
+impl std::error::Error for Malformed {}
+
+fn bounded(what: &'static str, said: String) -> Result<String, Malformed> {
+    match said.len() {
+        0 => Err(Malformed { what, why: "empty".to_owned() }),
+        len if len > SUB_MAX => Err(Malformed { what, why: format!("{len} bytes, past {SUB_MAX}") }),
+        _ => Ok(said),
+    }
+}
+
+impl Principal {
+    /// The principal `sub` at `iss`, the issuer's name as config and the keyset state it (a plain label, not a URL).
+    ///
+    /// # Errors
+    /// [`Malformed`], which word and why.
+    pub fn new(iss: impl Into<String>, sub: impl Into<String>) -> Result<Principal, Malformed> {
+        let iss = iss.into();
+        label::plain_label(&iss).map_err(|why| Malformed { what: "iss", why: why.to_string() })?;
+        Ok(Principal { iss, sub: bounded("sub", sub.into())?, owner: None, workload: false })
+    }
+
+    /// The same, a workload, of `owner` when the person who answers for it is proven.
+    ///
+    /// # Errors
+    /// [`Malformed`], for the owner.
+    pub fn workload(self, owner: Option<String>) -> Result<Principal, Malformed> {
+        let owner = owner.map(|owner| bounded("owner", owner)).transpose()?;
+        Ok(Principal { owner, workload: true, ..self })
+    }
+
+    #[must_use]
+    pub fn iss(&self) -> &str {
+        &self.iss
+    }
+
+    #[must_use]
+    pub fn sub(&self) -> &str {
+        &self.sub
+    }
+
+    /// The accountable person's `sub` at the same issuer, when proven.
+    #[must_use]
+    pub fn owner(&self) -> Option<&str> {
+        self.owner.as_deref()
+    }
+
+    /// Whether it is an agent's, never a person's.
+    #[must_use]
+    pub fn is_workload(&self) -> bool {
+        self.workload
+    }
+}
+
+/// Where the peer that presented the call is.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum At {
+    /// On this host.
+    Local,
+    /// On the node a carried connection's preface named, or none when aegisd sent no preface.
+    Carried(Option<String>),
+}
+
+/// The code that presented the call: a local peer's own, or for a carried call its far caller's as its aegisd read it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Via {
+    pub at: At,
+    /// Its code identity, or why none was read. A fact, never a default: what needs one refuses an `Err`.
+    pub code: Result<Code, String>,
+}
+
+/// Who a call is made for. The two vocabularies are kept apart until a seat proves them one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Subject {
+    /// The lane's name, and how it is known.
+    pub name: Option<(Name, Proof)>,
+    /// The principal a token proved.
+    pub principal: Option<Principal>,
+}
+
+impl Subject {
+    /// Neither is known.
+    #[must_use]
+    pub fn is_nobody(&self) -> bool {
+        self.name.is_none() && self.principal.is_none()
+    }
+}
+
+/// One call's caller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Caller {
+    pub via: Via,
+    pub on_behalf: Subject,
+    /// What was set aside or not read, by name and why: for the product's audit, never an authority.
+    pub noted: Vec<(&'static str, String)>,
+}
+
+impl Caller {
+    /// The name this call is made for, when it is proven at least `least`.
+    #[must_use]
+    pub fn name_at_least(&self, least: Proof) -> Option<&Name> {
+        self.on_behalf.name.as_ref().filter(|(_, proof)| *proof >= least).map(|(name, _)| name)
+    }
+}
+
+/// What the accept judged of the connection, as [`judge`] reads it.
+#[derive(Clone, Copy, Debug)]
+pub struct Accept<'a> {
+    pub role: Role,
+    /// The peer's code identity, or why it couldn't be read.
+    pub code: &'a Result<Code, String>,
+    /// The preface of a [`Role::Carried`] peer that sent one.
+    pub carried: Option<&'a Preface>,
+}
+
+/// The token the call presented, as its host verified it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Token {
+    /// None presented.
+    #[default]
+    Absent,
+    /// Verified: signature, audience, life and binding (the process on this host, the channel and holder on another).
+    Verified(Principal),
+    /// Presented and couldn't be judged: its keys unread, or an interim key source that knows none. Why.
+    Unread(String),
+    /// Judged bad: a signature, an expiry, an audience, a binding. Why, its own refusal's name leading.
+    Refused(String),
+}
+
+/// Agora's answer for the peer's own process, asked by the host inside a bound shorter than the call's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Placement {
+    /// Not asked: the peer isn't a process of this host's to place, or no Agora is here.
+    #[default]
+    Unasked,
+    /// Asked and not answered. Why.
+    Unread(String),
+    /// In a session bound as this name.
+    Bound(Name),
+    /// In no session: a person's own terminal.
+    NoSession,
+    /// A Fabric instance's process, of this product.
+    Instance(String),
+    /// Neither: its tree reaches nothing the person started, or it is gone.
+    Unplaced,
+}
+
+/// What the one seat mapping says of a verified principal.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Seat {
+    /// Not read, or no mapping here knows this issuer: no name is raised or set aside by it.
+    #[default]
+    Unread,
+    /// It holds no seat.
+    None,
+    /// It is this name.
+    Is(Name),
+}
+
+/// What a call presented and what its host read, handed in whole.
+#[derive(Clone, Debug, Default)]
+pub struct Presented<'a> {
+    /// The call's stamp ([`crate::mcp::STAMP_METADATA_KEY`]), as it came: believed here for nothing.
+    pub stamp: Option<&'a [u8]>,
+    /// The stamp as the one place that believes one answered it (the SDK's `product::peer::caller`, from Agora's judged
+    /// peer alone). Read only where the peer is judged Agora.
+    pub vouched: Option<Stamp>,
+    /// The name the peer itself says it acts as (a CLI's or a hook's environment, in the call).
+    pub claim: Option<Name>,
+    pub token: Token,
+    pub placement: Placement,
+    /// The seat of a verified token's principal.
+    pub seat: Seat,
+}
+
+/// Why a call has no caller: refused by name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Refusal {
+    /// No accept judged the connection ([`NOT_JUDGED`]).
+    NotJudged,
+    /// [`TOKEN_REFUSED`], and the token's own refusal.
+    Token(String),
+    /// [`CALLER_DISAGREES`]: the token's seat, and the name presented.
+    Disagrees { seat: Name, presented: Name },
+}
+
+impl Refusal {
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Refusal::NotJudged => NOT_JUDGED,
+            Refusal::Token(_) => TOKEN_REFUSED,
+            Refusal::Disagrees { .. } => CALLER_DISAGREES,
+        }
+    }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = self.name();
+        match self {
+            Refusal::NotJudged => f.write_str(name),
+            Refusal::Token(why) => write!(f, "{name}: {why}"),
+            Refusal::Disagrees { seat, presented } => write!(
+                f,
+                "{name}: the token's principal is seated as {}, and the call says it is {}: call as the one your token is",
+                seat.as_str(),
+                presented.as_str()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// Who made this call, for whom, and how each is known. `accept` is `None` for a connection no accept judged.
+///
+/// # Errors
+/// [`Refusal`], by name.
+pub fn judge(accept: Option<Accept<'_>>, presented: Presented<'_>) -> Result<Caller, Refusal> {
+    let Some(accept) = accept else { return Err(Refusal::NotJudged) };
+    let Presented { stamp, vouched, claim, token, placement, seat } = presented;
+    let mut noted = Vec::new();
+    let via = via(&accept);
+    // Who presented the call decides what its stamp is worth, before the token is read.
+    let name = match accept.role {
+        Role::Agora => vouched.as_ref().and_then(stamped),
+        // The near Agora's proof doesn't cross a host: a carried stamp is a claim, whatever it says.
+        Role::Carried => stamp
+            .and_then(|bytes| Stamp::from_metadata(bytes).claimed_lane().and_then(|lane| Name::new(lane).ok()))
+            .map(|name| (name, Proof::Claimed)),
+        Role::Fabricd | Role::Other | Role::HouseReader => {
+            if stamp.is_some() {
+                noted.push((STAMP_NOT_FROM_A_PRESENTER, "only a presenter's stamp names a caller".to_owned()));
+            }
+            own(claim, placement, &mut noted)
+        }
+    };
+    let (principal, seat) = match token {
+        Token::Refused(why) => return Err(Refusal::Token(why)),
+        Token::Verified(principal) => (Some(principal), seat),
+        Token::Unread(why) => {
+            noted.push(("caller-token-unread", why));
+            (None, Seat::Unread)
+        }
+        Token::Absent => (None, Seat::Unread),
+    };
+    let name = match (seat, name) {
+        (Seat::Is(seat), Some((presented, _))) if seat != presented => {
+            return Err(Refusal::Disagrees { seat, presented });
+        }
+        (Seat::Is(seat), _) => Some((seat, Proof::Token)),
+        (Seat::None, Some((presented, _))) => {
+            noted.push((NAME_NOT_SEATED, presented.0));
+            None
+        }
+        (Seat::None, None) => None,
+        (Seat::Unread, name) => name,
+    };
+    Ok(Caller { via, on_behalf: Subject { name, principal }, noted })
+}
+
+fn via(accept: &Accept<'_>) -> Via {
+    if accept.role != Role::Carried {
+        return Via { at: At::Local, code: accept.code.clone() };
+    }
+    let code = match accept.carried.map(|preface| preface.code.as_ref()) {
+        Some(Some(code)) => Ok(Code { identifier: code.identifier.clone(), team: code.team.clone() }),
+        Some(None) => Err("its aegisd's preface names no code identity".to_owned()),
+        None => Err("its aegisd sent no preface".to_owned()),
+    };
+    Via { at: At::Carried(accept.carried.map(|preface| preface.node.clone())), code }
+}
+
+/// The name in Agora's own stamp: placed when its place is kernel-proven and its lane's lease is live, else a claim.
+fn stamped(stamp: &Stamp) -> Option<(Name, Proof)> {
+    let name = Name::new(stamp.lane.as_deref()?).ok()?;
+    let held = stamp.lease.as_ref().is_some_and(|lease| !lease.lapsed);
+    Some((name, if held && stamp.cwd.is_some() { Proof::Placed } else { Proof::Claimed }))
+}
+
+/// The name of a peer calling as itself: Agora's placement of its own process over what it claims.
+fn own(claim: Option<Name>, placement: Placement, noted: &mut Vec<(&'static str, String)>) -> Option<(Name, Proof)> {
+    let claimed = |claim: Option<Name>| claim.map(|name| (name, Proof::Claimed));
+    match placement {
+        Placement::Bound(name) => {
+            if let Some(claim) = claim.filter(|claim| *claim != name) {
+                noted.push((CLAIM_NOT_PLACED, claim.0));
+            }
+            Some((name, Proof::Placed))
+        }
+        // Positively no agent's: an agent's name claimed here is set aside.
+        Placement::NoSession | Placement::Instance(_) => {
+            if let Some(claim) = claim {
+                noted.push((CLAIM_NOT_PLACED, claim.0));
+            }
+            None
+        }
+        Placement::Unread(why) => {
+            noted.push(("caller-placement-unread", why));
+            claimed(claim)
+        }
+        Placement::Unasked | Placement::Unplaced => claimed(claim),
+    }
+}
+
+#[cfg(test)]
+#[path = "caller_tests.rs"]
+mod tests;
