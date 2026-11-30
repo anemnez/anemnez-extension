@@ -1,0 +1,118 @@
+// The cursor face: a recipient's marks on a producer (docs/specs/CONTRACT.md §2a,
+// #a-producer-serves-its-recipients-marks-through-the-cursor-face; agora DELIVERY.md §1a, §1b).
+// A contract minor offered only where a product declares it. A product that doesn't serve it
+// refuses `cursor-face-unserved` by name, as `events-call-unserved` is refused.
+syntax = "proto3";
+
+package anemnez.extension.v1;
+
+service Cursor {
+  // The product's items for `recipient` past `after`, at most `max`, read page by page inside the
+  // call's own bound, with the recipient's marks. Below the log's retained start it answers
+  // `trimmed`, never a silent jump. Only the recipient itself, or a product on the face's
+  // `callers = PRODUCT` list, is answered; anyone else is refused `cursor-not-yours`. An event the
+  // product can't read as an item ends the page before it, and with nothing found is refused
+  // `cursor-item-unreadable`, naming its position. Marks the store couldn't read are refused
+  // `cursor-marks-unread`, never read as a fresh recipient's.
+  rpc Next(CursorNextRequest) returns (CursorNextReply);
+  // Moves one mark to `through`. The answer is the mark as it now stands: a commit at or below it
+  // is done (a repeat is harmless). Past the log's end it is refused `commit-past-end`, naming the
+  // end. An `acked` past `handed` raises `handed` with it. A commit goes to the product's leader;
+  // asked of another, it is refused naming the leader to ask.
+  rpc Commit(CursorCommitRequest) returns (CursorCommitReply);
+}
+
+// A recipient's marks. Positions are one-based: the item at the log's offset `o` is at `o + 1`, and
+// 0 is before the first item.
+message CursorMarks {
+  // Every item through this position is acked.
+  uint64 acked = 1;
+  // Every item through this position was handed: at least `acked`. Advisory, for diagnosis.
+  uint64 handed = 2;
+}
+
+// How soon an item asks to reach its recipient (hydramq-deliver's urgency).
+enum CursorUrgency {
+  CURSOR_URGENCY_UNSPECIFIED = 0;
+  CURSOR_URGENCY_LATER = 1;
+  CURSOR_URGENCY_SOON = 2;
+  CURSOR_URGENCY_NOW = 3;
+}
+
+// One item for its recipient: what hydramq-deliver's client needs, mapped by the product, never
+// parsed by the face.
+message CursorItem {
+  // Its one-based position in the product's log.
+  uint64 position = 1;
+  // The source's key for it (a post's key, an item's address).
+  string source_key = 2;
+  // Its kind, as the product's registry names it.
+  string kind = 3;
+  CursorUrgency urgency = 4;
+  // What it is the latest value of, when it is one: the newest per (sender, subject) supersedes.
+  string subject = 5;
+  // The position of the item it answers, in the same log; 0 for none.
+  uint64 re = 6;
+  // Who wrote it.
+  string sender = 7;
+}
+
+message CursorNextRequest {
+  // Whose items: an identity's name, compared as the product keys it (trimmed, case-folded).
+  string recipient = 1;
+  // Items past this position: the recipient's `acked`, or the last position the client saw.
+  uint64 after = 2;
+  // At most this many items (at least one).
+  uint32 max = 3;
+}
+
+message CursorNextReply {
+  // The recipient's marks, as the answering replica read them (it may lag a commit just made).
+  CursorMarks marks = 1;
+  // When the marks were read: the answering replica's Wall clock, in unix milliseconds, so two reads
+  // from different hosts are compared by Wall.
+  int64 read_at_ms = 2;
+  oneof answer {
+    CursorItems items = 3;
+    CursorTrimmed trimmed = 4;
+  }
+}
+
+// The recipient's items found, and how far the scan read.
+message CursorItems {
+  repeated CursorItem items = 1;
+  // The last position the scan read (`after` when it read none). No items with `scanned_to` at the
+  // log's head is caught up; short of it, ask again from `scanned_to`.
+  uint64 scanned_to = 2;
+}
+
+// The recipient's next position is below the log's retained start: positions `from` through `to`,
+// inclusive, were trimmed before they were read. A client that acks through `to` is handed the
+// first retained item next.
+message CursorTrimmed {
+  uint64 from = 1;
+  uint64 to = 2;
+}
+
+// Which of a recipient's two marks a commit moves.
+enum CursorMark {
+  CURSOR_MARK_UNSPECIFIED = 0;
+  // The newest position a turn ended Ok with: load-bearing.
+  CURSOR_MARK_ACKED = 1;
+  // The newest position handed to a session: advisory.
+  CURSOR_MARK_HANDED = 2;
+}
+
+message CursorCommitRequest {
+  string recipient = 1;
+  CursorMark mark = 2;
+  // Move the mark through this position.
+  uint64 through = 3;
+  // The session that was handed it: rides `handed`, for diagnosis only.
+  string session = 4;
+}
+
+message CursorCommitReply {
+  // The marks as they now stand.
+  CursorMarks marks = 1;
+}

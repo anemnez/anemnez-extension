@@ -33,13 +33,16 @@ pub mod protos {
     pub const EVENTS: &str = include_str!("../proto/anemnez/extension/v1/events.proto");
     pub const HEALTH: &str = include_str!("../proto/anemnez/extension/v1/health.proto");
     pub const TEACHING: &str = include_str!("../proto/anemnez/extension/v1/teaching.proto");
+    /// The cursor face (CONTRACT.md §2a): offered only where a product declares it.
+    pub const CURSOR: &str = include_str!("../proto/anemnez/extension/v1/cursor.proto");
 
     /// Where each proto sits under an include root, as `import` names it.
-    pub const FILES: [(&str, &str); 4] = [
+    pub const FILES: [(&str, &str); 5] = [
         ("anemnez/extension/v1/options.proto", OPTIONS),
         ("anemnez/extension/v1/events.proto", EVENTS),
         ("anemnez/extension/v1/health.proto", HEALTH),
         ("anemnez/extension/v1/teaching.proto", TEACHING),
+        ("anemnez/extension/v1/cursor.proto", CURSOR),
     ];
 
     /// Write every proto under `root` (`root/anemnez/extension/v1/…`), for a build script that
@@ -77,6 +80,30 @@ pub mod protos {
     #[cfg(test)]
     mod tests {
         use std::time::UNIX_EPOCH;
+
+        /// CONTRACT.md §2a: the cursor face is the contract's, written out with every other proto, so a product's build
+        /// compiles it from the version it depends on, never a copy. Its two calls and the refusal names it answers by
+        /// are the ones the kernel and its host use. Red with cursor.proto left out of FILES.
+        #[test]
+        fn the_cursor_face_is_one_of_the_contracts_protos() {
+            let (_, text) = super::FILES
+                .iter()
+                .find(|(path, _)| *path == "anemnez/extension/v1/cursor.proto")
+                .expect("cursor.proto is written with the contract's protos");
+            assert!(text.contains("service Cursor {"), "the Cursor service");
+            for call in ["rpc Next(CursorNextRequest) returns (CursorNextReply)", "rpc Commit(CursorCommitRequest)"] {
+                assert!(text.contains(call), "{call}");
+            }
+            for name in [
+                crate::refusal::CURSOR_FACE_UNSERVED,
+                crate::refusal::CURSOR_NOT_YOURS,
+                crate::refusal::COMMIT_PAST_END,
+                crate::refusal::CURSOR_ITEM_UNREADABLE,
+                crate::refusal::CURSOR_MARKS_UNREAD,
+            ] {
+                assert!(text.contains(&format!("`{name}`")), "the face's doc names {name}");
+            }
+        }
 
         /// C's ask: every proto write_all writes is stamped with the epoch, so a fresh OUT_DIR's protos never read as
         /// changed after the build script that wrote them. Red without the stamp.
@@ -191,6 +218,13 @@ pub mod refusal {
     /// `Cursor/Commit` through a position past the log's end (CONTRACT.md §2a): no client was handed it, and committing
     /// it would skip the items between for good. The end follows the name.
     pub const COMMIT_PAST_END: &str = "commit-past-end";
+    /// `Cursor/Next` met an event at the recipient's next position that the product can't read as an item (M m/58308):
+    /// never taken as not the recipient's, which would move the scan past it and lose it silently. The position and
+    /// why follow the name; the product says it in its Health.
+    pub const CURSOR_ITEM_UNREADABLE: &str = "cursor-item-unreadable";
+    /// `Cursor/Next` couldn't read the recipient's marks from the product's store (M m/58308): never read as a fresh
+    /// recipient's, which would hand every item again.
+    pub const CURSOR_MARKS_UNREAD: &str = "cursor-marks-unread";
 }
 
 /// The principal token (CONTRACT.md `#every-call-carries-its-callers-principal`).
