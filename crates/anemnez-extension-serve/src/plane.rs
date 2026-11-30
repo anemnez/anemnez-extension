@@ -926,8 +926,44 @@ pub struct FarSaid(Arc<std::sync::Mutex<Counts>>);
 #[derive(Debug, Default)]
 struct Counts {
     total: u64,
-    by: BTreeMap<WouldRefuse, u64>,
+    by: BTreeMap<WouldRefuse, Kept>,
+    /// Those past [`FAR_SAID_AT_MOST`], and when they were last said.
+    more: Kept,
+    /// How many were said.
+    spoken: u64,
 }
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Kept {
+    count: u64,
+    said: Option<anemnez_clock::Mono>,
+}
+
+impl Kept {
+    /// Count one at `now`, answering the count when it is to be said: its first, each tenfold, and at least once per
+    /// [`FAR_SAID_EVERY`] while it goes on, so an hour with no line is an hour with none (M, on E m/59373: a day read
+    /// from the log must not look clean because a caller passed its tenth).
+    fn one(&mut self, now: Option<anemnez_clock::Mono>) -> Option<u64> {
+        self.count = self.count.saturating_add(1);
+        let due = match (now, self.said) {
+            (Some(now), Some(said)) => now.saturating_since(said) >= FAR_SAID_EVERY,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        if !due && !said_at(self.count) {
+            return None;
+        }
+        self.said = now;
+        Some(self.count)
+    }
+}
+
+/// The longest a would-refuse that goes on is silent in the log.
+pub const FAR_SAID_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+/// The Health part a plane with a far rule at say serves (E m/59373): serving, its detail the total and its top callers.
+pub const FAR_SAID_PART: &str = "far/would-refuse";
+/// How many callers [`FAR_SAID_PART`] names.
+const FAR_SAID_TOP: usize = 3;
 
 impl FarSaid {
     /// Every call that would have been refused since this was made.
@@ -939,20 +975,42 @@ impl FarSaid {
     /// Each distinct one kept, with its count: at most [`FAR_SAID_AT_MOST`], whose counts may sum under the total.
     #[must_use]
     pub fn counts(&self) -> Vec<(WouldRefuse, u64)> {
-        self.0.lock().map(|counts| counts.by.iter().map(|(k, n)| (k.clone(), *n)).collect()).unwrap_or_default()
+        self.0.lock().map(|c| c.by.iter().map(|(one, kept)| (one.clone(), kept.count)).collect()).unwrap_or_default()
     }
 
-    /// Count one, answering its count when that is to be said: its first, then each tenfold, so a caller that repeats
-    /// for a day costs the log a handful of lines.
-    fn count(&self, one: WouldRefuse) -> Option<u64> {
+    /// [`FAR_SAID_PART`]'s detail: the total and the callers most counted. In memory, for a glance: a product's restart
+    /// starts it over, and the log is what says a day was clean.
+    #[must_use]
+    pub fn detail(&self) -> String {
+        let mut counts = self.counts();
+        counts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        let top: Vec<String> = counts.iter().take(FAR_SAID_TOP).map(|(one, n)| format!("{n} {one}")).collect();
+        let said = format!("at say: {} would have been refused since it started", self.total());
+        if top.is_empty() { said } else { format!("{said}: {}", top.join("; ")) }
+    }
+
+    fn spoke(&self) {
+        if let Ok(mut counts) = self.0.lock() {
+            counts.spoken = counts.spoken.saturating_add(1);
+        }
+    }
+
+    /// How many lines this has said.
+    #[must_use]
+    pub fn spoken(&self) -> u64 {
+        self.0.lock().map_or(0, |counts| counts.spoken)
+    }
+
+    /// Count one at `now`, answering what to say of it, if anything is due.
+    pub(crate) fn count(&self, one: WouldRefuse, now: Option<anemnez_clock::Mono>) -> Option<(u64, String)> {
         let mut counts = self.0.lock().ok()?;
         counts.total = counts.total.saturating_add(1);
         if !counts.by.contains_key(&one) && counts.by.len() >= FAR_SAID_AT_MOST {
-            return None;
+            let n = counts.more.one(now)?;
+            return Some((n, format!("callers past the {FAR_SAID_AT_MOST} kept, the latest {one}")));
         }
-        let n = counts.by.entry(one).or_default();
-        *n = n.saturating_add(1);
-        said_at(*n).then_some(*n)
+        let line = one.to_string();
+        counts.by.entry(one).or_default().one(now).map(|n| (n, line))
     }
 }
 
@@ -962,11 +1020,34 @@ pub(crate) fn said_at(n: u64) -> bool {
 }
 
 /// A far rule and whether it refuses what it names, or says it.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct FarRule {
     pub(crate) far: Far,
     /// At say: what would be refused is counted here, and admitted.
     pub(crate) said: Option<FarSaid>,
+    /// The Health board [`FAR_SAID_PART`] is served on, when [`serve`](crate::serve) serves the plane.
+    pub(crate) board: Option<crate::health::Board>,
+}
+
+impl FarRule {
+    /// The rule, its part served on `board` at say: at once, so a board with no part is a plane with no rule at say.
+    pub(crate) fn on(self, board: &crate::health::Board) -> FarRule {
+        let rule = FarRule { board: Some(board.clone()), ..self };
+        rule.show();
+        rule
+    }
+
+    fn show(&self) {
+        if let (Some(board), Some(said)) = (&self.board, &self.said) {
+            board.set_part(FAR_SAID_PART, anemnez_extension::health::State::Serving, &said.detail());
+        }
+    }
+}
+
+impl std::fmt::Debug for FarRule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FarRule").field("far", &self.far).field("at_say", &self.said.is_some()).finish_non_exhaustive()
+    }
 }
 
 /// A path as [`WouldRefuse`] keeps it: whole, or cut at a character's edge.
@@ -980,7 +1061,11 @@ fn kept_path(path: &str) -> String {
 
 impl FarRule {
     /// Whether the call goes on: [`Far::admits`], or at say, always, with what it would refuse counted and said.
-    fn admits(&self, request: &http::Request<BoxBody>) -> Result<(), &'static str> {
+    fn admits(
+        &self,
+        request: &http::Request<BoxBody>,
+        clock: Option<&anemnez_clock::Clock>,
+    ) -> Result<(), &'static str> {
         let judged = request.extensions().get::<Judged>();
         let path = request.uri().path();
         let Err(name) = self.far.admits(judged, path) else { return Ok(()) };
@@ -994,9 +1079,10 @@ impl FarRule {
             code: preface.and_then(|p| p.code.as_ref()).map(|c| format!("{} {}", c.team, c.identifier)),
             claim: stamp.and_then(|bytes| Stamp::from_metadata(&bytes).claimed_lane().map(str::to_owned)),
         };
-        let line = one.to_string();
-        if let Some(n) = said.count(one) {
+        if let Some((n, line)) = said.count(one, clock.map(anemnez_clock::Clock::now_mono)) {
+            said.spoke();
             tracing::warn!(count = n, "far rule at say: {name} would refuse {line}: admitted");
+            self.show();
         }
         Ok(())
     }
@@ -1060,13 +1146,13 @@ impl ApiPlaneLayer {
     /// takes one; without it far callers meet the plane's other rules alone, as before.
     #[must_use]
     pub fn far(self, far: Far) -> ApiPlaneLayer {
-        ApiPlaneLayer { far: Some(FarRule { far, said: None }), ..self }
+        ApiPlaneLayer { far: Some(FarRule { far, said: None, board: None }), ..self }
     }
 
     /// The same at say: what `far` would refuse is counted in `said` and said, and admitted as with no rule.
     #[must_use]
     pub fn far_said(self, far: Far, said: FarSaid) -> ApiPlaneLayer {
-        ApiPlaneLayer { far: Some(FarRule { far, said: Some(said) }), ..self }
+        ApiPlaneLayer { far: Some(FarRule { far, said: Some(said), board: None }), ..self }
     }
 
     /// The faces' rule, or none.
@@ -1142,7 +1228,7 @@ where
         use futures_util::future::Either;
         // The far rule first: a stranger from another host is answered before any service or other rule reads the call.
         if let Some(rule) = &self.far
-            && let Err(name) = rule.admits(&request)
+            && let Err(name) = rule.admits(&request, self.clock.0.as_ref())
         {
             return Either::Left(std::future::ready(Ok(forbidden(request.headers(), name, request.uri().path()))));
         }

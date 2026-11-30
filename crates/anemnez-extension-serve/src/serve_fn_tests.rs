@@ -535,6 +535,11 @@ async fn a_far_rule_at_say_admits_and_counts_what_it_would_refuse() {
         let got = described_far(ruled, &far_preface(team), Some("M")).await;
         assert_eq!(got.is_ok(), answered, "{at_say} {team:?}: {got:?}");
     }
+    assert!(
+        said.detail().starts_with("at say: 2 would have been refused since it started: 1 /anemnez"),
+        "{}",
+        said.detail()
+    );
     assert_eq!(said.total(), 2, "the two strangers at say, never the house product nor the refused one");
     let lines: Vec<String> = said.counts().iter().map(|(one, n)| format!("{n} {one}")).collect();
     assert_eq!(
@@ -545,4 +550,34 @@ async fn a_far_rule_at_say_admits_and_counts_what_it_would_refuse() {
              ai.anemnez.agora; claims M)",
         ]
     );
+}
+
+/// E m/59373: a plane at say serves `far/would-refuse` on its Health, serving and named from the start, and moved by
+/// what it counts; one that enforces, or has no rule, serves no such part.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_far_rule_at_say_is_one_health_part() {
+    use crate::plane::{FAR_SAID_PART, Far, FarSaid};
+
+    for mode in ["say", "enforce", "none"] {
+        let seen: Arc<std::sync::Mutex<Option<Board>>> = Arc::default();
+        let keep = Arc::clone(&seen);
+        let ruled = move |faces: ApiFaces| {
+            *keep.lock().expect("seen") = Some(faces.board());
+            match mode {
+                "say" => faces.far_said(Far::HouseOnly, FarSaid::default()),
+                "enforce" => faces.far(Far::HouseOnly),
+                _ => faces,
+            }
+        };
+        let team = (mode == "enforce").then_some(anemnez_trust::ANEMNEZ_TEAM);
+        described_far(ruled, &far_preface(team), Some("M")).await.expect("answered");
+        let board = seen.lock().expect("seen").clone().expect("the faces' board");
+        let parts = board.get().parts;
+        let part = parts.iter().find(|p| p.name == FAR_SAID_PART);
+        assert_eq!(part.is_some(), mode == "say", "{mode}: {parts:?}");
+        if let Some(part) = part {
+            assert_eq!(part.state, pb::State::Serving as i32, "it never fails the product");
+            assert!(part.detail.starts_with("at say: 1 would have been refused") && part.detail.contains("claims M"));
+        }
+    }
 }

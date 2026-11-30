@@ -1352,6 +1352,51 @@ async fn a_far_rule_at_say_is_bounded_whatever_a_stranger_sends() {
     assert_eq!(spoken, [1, 10, 100]);
 }
 
+/// A caller that goes on is said at least hourly on the plane's clock, past its tenfolds, kept or not: an hour with no
+/// line is an hour with none. Red with the tenfolds alone, where a caller at 50 is silent all the next day.
+#[tokio::test]
+async fn a_far_caller_that_goes_on_is_said_every_hour() {
+    use crate::plane::{FAR_SAID_AT_MOST, FAR_SAID_EVERY, FarSaid, WouldRefuse};
+
+    let manual = anemnez_clock::ManualClock::new();
+    let one = |path: &str| WouldRefuse { path: path.into(), node: None, why: "w", code: None, claim: None };
+    let said = FarSaid::default();
+    let at = |path: &str| said.count(one(path), Some(manual.clock().now_mono())).map(|(n, _)| n);
+    assert_eq!(at("/a"), Some(1));
+    for n in 2..=50 {
+        assert_eq!(at("/a").is_some(), n == 10, "{n}: inside the hour, only its tenfold");
+    }
+    manual.advance(FAR_SAID_EVERY).await;
+    assert_eq!(at("/a"), Some(51), "the hour passed: said, with its count");
+    assert_eq!(at("/a"), None);
+    for n in 1..FAR_SAID_AT_MOST {
+        at(&format!("/fill{n}"));
+    }
+    assert_eq!(at("/past"), Some(1), "past what is kept: said, as one");
+    assert_eq!(at("/past2"), None);
+    manual.advance(FAR_SAID_EVERY).await;
+    let (n, line) = said.count(one("/past3"), Some(manual.clock().now_mono())).expect("due");
+    assert!(n == 3 && line.contains("past the 256 kept") && line.contains("/past3"), "{n} {line}");
+}
+
+/// The plane hands its own clock to what it counts: through the layer, a repeat inside the hour is silent, and past it
+/// is said. Red with the clock not handed on.
+#[tokio::test]
+async fn a_planes_own_clock_is_the_hour_a_far_caller_is_said_by() {
+    use crate::plane::{FAR_SAID_EVERY, FarSaid};
+
+    let manual = anemnez_clock::ManualClock::new();
+    let said = FarSaid::default();
+    let layer = ApiPlaneLayer::new(Reads::default()).reading_on(manual.clock()).far_said(Far::HouseOnly, said.clone());
+    for _ in 0..3 {
+        reaches(&layer, carried(Some("node-b")), LAND).await;
+    }
+    assert_eq!((said.total(), said.spoken()), (3, 1));
+    manual.advance(FAR_SAID_EVERY).await;
+    reaches(&layer, carried(Some("node-b")), LAND).await;
+    assert_eq!((said.total(), said.spoken()), (4, 2));
+}
+
 /// At say it still only counts: a call the plane's other rules refuse is refused as with no rule, and this host's own
 /// peers are never counted.
 #[tokio::test]
