@@ -19,7 +19,8 @@ service Cursor {
   // is done (a repeat is harmless). Past the log's end it is refused `commit-past-end`, naming the
   // end. An `acked` past `handed` raises `handed` with it. A commit goes to the product's leader;
   // asked of another that couldn't reach it, it is answered Unclear naming the leader, never refused:
-  // nothing was committed, and asking the leader again is safe, since a mark only rises. A commit
+  // it may or may not have landed (an unanswered call to the leader can have), and asking the leader
+  // again is safe, since a mark only rises. A commit
   // whose mark is unspecified is refused `cursor-mark-unspecified`, never read as `acked`.
   rpc Commit(CursorCommitRequest) returns (CursorCommitReply);
 }

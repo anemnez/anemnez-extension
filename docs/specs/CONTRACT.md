@@ -610,12 +610,15 @@ refuses `cursor-face-unserved` by name, as `events-call-unserved` is refused tod
   `cursor-item-unreadable`, naming its position, and the product says it in its Health. Since its reader can't say
   whose it is, it stops every recipient of that log at that position until the reader is fixed. The way past it is
   deliberate, never an automatic skip (M m/58449): a `Commit { acked, through }` naming the position the refusal
-  gave, so the item is given up by someone who read why.
+  gave, so the item is given up by someone who read why. That commit is a deliberate loss, so it leaves a record
+  (D m/58507): the product writes a fact where it writes its own facts, naming the position, the recipient, who
+  committed past it and why ("skipped unreadable at n for <recipient> by <caller>"), so an audit finds every item a
+  recipient never got. A commit past an unreadable position with no such record is a silent skip with extra steps.
 - **`Cursor/Commit { recipient, mark: acked | handed, through, session }`**: moves that mark to `through`. The answer
   is the mark as it now stands. A commit at or below the mark is done (a repeat is harmless), and the client reads
   "ours or further" from the answer (rule 5). A commit naming no mark is refused `cursor-mark-unspecified`, never
   read as `acked`, and one asked of a replica that couldn't reach the leader is Unclear, naming the leader, never
-  refused (M m/58440). Two rules of the mark, by name (M 1, 2):
+  refused (M m/58440): it may or may not have landed, and asking again is safe, since a mark only rises (M m/58519). Two rules of the mark, by name (M 1, 2):
   - `commit-past-end`, naming the log's end: `through` past the end is refused, since a client can't have been
     handed it, and committing it would skip the items between for good. The end is the deciding writer's, where the
     mark is fenced (the leader the commit reaches through Reach), never a lagging replica's, so an item a fresher
