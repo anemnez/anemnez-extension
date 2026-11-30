@@ -178,6 +178,13 @@ pub enum Page<E> {
         /// The last offset compacted.
         floor: u64,
     },
+    /// The offset asked is below the log's retained start, with no floor: a retention trim dropped every offset below
+    /// `to`, the first the log still holds (hydramq-events `Refused::Trimmed`, A m/44156: a refusal by name, never a
+    /// `Read` variant, so the host maps it here). Unlike `Compacted`, the gap is lost, not folded.
+    Trimmed {
+        /// The first offset the log still holds.
+        to: u64,
+    },
 }
 
 /// What `Cursor/Next` answers.
@@ -223,14 +230,26 @@ pub struct Scan<E> {
     items: Vec<(Pos, E)>,
     scanned_to: Pos,
     answered: bool,
+    /// A page was fed after the scan answered: the host's mistake, said by [`Scan::invariants`] (D's and E's nit).
+    fed_after_answer: bool,
 }
 
 impl<E> Scan<E> {
     /// A scan for items past `after`, at most `max` (at least one), bounded by `deadline`, over a log whose first
-    /// retained offset is `start`. Answers `Trimmed` at once when the recipient's next position is below it.
+    /// retained offset is `start`. Answers `Trimmed` at once when the recipient's next position is below it. A host
+    /// that doesn't know the start before it reads (hydramq-events' `Face` says none) passes `0` and hands on the read's
+    /// `Refused::Trimmed` as [`Page::Trimmed`], which answers the same.
     #[must_use]
     pub fn new(after: Pos, max: usize, deadline: Mono, start: u64) -> (Scan<E>, Step<E>) {
-        let mut scan = Scan { after, max: max.max(1), deadline, items: Vec::new(), scanned_to: after, answered: false };
+        let mut scan = Scan {
+            after,
+            max: max.max(1),
+            deadline,
+            items: Vec::new(),
+            scanned_to: after,
+            answered: false,
+            fed_after_answer: false,
+        };
         // The first retained position is `start + 1`; the recipient's next is `after + 1`.
         let step = if after < start {
             scan.answer(Answer::Trimmed { from: after + 1, to: start })
@@ -256,6 +275,8 @@ impl<E> Scan<E> {
     /// Take the page read, at `now`, keeping what `whose` says is this recipient's.
     pub fn page(&mut self, page: Page<E>, now: Mono, mut whose: impl FnMut(&E) -> bool) -> Step<E> {
         if self.answered {
+            // The host read on past its answer: said by `invariants`, never answered as if nothing happened.
+            self.fed_after_answer = true;
             return self.answered_already();
         }
         match page {
@@ -263,6 +284,14 @@ impl<E> Scan<E> {
                 let to = position_of(floor);
                 if self.items.is_empty() && self.scanned_to < to {
                     // Nothing read yet: the gap is the recipient's to be told of, by name.
+                    return self.answer(Answer::Trimmed { from: self.scanned_to + 1, to });
+                }
+                // A trim raced the scan: answer what was found; the next call is told of the gap.
+                self.items_answer()
+            }
+            Page::Trimmed { to } => {
+                // Offsets below `to` are gone: positions through `to`, the last trimmed (its offset `to - 1`).
+                if self.items.is_empty() && self.scanned_to < to {
                     return self.answer(Answer::Trimmed { from: self.scanned_to + 1, to });
                 }
                 // A trim raced the scan: answer what was found; the next call is told of the gap.
@@ -317,11 +346,15 @@ impl<E> Scan<E> {
         Step::Answer(Answer::Items { items: Vec::new(), scanned_to: self.scanned_to })
     }
 
-    /// The scan's invariants: it never reads behind `after`, and never holds more than `max`.
+    /// The scan's invariants: it never reads behind `after`, never holds more than `max`, and is fed no page after it
+    /// answered (a host that keeps paging past its answer is caught here, in a row).
     ///
     /// # Errors
     /// The first broken, said.
     pub fn invariants(&self) -> Result<(), String> {
+        if self.fed_after_answer {
+            return Err("a page was fed after the scan answered: the host reads on past its answer".to_owned());
+        }
         if self.scanned_to < self.after {
             return Err(format!("scanned to {} behind after {}", self.scanned_to, self.after));
         }
