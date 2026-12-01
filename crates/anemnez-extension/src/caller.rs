@@ -187,13 +187,15 @@ pub struct Subject {
     pub name: Option<(Name, Proof)>,
     /// The principal a token proved.
     pub principal: Option<Principal>,
+    /// The route the call acts as, when a route stamp was believed ([`route::read_route`]): never a name.
+    pub route: Option<route::Acting>,
 }
 
 impl Subject {
     /// Neither is known.
     #[must_use]
     pub fn is_nobody(&self) -> bool {
-        self.name.is_none() && self.principal.is_none()
+        self.name.is_none() && self.principal.is_none() && self.route.is_none()
     }
 }
 
@@ -373,7 +375,7 @@ pub fn judge(accept: Option<Accept<'_>>, presented: Presented<'_>) -> Result<Cal
         (Seat::None, None) => None,
         (Seat::Unread, name) => name,
     };
-    Ok(Caller { via, on_behalf: Subject { name, principal }, noted })
+    Ok(Caller { via, on_behalf: Subject { name, principal, route: None }, noted })
 }
 
 fn via(accept: &Accept<'_>) -> Via {
@@ -420,6 +422,13 @@ fn own(claim: Option<Name>, placement: Placement, noted: &mut Vec<(&'static str,
     }
 }
 
+#[path = "caller_route.rs"]
+pub mod route;
+
 #[cfg(test)]
 #[path = "caller_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "caller_route_tests.rs"]
+mod route_tests;
