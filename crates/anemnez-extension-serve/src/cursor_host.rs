@@ -55,6 +55,9 @@ pub struct Skip {
     pub position: Pos,
     /// Why, for the record an audit reads.
     pub why: String,
+    /// Who gave it up, as the face judged the caller (D m/58507: "by <caller>"): the product's code identifier, while a
+    /// listed product is the only caller the face admits (D m/60067).
+    pub by: String,
 }
 
 /// Why the product's marks couldn't take a commit. Non-exhaustive: a failure added later is a patch for every port.
@@ -150,10 +153,13 @@ impl CursorFace {
 
     /// The caller of `request`, as the plane judged it: a carried call's principal, else a product it proved and this
     /// face lists, else unknown. The plane decides; the face asks it (rule 2).
+    /// The caller, as the plane proved it: a product on this face's list, judged by `product_admits` (its code identity,
+    /// the house's team, its identifier listed), else no one. Interim (D m/60067): a carried call, bound or claiming a
+    /// lane, is never a recipient here, since a bound principal proves some principal and not that a claimed lane is
+    /// theirs, and lending the one to the other is the identity ruling's "never lent". Once the Caller host lands, the
+    /// face asks the caller's name at least as Placed, or the principal's Seat::Is, and admits a recipient's own call.
     fn caller<T>(&self, request: &tonic::Request<T>) -> CallerOf {
-        if let Some(bound) = request.extensions().get::<crate::plane::CarriedBound>() {
-            return CallerOf::Principal(bound.principal.clone());
-        }
+        // A presenter's stamped call is whoever's it relays, never its own (M's m-stamp-presenter, D m/59578).
         let stamped = request.metadata().contains_key(anemnez_extension::mcp::STAMP_METADATA_KEY);
         match crate::accepted::judged(request).map(|j| crate::plane::product_admits(j, stamped, Some(&self.products))) {
             Some(Ok(product)) => CallerOf::Product(product.identity.identifier),
@@ -165,7 +171,6 @@ impl CursorFace {
     fn admit(&self, caller: &CallerOf, recipient: &str) -> Result<(), tonic::Status> {
         let products: Vec<&str> = self.products.iter().map(String::as_str).collect();
         let caller = match caller {
-            CallerOf::Principal(who) => Caller::Principal(who),
             CallerOf::Product(id) => Caller::Product(id),
             CallerOf::Unknown => Caller::Unknown,
         };
@@ -374,7 +379,7 @@ impl CursorFace {
                 )));
             }
         };
-        let skip = asked.skip.as_ref().map(|s| Skip { position: s.position, why: s.why.clone() });
+        let skip = asked.skip.as_ref().map(|s| Skip { position: s.position, why: s.why.clone(), by: caller.by() });
         if let Some(named) = &skip {
             if mark == Mark::Handed {
                 return Err(tonic::Status::invalid_argument(format!(
@@ -444,9 +449,18 @@ impl CursorFace {
 
 /// The caller, owned, as the plane judged it.
 enum CallerOf {
-    Principal(String),
     Product(String),
     Unknown,
+}
+
+impl CallerOf {
+    /// Who this caller is, for a skip's record.
+    fn by(&self) -> String {
+        match self {
+            CallerOf::Product(id) => format!("product {id}"),
+            CallerOf::Unknown => "no one judged".to_owned(),
+        }
+    }
 }
 
 /// The log couldn't be read, in its words.

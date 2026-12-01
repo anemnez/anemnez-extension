@@ -156,12 +156,32 @@ fn fixture(kinds: &[(&str, &str)]) -> Fixture {
     Fixture { _dir: dir, log, leader, face }
 }
 
-/// A request carried for `principal`, as the plane leaves a bound carried call.
-fn carried<T>(principal: &str, message: T) -> tonic::Request<T> {
+/// A request from a proven listed product: a local peer the plane judged as Agora, signed by the house's team as
+/// `agora`, which this face lists (D m/60067: the face's only caller until the Caller host lands). `_recipient` names
+/// whose marks the row asks for, as the old carried rows did; the product calls for any recipient.
+fn carried<T>(_recipient: &str, message: T) -> tonic::Request<T> {
+    product("agora", message)
+}
+
+/// A request from a local peer the plane judged as Agora, signed by the house's team as `identifier`.
+fn product<T>(identifier: &str, message: T) -> tonic::Request<T> {
+    let code =
+        Ok(anemnez_extension::peer::Code { identifier: identifier.into(), team: anemnez_trust::ANEMNEZ_TEAM.into() });
+    let peer = anemnez_extension::peer::Peer::from_token([501, 501, 20, 501, 20, 41, 100_001, 7], code);
+    let judged = crate::accepted::Accepted::new((), peer, anemnez_extension::peer::Role::Agora).judged().clone();
     let mut request = tonic::Request::new(message);
+    request.extensions_mut().insert(judged);
     request
-        .extensions_mut()
-        .insert(crate::plane::CarriedBound::minted_by_the_sdks_carried_verify(principal.to_owned(), "mb16".to_owned()));
+}
+
+/// A recipient's own carried call, bound and claiming its lane, as the plane would leave it.
+fn recipients_own<T>(lane: &str, message: T) -> tonic::Request<T> {
+    let mut request = tonic::Request::new(message);
+    request.extensions_mut().insert(crate::plane::CarriedBound::minted_by_the_sdks_carried_verify(
+        format!("sub-0f3a-{lane}"),
+        "mb16".to_owned(),
+    ));
+    request.extensions_mut().insert(crate::plane::Claimed { lane: lane.to_owned(), via: "mb16".to_owned() });
     request
 }
 
@@ -208,8 +228,8 @@ async fn next_answers_the_recipients_items_and_a_commit_moves_its_mark() {
     let after = f.face.next_for(&carried("H", ()), &next("h", 3, 10)).await.expect("answered");
     assert!(items(&after).is_empty(), "caught up");
 
-    refused(f.face.next_for(&carried("D", ()), &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
-    refused(f.face.commit_for(&carried("D", ()), &commit("h", 1, None)).await, CURSOR_NOT_YOURS);
+    refused(f.face.next_for(&product("ai.anemnez.typhond", ()), &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
+    refused(f.face.commit_for(&product("ai.anemnez.typhond", ()), &commit("h", 1, None)).await, CURSOR_NOT_YOURS);
 }
 
 /// M m/58308: marks the store can't read are refused by name, never read as a fresh recipient's (which would hand
@@ -247,7 +267,11 @@ async fn a_commit_across_an_unreadable_position_must_name_it() {
         f.face.commit_for(&carried("H", ()), &commit("h", 3, Some((2, "a body this build can't read")))).await;
     assert_eq!(committed.expect("committed").marks.map(|m| m.acked), Some(3));
     let recorded = f.leader.skips.lock().expect("skips").clone();
-    assert_eq!(recorded, vec![("h".to_owned(), Skip { position: 2, why: "a body this build can't read".to_owned() })]);
+    let by = "product agora".to_owned();
+    assert_eq!(
+        recorded,
+        vec![("h".to_owned(), Skip { position: 2, why: "a body this build can't read".to_owned(), by })]
+    );
 
     // One skip names one position: from 3, the range to 5 crosses 4, named by nothing, refused at it.
     let message = refused(f.face.commit_for(&carried("H", ()), &commit("h", 5, None)).await, CURSOR_SKIP_UNNAMED);
@@ -380,7 +404,13 @@ async fn a_port_that_never_answers_is_unclear_within_its_bound() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let log = log_of(&dir.path().join("log"), &[("h/1", "posted")]);
     let manual = ManualClock::new();
-    let face = CursorFace::new(log as Arc<dyn Face>, Arc::new(Hangs), Arc::new(ByPrefix), vec![], manual.clock());
+    let face = CursorFace::new(
+        log as Arc<dyn Face>,
+        Arc::new(Hangs),
+        Arc::new(ByPrefix),
+        vec!["agora".to_owned()],
+        manual.clock(),
+    );
     // A handed commit reads no range, so the only wait is the port's.
     let mut handed = commit("h", 1, None);
     handed.mark = pb::CursorMark::Handed as i32;
@@ -420,4 +450,22 @@ async fn a_product_with_no_cursor_face_refuses_it_by_name() {
     let served = super::CursorService::Served(f.face.clone());
     let answered = served.next(carried("H", next("h", 0, 10))).await.expect("served").into_inner();
     assert_eq!(items(&answered), vec![(1, "h/1".to_owned())]);
+}
+
+/// D m/60067, interim: the face admits only a proven listed product. A recipient's own carried call is refused by name,
+/// bound and claiming its lane, or either alone, since a bound principal proves some principal and not that the lane
+/// is theirs ("never lent"). A product not on the list is refused too. Red with a bound call claiming the recipient's
+/// lane admitted as its recipient.
+#[tokio::test]
+async fn only_a_proven_listed_product_reads_or_moves_marks_for_now() {
+    let f = fixture(&[("h/1", "posted")]);
+    assert!(f.face.next_for(&product("agora", ()), &next("h", 0, 10)).await.is_ok(), "the listed product");
+    refused(f.face.next_for(&recipients_own("H", ()), &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
+    refused(f.face.commit_for(&recipients_own("H", ()), &commit("h", 1, None)).await, CURSOR_NOT_YOURS);
+    let mut bound_only = tonic::Request::new(());
+    bound_only
+        .extensions_mut()
+        .insert(crate::plane::CarriedBound::minted_by_the_sdks_carried_verify("h".to_owned(), "mb16".to_owned()));
+    refused(f.face.next_for(&bound_only, &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
+    refused(f.face.next_for(&product("ai.anemnez.typhond", ()), &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
 }

@@ -666,9 +666,15 @@ mark logic of its own: it maps the two calls onto `Marks::decide` and the store 
 - its **cursors** (`Cursors<S>` over its replicated store);
 - **`Whose`**, the predicate `(event, recipient) -> bool` that says whose an item is. For a routed product it is
   Nomos's decision through the Decide port, never route logic copied into the face;
-- **callers**: a carried call whose principal is `recipient`, or a product caller on the face's `callers = PRODUCT`
-  list (Agora's and Substrate's identifiers, as `ApiFaces::product_callers` keeps). Anyone else is refused
-  `cursor-not-yours` by name, for `Next` and `Commit` alike.
+- **callers**: the recipient's own carried call, or a product caller on the face's `callers = PRODUCT` list (Agora's
+  and Substrate's identifiers, as `ApiFaces::product_callers` keeps). Anyone else is refused `cursor-not-yours` by
+  name, for `Next` and `Commit` alike. A recipient is a Subject's name, a lane, never an opaque subject (D m/59574).
+  Interim (D m/60067): until the Caller host lands, the face admits only a proven listed product (the near,
+  unstamped local presenter path), and a recipient's own carried call is `cursor-not-yours`. A bound principal
+  proves some principal, not that a lane the stamp claims is theirs, and lending the one to the other is the identity
+  ruling's "never lent". This leaves unserved a lane calling another host's product directly, of which there are none
+  today. The Caller host's head removes it: the face then asks the caller's name at least as Placed, or the
+  principal's Seat::Is.
 
 **Bounds.** Every call is bounded by the caller (DELIVERY §1b: `SOURCE_WITHIN`, 1.5 s, inside the carrier point's
 own). An unanswered `Commit` is Unclear and read back by the next `Next`, whose marks say where it stands. That `Next`
