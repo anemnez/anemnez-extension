@@ -11,6 +11,7 @@
 //!   caller hands those same bytes to the principal token's body digest and to [`unary`], never
 //!   re-encoding, so the digest is over exactly what the product receives.
 
+pub mod cursor;
 pub mod events;
 pub mod health;
 #[cfg(test)]

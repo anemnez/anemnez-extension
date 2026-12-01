@@ -29,3 +29,6 @@ anemnez-extension-serve = { path = "../anemnez-extension-serve", version = "0.10
 tokio-stream.workspace = true
 hyper-util.workspace = true
 tower.workspace = true
+# The cursor calls' rows: a face whose marks are hydramq-cursor's kernel, as every port's are.
+hydramq-cursor.workspace = true
+anemnez-trust.workspace = true
