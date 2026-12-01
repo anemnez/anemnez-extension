@@ -402,3 +402,22 @@ async fn a_port_that_never_answers_is_unclear_within_its_bound() {
     assert!(status.message().contains("no answer within"), "{}", status.message());
     assert!(status.message().contains("asking again is safe"), "{}", status.message());
 }
+
+/// CONTRACT.md §2a: a product that mounts no cursor face serves the contract's Cursor service anyway, refusing both
+/// calls cursor-face-unserved by name (as events-call-unserved is), and one that mounts a face serves it. Red with the
+/// unserved arm answering as if served.
+#[tokio::test]
+async fn a_product_with_no_cursor_face_refuses_it_by_name() {
+    use pb::cursor_server::Cursor as _;
+    let unserved = super::CursorService::Unserved;
+    let refused = unserved.next(carried("H", next("h", 0, 10))).await.expect_err("refused");
+    assert_eq!(refused.code(), tonic::Code::Unimplemented);
+    assert!(refused.message().starts_with(anemnez_extension::refusal::CURSOR_FACE_UNSERVED), "{}", refused.message());
+    let refused = unserved.commit(carried("H", commit("h", 1, None))).await.expect_err("refused");
+    assert!(refused.message().starts_with(anemnez_extension::refusal::CURSOR_FACE_UNSERVED), "{}", refused.message());
+
+    let f = fixture(&[("h/1", "posted")]);
+    let served = super::CursorService::Served(f.face.clone());
+    let answered = served.next(carried("H", next("h", 0, 10))).await.expect("served").into_inner();
+    assert_eq!(items(&answered), vec![(1, "h/1".to_owned())]);
+}
