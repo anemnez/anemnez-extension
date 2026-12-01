@@ -140,7 +140,9 @@ impl std::fmt::Display for OpeningEnd {
 pub const SAID_EVERY: Duration = Duration::from_secs(60);
 
 /// The closes of one plane's openings, counted by end and said at most once per [`SAID_EVERY`]: a pure kernel fed each
-/// close and the clock's [`Mono`] (rule 1). The first close is said at once.
+/// close and the clock's [`Mono`] (rule 1). The first close is said at once. Anything else a plane says by count, such
+/// as a connection admitted unread, is counted by its own name with [`Tally::counted`], so a flood costs the log one
+/// line per [`SAID_EVERY`] by one implementation (D m/60988).
 #[derive(Debug, Default)]
 pub struct Tally {
     last: Option<Mono>,
@@ -150,7 +152,12 @@ pub struct Tally {
 impl Tally {
     /// Count `end`, closed at `now`, answering the counts to say at warn when they're due.
     pub fn closed(&mut self, end: &OpeningEnd, now: Mono) -> Option<Said> {
-        *self.since.entry(end.name()).or_default() += 1;
+        self.counted(end.name(), now)
+    }
+
+    /// Count one `name`, at `now`, answering the counts by name to say at warn when they're due.
+    pub fn counted(&mut self, name: &'static str, now: Mono) -> Option<Said> {
+        *self.since.entry(name).or_default() += 1;
         if self.last.is_some_and(|last| now.saturating_since(last) < SAID_EVERY) {
             return None;
         }
@@ -159,7 +166,7 @@ impl Tally {
     }
 }
 
-/// The closes since the last said, by end: `no-http2-preface=5, not-http2=2`.
+/// The counts since the last said, by end or name: `no-http2-preface=5, not-http2=2`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Said(BTreeMap<&'static str, u64>);
 
