@@ -39,7 +39,7 @@ use crate::pb;
 pub const NEXT_WITHIN: Duration = Duration::from_millis(1_200);
 
 /// How long a rising `acked` commit may read its range before it answers how far it read (`cursor-range-unread`).
-pub const COMMIT_READ_WITHIN: Duration = Duration::from_millis(400);
+pub const COMMIT_READ_WITHIN: Duration = Duration::from_millis(300);
 
 /// How long the host waits on the port's commit before it answers Unclear (D m/59535, rule 4): a port that hangs
 /// never hangs the call. With [`COMMIT_READ_WITHIN`], inside a delivery client's 1.5 s bound.
@@ -60,8 +60,9 @@ pub const PORT_MARGIN: Duration = Duration::from_millis(100);
 // A commit's three waits, one after another, inside a delivery client's own bound (DELIVERY §1b's `SOURCE_WITHIN`,
 // 1.5 s), so the call answers before its caller gives up (rule 4, the inner shorter).
 const _: () = assert!(
-    MARKS_READ_WITHIN.as_millis() + COMMIT_READ_WITHIN.as_millis() + COMMIT_WITHIN.as_millis() <= 1_500,
-    "a commit's waits sum inside the client's 1.5 s"
+    MARKS_READ_WITHIN.as_millis() + COMMIT_READ_WITHIN.as_millis() + COMMIT_WITHIN.as_millis() <= 1_400,
+    "a commit's waits sum inside the client's 1.5 s, less the client's margin (anemnez-extension-client's \
+     COMMIT_WITHIN_AT_LEAST)"
 );
 
 /// How many events one page of a read takes.

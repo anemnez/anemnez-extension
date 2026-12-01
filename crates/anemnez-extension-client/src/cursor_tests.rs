@@ -182,3 +182,81 @@ async fn an_unserved_face_is_refused_by_name() {
         other => panic!("an unserved face: {other:?}"),
     }
 }
+
+/// A face that answers every call with one status.
+struct Says(tonic::Code, &'static str);
+
+#[tonic::async_trait]
+impl pb::cursor_server::Cursor for Says {
+    async fn next(
+        &self,
+        _request: tonic::Request<pb::CursorNextRequest>,
+    ) -> Result<tonic::Response<pb::CursorNextReply>, tonic::Status> {
+        Err(tonic::Status::new(self.0, self.1))
+    }
+
+    async fn commit(
+        &self,
+        _request: tonic::Request<pb::CursorCommitRequest>,
+    ) -> Result<tonic::Response<pb::CursorCommitReply>, tonic::Status> {
+        Err(tonic::Status::new(self.0, self.1))
+    }
+}
+
+/// A channel to a face that says `code` with `message` to every call.
+async fn saying(code: tonic::Code, message: &'static str) -> (tonic::transport::Channel, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let socket = dir.path().join("says.sock");
+    let incoming =
+        tokio_stream::wrappers::UnixListenerStream::new(tokio::net::UnixListener::bind(&socket).expect("binds"));
+    tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(pb::cursor_server::CursorServer::new(Says(code, message)))
+            .serve_with_incoming(incoming),
+    );
+    (channel(socket).await, dir)
+}
+
+/// M m/62091 (rule 5): what the transport made is never the face's word. Unknown (a stream reset, a GOAWAY, a body cut
+/// short) and an Internal with no house refusal name are Unanswered, asking again safe. An Internal that opens with a
+/// refusal's name is Refused. Red with Unknown read as Refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transports_break_is_unanswered_and_only_a_named_refusal_is_refused() {
+    let clock = Clock::system();
+    let (unknown, _a) = saying(tonic::Code::Unknown, "transport error").await;
+    assert!(matches!(next(unknown, &clock, WITHIN, &asked("h", 0)).await, Err(CursorUnread::Unanswered(_))));
+    let (internal, _b) = saying(tonic::Code::Internal, "h2 protocol error: stream reset").await;
+    assert!(matches!(commit(internal, &clock, WITHIN, &acked("h", 1)).await, Err(CursorUnread::Unanswered(_))));
+    let (named, _c) = saying(tonic::Code::Internal, "cursor-item-unreadable: position 4 can't be read").await;
+    match next(named, &clock, WITHIN, &asked("h", 0)).await {
+        Err(CursorUnread::Refused(why)) => assert!(why.starts_with("cursor-item-unreadable"), "{why}"),
+        other => panic!("a named refusal: {other:?}"),
+    }
+}
+
+/// D m/62090, M m/62091: a `within` under the call's floor is refused by name with nothing asked, since it would cut
+/// the face's sound answers as Unanswered. Red with no floor (the call goes out and answers).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_within_under_the_faces_bound_is_refused_by_name_with_nothing_asked() {
+    let (channel, _dir) = served(&["h/1"]).await;
+    let clock = Clock::system();
+    let short = super::NEXT_WITHIN_AT_LEAST - Duration::from_millis(1);
+    match next(channel.clone(), &clock, short, &asked("h", 0)).await {
+        Err(CursorUnread::Misasked(why)) => assert!(why.starts_with(super::CURSOR_WITHIN_TOO_SHORT), "{why}"),
+        other => panic!("a short within: {other:?}"),
+    }
+    let short = super::COMMIT_WITHIN_AT_LEAST - Duration::from_millis(1);
+    assert!(matches!(commit(channel.clone(), &clock, short, &acked("h", 1)).await, Err(CursorUnread::Misasked(_))));
+    let still = next(channel, &clock, WITHIN, &asked("h", 0)).await.expect("answered");
+    assert_eq!(still.marks.map(|m| m.acked), Some(0), "the short commit asked nothing");
+}
+
+/// The client's floors sit above the face's own bounds by a margin (rule 4, inner shorter), held against -serve's
+/// constants here, so neither side can move alone. Red with a floor under its face's bound.
+#[test]
+fn the_floors_sit_above_the_faces_own_bounds() {
+    use anemnez_extension_serve::cursor_host::{COMMIT_READ_WITHIN, COMMIT_WITHIN, MARKS_READ_WITHIN, NEXT_WITHIN};
+    let margin = Duration::from_millis(100);
+    assert!(super::NEXT_WITHIN_AT_LEAST >= NEXT_WITHIN + margin);
+    assert!(super::COMMIT_WITHIN_AT_LEAST >= MARKS_READ_WITHIN + COMMIT_READ_WITHIN + COMMIT_WITHIN + margin);
+}
