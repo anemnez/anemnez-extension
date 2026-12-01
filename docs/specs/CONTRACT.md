@@ -1043,7 +1043,10 @@ Only the descriptor's own methods can be listed, never one in the contract's pac
 says `callers = PRODUCT` (a code identity's, D m/32662), else `bound-decided-not-a-method` when the faces are built.
 The plane admits a bound carried call to a listed method whatever its effect, read, write or act (`plane::bound_admits`),
 before the claimed path, so a verified principal wins over a claim on the same call and a stamp beside it is never read:
-the request carries no `Claimed` (D m/28960). Nothing is listed by default, so a product that hasn't opted in serves a
+the request carries no `Claimed` (D m/28960). The contract lists two of its own, on every plane and
+never by a product's word (D m/59535): the cursor face's `Commit`, reached carried only bound, and `Next`, a read any
+carried call reaches. The face checks whose on both, so a bound is kept on both; a house reader reaches neither, and a
+far rule is judged first. Nothing is listed by default, so a product that hasn't opted in serves a
 bound caller as an unbound one, reads only, else `carried-write-unbound`: the plane never opens a write before the
 product decides it, readers first in the safe direction. A `CarriedBound` on any other role changes nothing.
 

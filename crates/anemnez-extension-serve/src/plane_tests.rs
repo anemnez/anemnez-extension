@@ -539,6 +539,44 @@ async fn a_bound_from_another_plane_is_never_admitted_as_bound() {
     assert_eq!(carried_land(&act, Some(theirs)).await, (http::StatusCode::FORBIDDEN, None), "another's: unbound");
 }
 
+/// D m/59535 (2), (3): the cursor face's paths on a plane no product opened. An unbound carried `Commit` is refused
+/// carried-write-unbound and a bound one reaches the face with its bound, the SDK's unsealed mint included until it
+/// seals; `Next` is reached bound or not, and keeps its bound, since the face judges whose by it. Another plane's seal
+/// is stripped on both. Red with either path unlisted.
+#[tokio::test]
+async fn the_cursors_paths_are_decided_by_its_face_on_every_plane() {
+    use crate::plane::{CURSOR_COMMIT, CURSOR_NEXT};
+
+    const OK: http::StatusCode = http::StatusCode::OK;
+    let decided = BoundDecided::default();
+    let ours = decided.binder().bind("agent:K".into(), "node-b".into());
+    let theirs = BoundDecided::default().binder().bind("agent:K".into(), "node-c".into());
+    let plane = ApiPlaneLayer::new(Reads::default()).bound_decided(decided);
+    for kept in [ours, bound()] {
+        for path in [CURSOR_NEXT, CURSOR_COMMIT] {
+            assert_eq!(bound_call(&plane, path, Some(kept.clone())).await, (OK, Some(Some(kept.clone()))), "{path}");
+        }
+    }
+    let refused = (http::StatusCode::FORBIDDEN, None);
+    assert_eq!(bound_call(&plane, CURSOR_COMMIT, None).await, refused, "unbound: carried-write-unbound");
+    assert_eq!(bound_call(&plane, CURSOR_COMMIT, Some(theirs.clone())).await, refused, "another plane's is unbound");
+    assert_eq!(bound_call(&plane, CURSOR_NEXT, None).await, (OK, Some(None)), "a read");
+    assert_eq!(bound_call(&plane, CURSOR_NEXT, Some(theirs)).await, (OK, Some(None)), "a read, its bound stripped");
+    let other = "/anemnez.extension.v1.Cursor/Reset";
+    assert_eq!(bound_call(&plane, other, Some(bound())).await, refused, "no other method of it, by the prefix");
+    assert_eq!(carried_admits(Role::HouseReader, CURSOR_NEXT, &Reads::default()), Err(HOUSE_READS_FACES_ONLY));
+    assert!(BoundDecided::of(&land_descriptor_as(pb::Effect::Write, pb::Callers::Agent), &[CURSOR_COMMIT]).is_err());
+}
+
+/// D m/59535 (4): a far rule judges the cursor's paths first, as every path. Red with the far rule after the reads.
+#[tokio::test]
+async fn a_far_rule_judges_the_cursors_paths_first() {
+    let plane = ApiPlaneLayer::new(Reads::default()).far(Far::HouseOnly);
+    for path in [crate::plane::CURSOR_NEXT, crate::plane::CURSOR_COMMIT] {
+        assert_eq!(bound_call(&plane, path, Some(bound())).await, (http::StatusCode::FORBIDDEN, None), "{path}");
+    }
+}
+
 /// The seal is the plane's, shared by its clones and by every binder taken from it, and never by another plane, even
 /// one built from the same descriptor and methods.
 #[test]

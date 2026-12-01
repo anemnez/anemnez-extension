@@ -261,6 +261,8 @@ spoken_for("a-bound-carried-call-reaches-a-method-its-product-decides", "plane_t
 spoken_for("a-bound-carried-call-reaches-a-method-its-product-decides (listed)", "plane_tests::only_a_products_own_agent_methods_can_be_decided_for_bound_callers")
 spoken_for("a-bound-carried-call-reaches-a-method-its-product-decides (no other role)", "plane_tests::a_bound_principal_opens_no_other_role")
 spoken_for("a-bound-carried-call-reaches-a-method-its-product-decides (layer)", "plane_tests::the_layer_serves_a_bound_carried_call_only_where_its_product_decides")
+spoken_for("a-bound-carried-call-reaches-a-method-its-product-decides (the cursor's, by contract)", "plane_tests::the_cursors_paths_are_decided_by_its_face_on_every_plane")
+spoken_for("a-bound-carried-call-reaches-a-method-its-product-decides (the cursor's, far rule first)", "plane_tests::a_far_rule_judges_the_cursors_paths_first")
 spoken_for("a-carried-product-caller-is-proven-by-its-code", "plane_tests::a_carried_product_caller_is_admitted_only_when_proven_the_houses_and_listed")
 spoken_for("the-trust-anchor-takes-no-dependency", "tests::the_trust_anchor_takes_no_dependency")
 spoken_for("the-trust-anchor-takes-no-dependency (shape)", "tests::the_team_is_a_team_identifier")
