@@ -12,6 +12,9 @@ let package = Package(
     platforms: [.macOS(.v15), .iOS(.v18), .visionOS(.v2)],
     products: [
         .library(name: "AnemnezEvents", targets: ["AnemnezEvents"]),
+        // A product's Health, read from a face: its first screen, before it knows anything of its product (APP_FORM.md
+        // §2 row 2).
+        .library(name: "AnemnezHealth", targets: ["AnemnezHealth"]),
     ],
     dependencies: [
         // The same pins as anemnez-service's Swift package, so a face resolves one copy of each.
@@ -35,6 +38,29 @@ let package = Package(
             plugins: [
                 .plugin(name: "GRPCProtobufGenerator", package: "grpc-swift-protobuf"),
             ]
+        ),
+        .target(
+            name: "AnemnezHealth",
+            dependencies: [
+                .product(name: "GRPCCore", package: "grpc-swift-2"),
+                .product(name: "GRPCProtobuf", package: "grpc-swift-protobuf"),
+                .product(name: "SwiftProtobuf", package: "swift-protobuf"),
+            ],
+            path: "swift/Sources/AnemnezHealth",
+            plugins: [
+                .plugin(name: "GRPCProtobufGenerator", package: "grpc-swift-protobuf"),
+            ]
+        ),
+        .testTarget(
+            name: "AnemnezHealthTests",
+            dependencies: [
+                "AnemnezHealth",
+                .product(name: "GRPCInProcessTransport", package: "grpc-swift-2"),
+                // A real Unix socket, as a face dials: the bound proven over the transport a face uses (M).
+                .product(name: "GRPCNIOTransportHTTP2", package: "grpc-swift-nio-transport"),
+                .product(name: "AnemnezClockTesting", package: "anemnez-clock"),
+            ],
+            path: "swift/Tests/AnemnezHealthTests"
         ),
         .testTarget(
             name: "AnemnezEventsTests",
