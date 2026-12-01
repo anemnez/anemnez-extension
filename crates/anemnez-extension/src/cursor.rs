@@ -1,0 +1,124 @@
+//! The cursor face's messages as they ride the wire (CONTRACT.md §2a), for a reader with no generated types: field for
+//! field and number for number with `cursor.proto` (held by -serve's row against its generated types), as Health's are.
+//! A delivery client (hydramq-deliver) asks through `anemnez-extension-client`'s `cursor` calls, which encode and
+//! decode these.
+
+/// The cursor face's method paths.
+pub const NEXT_PATH: &str = "/anemnez.extension.v1.Cursor/Next";
+/// `Cursor/Commit`'s path.
+pub const COMMIT_PATH: &str = "/anemnez.extension.v1.Cursor/Commit";
+
+/// `cursor.proto`'s messages.
+pub mod wire {
+    use prost::{Message, Oneof};
+
+    /// `anemnez.extension.v1.CursorMarks`.
+    #[derive(Clone, Copy, PartialEq, Eq, Message)]
+    pub struct CursorMarks {
+        #[prost(uint64, tag = "1")]
+        pub acked: u64,
+        #[prost(uint64, tag = "2")]
+        pub handed: u64,
+    }
+
+    /// `anemnez.extension.v1.CursorItem`.
+    #[derive(Clone, PartialEq, Eq, Message)]
+    pub struct CursorItem {
+        #[prost(uint64, tag = "1")]
+        pub position: u64,
+        #[prost(string, tag = "2")]
+        pub source_key: String,
+        #[prost(string, tag = "3")]
+        pub kind: String,
+        /// `CursorUrgency`: 0 unspecified (read as later), 1 later, 2 soon, 3 now.
+        #[prost(int32, tag = "4")]
+        pub urgency: i32,
+        #[prost(string, tag = "5")]
+        pub subject: String,
+        #[prost(uint64, tag = "6")]
+        pub re: u64,
+        #[prost(string, tag = "7")]
+        pub sender: String,
+    }
+
+    /// `anemnez.extension.v1.CursorNextRequest`.
+    #[derive(Clone, PartialEq, Eq, Message)]
+    pub struct CursorNextRequest {
+        #[prost(string, tag = "1")]
+        pub recipient: String,
+        #[prost(uint64, tag = "2")]
+        pub after: u64,
+        #[prost(uint32, tag = "3")]
+        pub max: u32,
+    }
+
+    /// `anemnez.extension.v1.CursorNextReply`.
+    #[derive(Clone, PartialEq, Eq, Message)]
+    pub struct CursorNextReply {
+        #[prost(message, optional, tag = "1")]
+        pub marks: Option<CursorMarks>,
+        #[prost(int64, tag = "2")]
+        pub read_at_ms: i64,
+        #[prost(oneof = "Answer", tags = "3, 4")]
+        pub answer: Option<Answer>,
+    }
+
+    /// `CursorNextReply.answer`.
+    #[derive(Clone, PartialEq, Eq, Oneof)]
+    pub enum Answer {
+        #[prost(message, tag = "3")]
+        Items(CursorItems),
+        #[prost(message, tag = "4")]
+        Trimmed(CursorTrimmed),
+    }
+
+    /// `anemnez.extension.v1.CursorItems`.
+    #[derive(Clone, PartialEq, Eq, Message)]
+    pub struct CursorItems {
+        #[prost(message, repeated, tag = "1")]
+        pub items: Vec<CursorItem>,
+        #[prost(uint64, tag = "2")]
+        pub scanned_to: u64,
+    }
+
+    /// `anemnez.extension.v1.CursorTrimmed`.
+    #[derive(Clone, Copy, PartialEq, Eq, Message)]
+    pub struct CursorTrimmed {
+        #[prost(uint64, tag = "1")]
+        pub from: u64,
+        #[prost(uint64, tag = "2")]
+        pub to: u64,
+    }
+
+    /// `anemnez.extension.v1.CursorCommitRequest`.
+    #[derive(Clone, PartialEq, Eq, Message)]
+    pub struct CursorCommitRequest {
+        #[prost(string, tag = "1")]
+        pub recipient: String,
+        /// `CursorMark`: 0 unspecified (refused), 1 acked, 2 handed.
+        #[prost(int32, tag = "2")]
+        pub mark: i32,
+        #[prost(uint64, tag = "3")]
+        pub through: u64,
+        #[prost(string, tag = "4")]
+        pub session: String,
+        #[prost(message, optional, tag = "5")]
+        pub skip: Option<CursorSkip>,
+    }
+
+    /// `anemnez.extension.v1.CursorSkip`.
+    #[derive(Clone, PartialEq, Eq, Message)]
+    pub struct CursorSkip {
+        #[prost(uint64, tag = "1")]
+        pub position: u64,
+        #[prost(string, tag = "2")]
+        pub why: String,
+    }
+
+    /// `anemnez.extension.v1.CursorCommitReply`.
+    #[derive(Clone, Copy, PartialEq, Eq, Message)]
+    pub struct CursorCommitReply {
+        #[prost(message, optional, tag = "1")]
+        pub marks: Option<CursorMarks>,
+    }
+}

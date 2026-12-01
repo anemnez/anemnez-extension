@@ -11,6 +11,7 @@
 pub mod caller;
 pub mod carried;
 pub mod catalog;
+pub mod cursor;
 pub mod describe;
 pub mod described;
 pub mod descriptor;
