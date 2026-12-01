@@ -92,7 +92,9 @@ pub type Committing<'a> = Pin<Box<dyn Future<Output = Result<Marked, CommitFaile
 /// state, lease and Reach (D m/58300). The SDK's default one, over hydramq-cursors' `Cursors<S>` with the shared holder
 /// and Reach, is the one a product takes unless its marks live elsewhere.
 pub trait CursorMarks: Send + Sync + 'static {
-    /// `recipient`'s marks as this replica holds them (they may lag a commit just made, which §2a allows).
+    /// `recipient`'s marks as this replica holds them (they may lag a commit just made, which §2a allows). Always
+    /// called on a blocking thread (`spawn_blocking`), for Next and Commit alike, so a port may block on its store's
+    /// async read (`Handle::block_on`), bounded within the call's own bound.
     ///
     /// # Errors
     /// Why the store couldn't be read: never `Marks::default()`, which would read as a fresh recipient and hand every
@@ -415,10 +417,16 @@ impl CursorFace {
                 )));
             }
         }
-        let marks = self
-            .marks
-            .marks(&asked.recipient)
-            .map_err(|why| tonic::Status::unavailable(format!("{CURSOR_MARKS_UNREAD}: {why}")))?;
+        // On a blocking thread, as Next's are: a port's marks() may block on its store's read within its bound.
+        let marks = {
+            let (port, recipient) = (Arc::clone(&self.marks), asked.recipient.clone());
+            tokio::task::spawn_blocking(move || port.marks(&recipient))
+                .await
+                .map_err(|ended| {
+                    tonic::Status::unavailable(format!("the marks' read ended before it answered: {ended}"))
+                })?
+                .map_err(|why| tonic::Status::unavailable(format!("{CURSOR_MARKS_UNREAD}: {why}")))?
+        };
         let acked = cursor_face::marked(&marks).acked;
         // Only a rising acked commit can cross anything; at or below the mark it is the repeat of one that landed.
         let (skip, judged_to) = if mark == Mark::Acked && asked.through > acked {

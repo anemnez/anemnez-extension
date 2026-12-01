@@ -540,3 +540,43 @@ async fn serve_serves_the_cursor_face_and_refuses_it_by_name_when_none_is_mounte
     assert_eq!(refused.code(), tonic::Code::PermissionDenied, "{refused:?}");
     assert!(refused.message().starts_with(CURSOR_NOT_YOURS), "the face's own refusal: {}", refused.message());
 }
+
+/// A port whose marks() blocks on an async read, as the SDK's default does over `Cursors::refresh`.
+struct BlocksOnRefresh(Leader);
+
+impl CursorMarks for BlocksOnRefresh {
+    fn marks(&self, recipient: &str) -> Result<Marks, String> {
+        // As a port over an async store: legal only on a blocking thread, a panic on a runtime's own.
+        tokio::runtime::Handle::current().block_on(async { self.0.marks(recipient) })
+    }
+
+    fn commit<'a>(
+        &'a self,
+        recipient: &'a str,
+        mark: Mark,
+        through: Pos,
+        skip: Option<Skip>,
+        judged_to: Pos,
+    ) -> Committing<'a> {
+        self.0.commit(recipient, mark, through, skip, judged_to)
+    }
+}
+
+/// CursorMarks::marks is called on a blocking thread for Commit as for Next, so a port over an async store (the SDK's
+/// default over Cursors::refresh) may block on its read. Red with Commit reading the marks on the runtime's thread
+/// (block_on there panics, "Cannot start a runtime from within a runtime").
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_may_block_on_its_store_for_next_and_commit_alike() {
+    let f = fixture(&[("h/1", "posted"), ("h/2", "posted")]);
+    let leader = Leader {
+        log: Arc::clone(&f.log),
+        held: Mutex::new(BTreeMap::new()),
+        skips: Mutex::new(Vec::new()),
+        unread: AtomicBool::new(false),
+    };
+    let face = CursorFace { marks: Arc::new(BlocksOnRefresh(leader)), ..f.face.clone() };
+    let answered = face.next_for(&carried("H", ()), &next("h", 0, 10)).await.expect("Next reads it");
+    assert_eq!(items(&answered).len(), 2);
+    let moved = face.commit_for(&carried("H", ()), &commit("h", 2, None)).await.expect("Commit reads it");
+    assert_eq!(moved.marks.map(|m| m.acked), Some(2));
+}
