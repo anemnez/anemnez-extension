@@ -458,6 +458,50 @@ impl ReadFailed {
     }
 }
 
+/// The cursor face as the API plane serves it: a product's [`CursorFace`], or, for a product that declares none, every
+/// call refused `cursor-face-unserved` by name, as `events-call-unserved` is (CONTRACT.md §2a). So every product serves
+/// the contract's Cursor service, readers first, and only one that mounts a face keeps marks.
+#[derive(Clone, Default)]
+pub enum CursorService {
+    /// The product's face.
+    Served(CursorFace),
+    /// No face: refused by name.
+    #[default]
+    Unserved,
+}
+
+impl CursorService {
+    fn unserved() -> tonic::Status {
+        tonic::Status::unimplemented(format!(
+            "{}: this product declares no cursor face; it keeps no recipient's marks to serve, so a retry won't either",
+            anemnez_extension::refusal::CURSOR_FACE_UNSERVED
+        ))
+    }
+}
+
+#[tonic::async_trait]
+impl pb::cursor_server::Cursor for CursorService {
+    async fn next(
+        &self,
+        request: tonic::Request<pb::CursorNextRequest>,
+    ) -> Result<tonic::Response<pb::CursorNextReply>, tonic::Status> {
+        match self {
+            CursorService::Served(face) => face.next(request).await,
+            CursorService::Unserved => Err(CursorService::unserved()),
+        }
+    }
+
+    async fn commit(
+        &self,
+        request: tonic::Request<pb::CursorCommitRequest>,
+    ) -> Result<tonic::Response<pb::CursorCommitReply>, tonic::Status> {
+        match self {
+            CursorService::Served(face) => face.commit(request).await,
+            CursorService::Unserved => Err(CursorService::unserved()),
+        }
+    }
+}
+
 #[tonic::async_trait]
 impl pb::cursor_server::Cursor for CursorFace {
     async fn next(

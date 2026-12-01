@@ -82,6 +82,8 @@ pub struct ApiFaces {
     describe: Describe,
     health: Board,
     events: EventsFace,
+    /// The cursor face (CONTRACT.md §2a): refused `cursor-face-unserved` until the product mounts one.
+    cursor: crate::cursor_host::CursorService,
     claimed: crate::plane::ClaimedWrites,
     products: crate::plane::ProductCallers,
     pub(crate) bound: crate::plane::BoundDecided,
@@ -129,6 +131,7 @@ impl ApiFaces {
             describe,
             health,
             events,
+            cursor: crate::cursor_host::CursorService::Unserved,
             claimed: crate::plane::ClaimedWrites::default(),
             products,
             bound: crate::plane::BoundDecided::default(),
@@ -218,6 +221,14 @@ impl ApiFaces {
     #[must_use]
     pub fn far_rule(&self) -> Option<&crate::plane::Far> {
         self.far.as_ref().map(|rule| &rule.far)
+    }
+
+    /// The same, serving `face` as this product's cursor face (CONTRACT.md §2a): its recipients' marks, read and moved
+    /// through Cursor/Next and Cursor/Commit, which the plane lists by contract. Without it, both are refused
+    /// `cursor-face-unserved`.
+    #[must_use]
+    pub fn cursor(self, face: crate::cursor_host::CursorFace) -> ApiFaces {
+        ApiFaces { cursor: crate::cursor_host::CursorService::Served(face), ..self }
     }
 
     /// The binder whose bounds this plane keeps (D m/44694, M m/44889): the SDK's carried verify mints each
@@ -478,6 +489,7 @@ where
         .add_service(pb::describe_server::DescribeServer::new(faces.describe))
         .add_service(pb::health_server::HealthServer::new(faces.health))
         .add_service(pb::events_server::EventsServer::new(faces.events))
+        .add_service(pb::cursor_server::CursorServer::new(faces.cursor))
         .serve_with_incoming_shutdown(incoming, signal);
     tokio::pin!(server);
 
