@@ -43,7 +43,20 @@ pub const COMMIT_READ_WITHIN: Duration = Duration::from_millis(600);
 
 /// How long the host waits on the port's commit before it answers Unclear (D m/59535, rule 4): a port that hangs
 /// never hangs the call. With [`COMMIT_READ_WITHIN`], inside a delivery client's 1.5 s bound.
-pub const COMMIT_WITHIN: Duration = Duration::from_millis(800);
+pub const COMMIT_WITHIN: Duration = Duration::from_millis(600);
+
+/// How long the host waits on a port's marks read, for Next and Commit alike (D m/61735, rule 4): a port that reads
+/// across the network (the SDK's default, over `Cursors::refresh`) and doesn't keep its own bound never hangs the call.
+/// Past it the read is `cursor-marks-unread`, its blocking thread let finish and its answer dropped. A port bounds its
+/// own read shorter.
+pub const MARKS_READ_WITHIN: Duration = Duration::from_millis(300);
+
+// A commit's three waits, one after another, inside a delivery client's own bound (DELIVERY §1b's `SOURCE_WITHIN`,
+// 1.5 s), so the call answers before its caller gives up (rule 4, the inner shorter).
+const _: () = assert!(
+    MARKS_READ_WITHIN.as_millis() + COMMIT_READ_WITHIN.as_millis() + COMMIT_WITHIN.as_millis() <= 1_500,
+    "a commit's waits sum inside the client's 1.5 s"
+);
 
 /// How many events one page of a read takes.
 const PAGE: usize = 256;
@@ -83,6 +96,9 @@ pub enum CommitFailed {
     },
     /// No answer within the bound: it may or may not have landed. Asking again is safe, since a mark only rises.
     Unclear(String),
+    /// Refused for certain, nothing written and nothing this build would write on asking again: its words start with
+    /// the refusal's name (K m/61764: a skip the store can't record yet is no Unclear, which invites a retry for ever).
+    Refused(String),
 }
 
 /// A commit's future.
@@ -94,7 +110,8 @@ pub type Committing<'a> = Pin<Box<dyn Future<Output = Result<Marked, CommitFaile
 pub trait CursorMarks: Send + Sync + 'static {
     /// `recipient`'s marks as this replica holds them (they may lag a commit just made, which §2a allows). Always
     /// called on a blocking thread (`spawn_blocking`), for Next and Commit alike, so a port may block on its store's
-    /// async read (`Handle::block_on`), bounded within the call's own bound.
+    /// async read (`Handle::block_on`). The port bounds its own read, shorter than [`MARKS_READ_WITHIN`]: past that the
+    /// host answers `cursor-marks-unread` and drops whatever the port answers later (M's nit, D m/61735).
     ///
     /// # Errors
     /// Why the store couldn't be read: never `Marks::default()`, which would read as a fresh recipient and hand every
@@ -226,26 +243,44 @@ impl CursorFace {
         request: &tonic::Request<T>,
         asked: &pb::CursorNextRequest,
     ) -> Result<pb::CursorNextReply, tonic::Status> {
+        let began = self.clock.now_mono();
         let caller = self.caller(request);
+        self.admit(&caller, &asked.recipient)?;
+        let marks = self.marks_of(&asked.recipient).await?;
         let (this, asked) = (self.clone(), asked.clone());
-        tokio::task::spawn_blocking(move || this.next_decided(&caller, &asked))
+        tokio::task::spawn_blocking(move || this.next_decided(&asked, &marks, began))
             .await
             .map_err(|ended| tonic::Status::unavailable(format!("the read ended before it answered: {ended}")))?
+    }
+
+    /// `recipient`'s marks from the port, on a blocking thread, within [`MARKS_READ_WITHIN`] on the host's clock: a port
+    /// that never answers is `cursor-marks-unread` at the bound, its thread let finish and its answer dropped.
+    #[allow(clippy::result_large_err)] // A tonic Status is the handler's own error, returned as is.
+    async fn marks_of(&self, recipient: &str) -> Result<Marks, tonic::Status> {
+        let (port, who) = (Arc::clone(&self.marks), recipient.to_owned());
+        let read = tokio::task::spawn_blocking(move || port.marks(&who));
+        match self.clock.timeout(MARKS_READ_WITHIN, read).await {
+            Ok(Ok(Ok(marks))) => Ok(marks),
+            Ok(Ok(Err(why))) => Err(tonic::Status::unavailable(format!("{CURSOR_MARKS_UNREAD}: {why}"))),
+            Ok(Err(ended)) => Err(tonic::Status::unavailable(format!(
+                "{CURSOR_MARKS_UNREAD}: the marks' read ended before it answered: {ended}"
+            ))),
+            Err(_) => Err(tonic::Status::unavailable(format!(
+                "{CURSOR_MARKS_UNREAD}: the marks weren't read within {MARKS_READ_WITHIN:?}; asking again is safe"
+            ))),
+        }
     }
 
     #[allow(clippy::result_large_err)] // A tonic Status is the handler's own error, returned as is.
     fn next_decided(
         &self,
-        caller: &CallerOf,
         asked: &pb::CursorNextRequest,
+        marks: &Marks,
+        began: anemnez_clock::Mono,
     ) -> Result<pb::CursorNextReply, tonic::Status> {
-        self.admit(caller, &asked.recipient)?;
-        let marks = self
-            .marks
-            .marks(&asked.recipient)
-            .map_err(|why| tonic::Status::unavailable(format!("{CURSOR_MARKS_UNREAD}: {why}")))?;
-        let marked = cursor_face::marked(&marks);
-        let deadline = self.clock.now_mono() + NEXT_WITHIN;
+        let marked = cursor_face::marked(marks);
+        // From the call's start: the marks' read spends from the same bound.
+        let deadline = began + NEXT_WITHIN;
         let max = usize::try_from(asked.max.max(1)).unwrap_or(1);
         let (mut scan, mut step) = Scan::new(asked.after, max, deadline, 0);
         let answer = loop {
@@ -417,16 +452,7 @@ impl CursorFace {
                 )));
             }
         }
-        // On a blocking thread, as Next's are: a port's marks() may block on its store's read within its bound.
-        let marks = {
-            let (port, recipient) = (Arc::clone(&self.marks), asked.recipient.clone());
-            tokio::task::spawn_blocking(move || port.marks(&recipient))
-                .await
-                .map_err(|ended| {
-                    tonic::Status::unavailable(format!("the marks' read ended before it answered: {ended}"))
-                })?
-                .map_err(|why| tonic::Status::unavailable(format!("{CURSOR_MARKS_UNREAD}: {why}")))?
-        };
+        let marks = self.marks_of(&asked.recipient).await?;
         let acked = cursor_face::marked(&marks).acked;
         // Only a rising acked commit can cross anything; at or below the mark it is the repeat of one that landed.
         let (skip, judged_to) = if mark == Mark::Acked && asked.through > acked {
@@ -466,6 +492,9 @@ impl CursorFace {
                 CommitFailed::Unclear(why) => tonic::Status::unavailable(format!(
                     "unclear: {why}; it may or may not have landed, and asking again is safe, since a mark only rises"
                 )),
+                CommitFailed::Refused(why) => {
+                    tonic::Status::failed_precondition(format!("{why}; nothing was written, and asking again won't"))
+                }
             })?;
         Ok(pb::CursorCommitReply { marks: Some(pb::CursorMarks { acked: marked.acked, handed: marked.handed }) })
     }

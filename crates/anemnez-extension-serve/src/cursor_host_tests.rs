@@ -580,3 +580,88 @@ async fn a_port_may_block_on_its_store_for_next_and_commit_alike() {
     let moved = face.commit_for(&carried("H", ()), &commit("h", 2, None)).await.expect("Commit reads it");
     assert_eq!(moved.marks.map(|m| m.acked), Some(2));
 }
+
+/// A port whose marks() blocks until the row lets it go: one that doesn't keep its own bound.
+struct MarksHang(Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl CursorMarks for MarksHang {
+    fn marks(&self, _recipient: &str) -> Result<Marks, String> {
+        let _released = self.0.lock().expect("held").recv();
+        Err("let go".into())
+    }
+
+    fn commit<'a>(
+        &'a self,
+        _recipient: &'a str,
+        _mark: Mark,
+        _through: Pos,
+        _skip: Option<Skip>,
+        _judged_to: Pos,
+    ) -> Committing<'a> {
+        Box::pin(std::future::pending())
+    }
+}
+
+/// D m/61735 (rule 4, the outer bound the host's): a port whose marks() never returns never hangs the call. Past
+/// MARKS_READ_WITHIN on the face's own clock, Commit and Next each answer cursor-marks-unread, its thread let finish.
+/// Red with the marks' read awaited unbounded.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_whose_marks_never_answer_is_unread_at_the_hosts_bound() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let log = log_of(&dir.path().join("log"), &[("h/1", "posted")]);
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let manual = ManualClock::new();
+    let port = Arc::new(MarksHang(Mutex::new(held)));
+    let face =
+        CursorFace::new(log as Arc<dyn Face>, port, Arc::new(ByPrefix), vec!["agora".to_owned()], manual.clock());
+    for next_call in [false, true] {
+        let face = face.clone();
+        let call = tokio::spawn(async move {
+            if next_call {
+                face.next_for(&carried("H", ()), &next("h", 0, 10)).await.map(drop)
+            } else {
+                face.commit_for(&carried("H", ()), &commit("h", 1, None)).await.map(drop)
+            }
+        });
+        // Once the call has parked on the face's clock (the host's marks bound), move exactly past that bound.
+        manual.parked(1).await;
+        manual.advance(super::MARKS_READ_WITHIN).await;
+        let status = call.await.expect("joins").expect_err("unread at the host's bound");
+        assert!(status.message().starts_with(CURSOR_MARKS_UNREAD), "{}", status.message());
+    }
+    drop(release);
+}
+
+/// A port that refuses every commit for certain, by name.
+struct RefusesSurely;
+
+impl CursorMarks for RefusesSurely {
+    fn marks(&self, _recipient: &str) -> Result<Marks, String> {
+        Ok(Marks::default())
+    }
+
+    fn commit<'a>(
+        &'a self,
+        _recipient: &'a str,
+        _mark: Mark,
+        _through: Pos,
+        _skip: Option<Skip>,
+        _judged_to: Pos,
+    ) -> Committing<'a> {
+        Box::pin(async { Err(CommitFailed::Refused("cursor-skip-unrecorded: no skip is recorded yet".into())) })
+    }
+}
+
+/// K m/61764: a port's sure refusal is said as one, FailedPrecondition by its name and "asking again won't", never as
+/// Unclear's "asking again is safe", which would have a client retry it for ever. Red with Refused said as Unclear.
+#[tokio::test]
+async fn a_ports_sure_refusal_is_never_said_as_unclear() {
+    let f = fixture(&[("h/1", "posted")]);
+    let face = CursorFace { marks: Arc::new(RefusesSurely), ..f.face.clone() };
+    let mut handed = commit("h", 1, None);
+    handed.mark = pb::CursorMark::Handed as i32;
+    let refused = face.commit_for(&carried("H", ()), &handed).await.expect_err("refused");
+    assert_eq!(refused.code(), tonic::Code::FailedPrecondition, "{refused:?}");
+    assert!(refused.message().starts_with("cursor-skip-unrecorded"), "{}", refused.message());
+    assert!(!refused.message().contains("asking again is safe"), "{}", refused.message());
+}
