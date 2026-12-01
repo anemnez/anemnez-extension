@@ -352,3 +352,24 @@ fn an_event_the_product_cant_read_ends_the_page_before_it() {
     assert_eq!(step, Step::Answer(Answer::Unreadable { at: 3, why: "its body doesn't decode".to_owned() }));
     scan.invariants().expect("answered once");
 }
+
+/// M m/59811: commit_judged, the pure decision every product's leader calls, on its own. A repeat at or below acked is
+/// Done whatever was judged, a handed commit is never judged, an acked commit at judged_to is written and one past it
+/// is range-unread, and past the end wins over both. Red with the rising or the acked condition dropped.
+#[test]
+fn commit_judged_judges_only_a_rising_acked_commit() {
+    use crate::cursor_face::commit_judged;
+    let mut marks = Marks::default();
+    committed(&mut marks, Mark::Acked, 3, 10).expect("acked through 3");
+    // A landed repeat, with judged_to below it: Done, never judged again.
+    assert!(matches!(commit_judged(&marks, Mark::Acked, 3, 10, 1), Ok(Commit::Done(_))));
+    assert!(matches!(commit_judged(&marks, Mark::Acked, 2, 10, 0), Ok(Commit::Done(_))));
+    // Handed gives nothing up, so it is never judged.
+    assert!(matches!(commit_judged(&marks, Mark::Handed, 8, 10, 3), Ok(Commit::Write(_))));
+    // Acked rising: at judged_to written, one past it range-unread.
+    assert!(matches!(commit_judged(&marks, Mark::Acked, 5, 10, 5), Ok(Commit::Write(_))));
+    assert_eq!(commit_judged(&marks, Mark::Acked, 6, 10, 5), Err(CommitRefused::RangeUnread { read_to: 5 }));
+    // Past the end wins over both.
+    assert_eq!(commit_judged(&marks, Mark::Acked, 11, 10, 5), Err(CommitRefused::PastEnd { end: 10 }));
+    assert_eq!(commit_judged(&marks, Mark::Handed, 11, 10, 11), Err(CommitRefused::PastEnd { end: 10 }));
+}

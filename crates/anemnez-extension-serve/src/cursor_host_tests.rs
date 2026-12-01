@@ -331,7 +331,7 @@ async fn a_call_agora_relays_is_never_served_as_agoras_own() {
     assert_eq!(own.marks.map(|m| m.acked), Some(0), "no refused commit moved it");
 }
 
-/// M m/59538, his two probes: a replica whose log lags reads less of the range than the leader holds. It answers how
+/// M m/59538, M's two probes: a replica whose log lags reads less of the range than the leader holds. It answers how
 /// far it judged, and the leader's commit refuses a rise past that as cursor-range-unread, never admitting a loss it
 /// never read. A skip past what was read here is unread, never "reads fine". Red with the full `through` judged.
 #[tokio::test]
@@ -347,5 +347,58 @@ async fn a_lagging_replica_never_commits_past_what_it_read() {
     let (_dir, _leader, face) = lagging(&here, &there);
     let message =
         refused(face.commit_for(&carried("H", ()), &commit("h", 3, Some((2, "why")))).await, CURSOR_RANGE_UNREAD);
-    assert!(message.contains("read to 1"), "{message}");
+    assert!(message.contains("through 1"), "the leader judges it, never 'reads fine': {message}");
+    // Past the leader's end, the leader's own answer wins: commit-past-end, never range-unread for ever (M m/59811).
+    let (_dir, _leader, face) = lagging(&here, &there);
+    refused(face.commit_for(&carried("H", ()), &commit("h", 9, Some((9, "why")))).await, COMMIT_PAST_END);
+}
+
+/// A port that never answers its commit.
+struct Hangs;
+
+impl CursorMarks for Hangs {
+    fn marks(&self, _recipient: &str) -> Result<Marks, String> {
+        Ok(Marks::default())
+    }
+
+    fn commit<'a>(
+        &'a self,
+        _recipient: &'a str,
+        _mark: Mark,
+        _through: Pos,
+        _skip: Option<Skip>,
+        _judged_to: Pos,
+    ) -> Committing<'a> {
+        Box::pin(std::future::pending())
+    }
+}
+
+/// D m/59535, M m/59811 (rule 4): a port whose commit never answers never hangs the call. Past COMMIT_WITHIN on the
+/// face's own clock it is answered Unclear, "asking again is safe". Red with the port's commit awaited unbounded.
+#[tokio::test]
+async fn a_port_that_never_answers_is_unclear_within_its_bound() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let log = log_of(&dir.path().join("log"), &[("h/1", "posted")]);
+    let manual = ManualClock::new();
+    let face = CursorFace::new(log as Arc<dyn Face>, Arc::new(Hangs), Arc::new(ByPrefix), vec![], manual.clock());
+    // A handed commit reads no range, so the only wait is the port's.
+    let mut handed = commit("h", 1, None);
+    handed.mark = pb::CursorMark::Handed as i32;
+    let call = tokio::spawn(async move { face.commit_for(&carried("H", ()), &handed).await });
+    // Let the call reach its wait, then move the clock by exactly the bound: it must answer then, never later.
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    manual.advance(super::COMMIT_WITHIN).await;
+    let mut answered = None;
+    for _ in 0..64 {
+        tokio::task::yield_now().await;
+        if call.is_finished() {
+            answered = Some(call.await.expect("joins"));
+            break;
+        }
+    }
+    let status = answered.expect("answered within its bound").expect_err("unclear");
+    assert!(status.message().contains("no answer within"), "{}", status.message());
+    assert!(status.message().contains("asking again is safe"), "{}", status.message());
 }

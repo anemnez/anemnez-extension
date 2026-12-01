@@ -336,12 +336,10 @@ impl CursorFace {
             }
         }
         match (skip, &crossed) {
-            // A skip past what this host read was never judged here (a lagging log): unread, never "reads fine".
-            (Some(named), None) if named.position > read_to => Err(tonic::Status::unavailable(format!(
-                "{CURSOR_RANGE_UNREAD}: read to {read_to} here, short of the skip at {}; commit through {read_to} first, \
-                 or ask a replica that holds more",
-                named.position
-            ))),
+            // A skip past what this host read was never judged here (a lagging log): never "reads fine" (rule 5), and
+            // never refused here either (M m/59811). The leader decides with how far this host judged: Done for a
+            // landed repeat, commit-past-end, or cursor-range-unread, since a skip past read_to means through past it.
+            (Some(named), None) if named.position > read_to => Ok((None, read_to)),
             // A skip the range didn't cross because the read found it readable.
             (Some(named), None) if named.position > acked && named.position <= through => {
                 Err(tonic::Status::failed_precondition(format!(
