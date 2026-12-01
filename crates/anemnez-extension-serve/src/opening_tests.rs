@@ -297,6 +297,20 @@ fn closes_are_said_at_most_once_a_minute_as_counts_by_end() {
     assert_eq!(tally.closed(&OpeningEnd::Crowded, next), None, "the next minute runs from that warn");
 }
 
+/// D m/60988: a count by any name is said as a close is, at most once per SAID_EVERY, the first at once, and a close
+/// and a name share the one tally's minute.
+#[test]
+fn a_count_by_name_is_said_by_the_same_minute() {
+    let start = ManualClock::new().now();
+    let mut tally = Tally::default();
+    let said = |s: Option<Said>| s.map(|s| s.to_string());
+    assert_eq!(said(tally.counted("admitted-unread", start)).as_deref(), Some("admitted-unread=1"));
+    assert_eq!(tally.counted("refused-full", start + Duration::from_secs(1)), None, "within the minute: only counted");
+    assert_eq!(tally.closed(&OpeningEnd::NotHttp2, start + Duration::from_secs(2)), None);
+    let due = said(tally.counted("admitted-unread", start + SAID_EVERY));
+    assert_eq!(due.as_deref(), Some("admitted-unread=1, not-http2=1, refused-full=1"), "by name, sorted");
+}
+
 /// D m/30486: on a plane that opens HTTP/1, a whole first request head is handed on, every byte; a line that isn't an
 /// HTTP/1.x request is `not-http` at once; a head past its bound is `http1-head-too-long`; HTTP/2 still opens.
 #[tokio::test]
