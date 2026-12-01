@@ -1145,6 +1145,17 @@ claims. A fact not read raises nothing and refuses nothing; one read and bad ref
 `caller-disagrees` when the seat is one name and the call presents another. What is set aside is noted, never dropped in
 silence. The old readers (`peer::caller`, `ProductCaller`) stand until their adopters move.
 
+<!-- claim: a-routes-call-is-the-routes -->
+**A route's call is the route's, never its publisher's** (D m/61800, m/62242; ergon:M/route-caller-kind; hydramq
+ROUTER.md §5). A routing product calls its own method stamped with a `RouteStamp` on `anemnez-route-bin`: the route, its
+version, its publisher at the strength the publish proved, never above `Placed`, and the fact that caused the call. It is
+stamped, never minted. `caller::route::read_route` believes the stamp only when the peer's code is the target product's
+own, identifier and team. On a local call that's the peer process's signature read at accept; on a carried one it's the
+origin's, as its aegisd's preface named it, never the carrier hop's. A route calls only its own product, and no
+presenter list is involved. A believed stamp sets `Subject::route` (`Caller::route()`) and leaves the caller's name as
+judged, so nothing that grants by name grants a route anything until the target reads the route on purpose. Anything
+else is set aside and noted, `route-stamp-not-believed` or `route-stamp-malformed`, never raised.
+
 <!-- claim: a-remote-plane-has-one-far-rule -->
 **A plane reachable from another host has one far rule, over every service on it** (E m/48132;
 ergon:M/remote-plane-one-authorize). `ApiFaces::far`, the product's word to `serve`, decides a carried call before any service or other rule
