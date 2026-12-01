@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use anemnez_clock::ManualClock;
 use anemnez_extension::refusal::{
     COMMIT_PAST_END, CURSOR_ITEM_UNREADABLE, CURSOR_MARK_UNSPECIFIED, CURSOR_MARKS_UNREAD, CURSOR_NOT_YOURS,
-    CURSOR_SKIP_NOT_UNREADABLE, CURSOR_SKIP_UNNAMED,
+    CURSOR_RANGE_UNREAD, CURSOR_SKIP_NOT_UNREADABLE, CURSOR_SKIP_UNNAMED,
 };
 use hydramq_cursor::Marks;
 use hydramq_events::{Event, Events, Face};
@@ -51,13 +51,21 @@ impl CursorMarks for Leader {
         Ok(self.held.lock().expect("held").get(recipient).cloned().unwrap_or_default())
     }
 
-    fn commit<'a>(&'a self, recipient: &'a str, mark: Mark, through: Pos, skip: Option<Skip>) -> Committing<'a> {
+    fn commit<'a>(
+        &'a self,
+        recipient: &'a str,
+        mark: Mark,
+        through: Pos,
+        skip: Option<Skip>,
+        judged_to: Pos,
+    ) -> Committing<'a> {
         Box::pin(async move {
             let end = self.log.next_offset().unwrap_or(0);
             let mut held = self.held.lock().expect("held");
             let marks = held.entry(recipient.to_owned()).or_default();
-            match cursor_face::commit(marks, mark, through, end) {
+            match cursor_face::commit_judged(marks, mark, through, end, judged_to) {
                 Err(cursor_face::CommitRefused::PastEnd { end }) => Err(CommitFailed::PastEnd { end }),
+                Err(cursor_face::CommitRefused::RangeUnread { read_to }) => Err(CommitFailed::RangeUnread { read_to }),
                 Ok(Commit::Done(now)) => Ok(now),
                 Ok(Commit::Write(change)) => {
                     // The record first, then the mark (M m/58584).
@@ -77,6 +85,40 @@ struct Fixture {
     log: Arc<Events>,
     leader: Arc<Leader>,
     face: CursorFace,
+}
+
+/// A log of `kinds`, each `(subject, kind)`, under `dir`.
+fn log_of(dir: &std::path::Path, kinds: &[(&str, &str)]) -> Arc<Events> {
+    let log_clock = ManualClock::new();
+    let log = Arc::new(
+        Events::open(dir, "stoad", "lanes", hydramq_events::Settings::default(), &log_clock.clock()).expect("opens"),
+    );
+    drop(log_clock);
+    for (subject, kind) in kinds {
+        let body = hydramq_events::body("stoa.posted", &[]).expect("encodes");
+        log.publish_next(subject, kind, &body, 1).expect("published");
+    }
+    log
+}
+
+/// M m/59538: the face on a follower whose log holds `here`, and the leader's marks over a log that holds `there`.
+fn lagging(here: &[(&str, &str)], there: &[(&str, &str)]) -> (tempfile::TempDir, Arc<Leader>, CursorFace) {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let follower = log_of(&dir.path().join("follower"), here);
+    let leader = Arc::new(Leader {
+        log: log_of(&dir.path().join("leader"), there),
+        held: Mutex::new(BTreeMap::new()),
+        skips: Mutex::new(Vec::new()),
+        unread: AtomicBool::new(false),
+    });
+    let face = CursorFace::new(
+        follower as Arc<dyn Face>,
+        Arc::clone(&leader) as Arc<dyn CursorMarks>,
+        Arc::new(ByPrefix),
+        vec!["agora".to_owned()],
+        ManualClock::new().clock(),
+    );
+    (dir, leader, face)
 }
 
 /// A log of `kinds`, each `(subject, kind)`, served for products `agora` only.
@@ -287,4 +329,23 @@ async fn a_call_agora_relays_is_never_served_as_agoras_own() {
     let own = face.next_for(&request(false, None), &next("h", 0, 10)).await.expect("Agora's own");
     assert_eq!(items(&own), [(1, "h/1".to_owned())]);
     assert_eq!(own.marks.map(|m| m.acked), Some(0), "no refused commit moved it");
+}
+
+/// M m/59538, his two probes: a replica whose log lags reads less of the range than the leader holds. It answers how
+/// far it judged, and the leader's commit refuses a rise past that as cursor-range-unread, never admitting a loss it
+/// never read. A skip past what was read here is unread, never "reads fine". Red with the full `through` judged.
+#[tokio::test]
+async fn a_lagging_replica_never_commits_past_what_it_read() {
+    let here = [("h/1", "posted")];
+    let there = [("h/1", "posted"), ("h/2", "bad"), ("h/3", "posted")];
+    let (_dir, leader, face) = lagging(&here, &there);
+    let message = refused(face.commit_for(&carried("H", ()), &commit("h", 3, None)).await, CURSOR_RANGE_UNREAD);
+    assert!(message.contains("through 1"), "{message}");
+    assert_eq!(leader.marks("h").map(|m| cursor_face::marked(&m).acked), Ok(0), "nothing committed past the loss");
+    assert!(leader.skips.lock().expect("skips").is_empty(), "and no skip recorded for it");
+
+    let (_dir, _leader, face) = lagging(&here, &there);
+    let message =
+        refused(face.commit_for(&carried("H", ()), &commit("h", 3, Some((2, "why")))).await, CURSOR_RANGE_UNREAD);
+    assert!(message.contains("read to 1"), "{message}");
 }
