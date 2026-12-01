@@ -248,3 +248,43 @@ async fn a_commit_past_the_end_is_refused_naming_it() {
     assert!(message.contains("ends at 1"), "{message}");
     assert_eq!(f.log.next_offset(), Some(1));
 }
+
+/// D m/59578: an agent's call Agora relays is never Agora's own at the face, near or carried, well formed or not, so no
+/// agent reads or moves another's marks as Agora. Agora's own near call, unstamped, is served. Red with the stamp unread.
+#[tokio::test]
+async fn a_call_agora_relays_is_never_served_as_agoras_own() {
+    use anemnez_extension::mcp::{STAMP_METADATA_KEY, Stamp};
+    use anemnez_extension::peer::{Code, Peer, Role};
+
+    let f = fixture(&[("h/1", "posted")]);
+    let face = CursorFace { products: vec!["ai.anemnez.agora".into()], ..f.face.clone() };
+    let request = |far: bool, stamp: Option<&[u8]>| {
+        let code = Code { identifier: "ai.anemnez.agora".into(), team: anemnez_trust::ANEMNEZ_TEAM.into() };
+        let role = if far { Role::Carried } else { Role::Agora };
+        let peer = Peer::from_token([501, 501, 20, 501, 20, 41, 100_001, 7], Ok(code.clone()));
+        let mut judged = crate::accepted::Accepted::new((), peer, role).judged().clone();
+        if far {
+            let holder = anemnez_extension::carried::Holder { unique_id: 7, boot: "1795300000.1".into() };
+            let mut preface = anemnez_extension::carried::Preface::new("node-b", vec![1, 2, 3], holder);
+            preface.code =
+                Some(anemnez_extension::carried::CodeIdentity { team: code.team, identifier: code.identifier });
+            judged.carried = Some(preface);
+        }
+        let mut request = tonic::Request::new(());
+        request.extensions_mut().insert(judged);
+        if let Some(stamp) = stamp {
+            let value = tonic::metadata::MetadataValue::from_bytes(stamp);
+            request.metadata_mut().insert_bin(STAMP_METADATA_KEY, value);
+        }
+        request
+    };
+    let lane = Stamp::new(Some("K".into()), None, None).to_metadata();
+    for (far, stamp) in [(false, Some(&lane[..])), (false, Some(b"junk")), (true, Some(&lane[..])), (true, None)] {
+        let asked = request(far, stamp);
+        refused(face.next_for(&asked, &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
+        refused(face.commit_for(&asked, &commit("h", 1, None)).await, CURSOR_NOT_YOURS);
+    }
+    let own = face.next_for(&request(false, None), &next("h", 0, 10)).await.expect("Agora's own");
+    assert_eq!(items(&own), [(1, "h/1".to_owned())]);
+    assert_eq!(own.marks.map(|m| m.acked), Some(0), "no refused commit moved it");
+}

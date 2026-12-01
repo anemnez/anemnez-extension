@@ -724,21 +724,26 @@ fn a_carried_product_caller_is_admitted_only_when_proven_the_houses_and_listed()
     };
     let house = anemnez_trust::ANEMNEZ_TEAM;
     let stoad = ["ai.anemnez.stoad".to_owned()];
-    let proven = product_admits(&carried_signed(house, "ai.anemnez.stoad"), Some(&stoad)).expect("proven, listed");
+    let proven =
+        product_admits(&carried_signed(house, "ai.anemnez.stoad"), false, Some(&stoad)).expect("proven, listed");
     let identity =
         anemnez_extension::carried::CodeIdentity { team: house.into(), identifier: "ai.anemnez.stoad".into() };
     assert_eq!(proven, ProductCaller { node: "node-b".into(), identity });
     let cli = carried_signed(house, "ai.anemnez.ergon");
     assert_eq!(
-        product_admits(&cli, Some(&stoad)),
+        product_admits(&cli, false, Some(&stoad)),
         Err(PRODUCT_CALLER_NOT_ALLOWED),
         "a house CLI, team-signed, refused"
     );
-    assert_eq!(product_admits(&carried(Some("node-b")), Some(&stoad)), Err(PRODUCT_CALLER_UNPROVEN), "no code");
-    assert_eq!(product_admits(&carried(None), Some(&stoad)), Err(PRODUCT_CALLER_UNPROVEN), "no preface: the same");
+    assert_eq!(product_admits(&carried(Some("node-b")), false, Some(&stoad)), Err(PRODUCT_CALLER_UNPROVEN), "no code");
+    assert_eq!(
+        product_admits(&carried(None), false, Some(&stoad)),
+        Err(PRODUCT_CALLER_UNPROVEN),
+        "no preface: the same"
+    );
     let other = carried_signed("ABCDE12345", "ai.anemnez.stoad");
-    assert_eq!(product_admits(&other, Some(&stoad)), Err(PRODUCT_CALLER_UNTRUSTED), "another team");
-    let listless = product_admits(&carried_signed(house, "ai.anemnez.stoad"), None);
+    assert_eq!(product_admits(&other, false, Some(&stoad)), Err(PRODUCT_CALLER_UNTRUSTED), "another team");
+    let listless = product_admits(&carried_signed(house, "ai.anemnez.stoad"), false, None);
     assert_eq!(listless, Err(PRODUCT_CALLERS_UNNAMED), "the team alone never admits: no list fails closed");
 }
 
@@ -879,6 +884,40 @@ async fn a_stamped_agora_call_is_never_agoras_own() {
     assert!(seen.is_none(), "never reaches the handler as Agora");
 }
 
+/// D m/59578: a presenter's relayed call is never its own, on any role. Stamped Agora is refused near and carried, and
+/// carried unstamped too until every relayed call is marked; its own near call, unstamped, is served. A product's stamp
+/// on its own call is its own: themisd stamps the Import it carries to another host's leader, and is served near and far.
+/// The list naming Agora never helps. Red with the stamp unread, with either role skipped, and with any stamp refused.
+#[test]
+fn a_presenters_relayed_call_is_never_its_own_and_a_products_stamp_is() {
+    use crate::plane::product_admits;
+    use anemnez_extension::peer::{PRODUCT_CALLER_NOT_ALLOWED, PRODUCT_CALLER_STAMPED, PRODUCT_CALLER_UNTRUSTED};
+    let house = anemnez_trust::ANEMNEZ_TEAM;
+    let listed = ["ai.anemnez.agora".to_owned(), "ai.anemnez.themisd".to_owned()];
+    let judge =
+        |judged: &Judged, stamped| product_admits(judged, stamped, Some(&listed)).map(|c| c.identity.identifier);
+    let agora = "ai.anemnez.agora";
+    for role in [Role::Agora, Role::Other] {
+        let near = local_signed(role, house, agora);
+        assert_eq!(judge(&near, true), Err(PRODUCT_CALLER_STAMPED), "{role:?}: relayed");
+        assert_eq!(judge(&near, false), Ok(agora.to_owned()), "{role:?}: its own");
+    }
+    let far = carried_signed(house, agora);
+    assert_eq!(judge(&far, true), Err(PRODUCT_CALLER_STAMPED), "carried, relayed");
+    assert_eq!(
+        judge(&far, false),
+        Err(PRODUCT_CALLER_STAMPED),
+        "carried, unmarked: a laneless agent's crosses unstamped"
+    );
+    let themisd = "ai.anemnez.themisd";
+    for stamped in [true, false] {
+        assert_eq!(judge(&carried_signed(house, themisd), stamped), Ok(themisd.to_owned()), "its own name, carried");
+        assert_eq!(judge(&local_signed(Role::Other, house, themisd), stamped), Ok(themisd.to_owned()), "and near");
+    }
+    assert_eq!(judge(&carried_signed("ABCDE12345", agora), true), Err(PRODUCT_CALLER_UNTRUSTED), "proven first");
+    assert_eq!(judge(&carried_signed(house, "ai.anemnez.x"), true), Err(PRODUCT_CALLER_NOT_ALLOWED), "not a presenter");
+}
+
 /// A peer on this host, judged at accept as `role`, signed by `team` as `identifier`.
 fn local_signed(role: Role, team: &str, identifier: &str) -> Judged {
     let code = Ok(Code { identifier: identifier.into(), team: team.into() });
@@ -898,17 +937,18 @@ fn a_local_product_caller_is_judged_as_a_carried_one() {
     };
     let house = anemnez_trust::ANEMNEZ_TEAM;
     let horaid = ["ai.anemnez.horaid".to_owned(), "ai.anemnez.agora".to_owned()];
-    let proven = product_admits(&local_signed(Role::Other, house, "ai.anemnez.horaid"), Some(&horaid)).expect("listed");
+    let proven =
+        product_admits(&local_signed(Role::Other, house, "ai.anemnez.horaid"), false, Some(&horaid)).expect("listed");
     let identity =
         anemnez_extension::carried::CodeIdentity { team: house.into(), identifier: "ai.anemnez.horaid".into() };
     assert_eq!(proven, ProductCaller { node: LOCAL_NODE.into(), identity });
     assert!(
-        product_admits(&local_signed(Role::Agora, house, "ai.anemnez.agora"), Some(&horaid)).is_ok(),
+        product_admits(&local_signed(Role::Agora, house, "ai.anemnez.agora"), false, Some(&horaid)).is_ok(),
         "Agora alike"
     );
     let cli = local_signed(Role::Other, house, "ai.anemnez.ergon");
     assert_eq!(
-        product_admits(&cli, Some(&horaid)),
+        product_admits(&cli, false, Some(&horaid)),
         Err(PRODUCT_CALLER_NOT_ALLOWED),
         "a house CLI, team-signed, refused"
     );
@@ -919,10 +959,14 @@ fn a_local_product_caller_is_judged_as_a_carried_one() {
     )
     .judged()
     .clone();
-    assert_eq!(product_admits(&unread, Some(&horaid)), Err(PRODUCT_CALLER_UNPROVEN), "its code unreadable at accept");
+    assert_eq!(
+        product_admits(&unread, false, Some(&horaid)),
+        Err(PRODUCT_CALLER_UNPROVEN),
+        "its code unreadable at accept"
+    );
     let other = local_signed(Role::Other, "ABCDE12345", "ai.anemnez.horaid");
-    assert_eq!(product_admits(&other, Some(&horaid)), Err(PRODUCT_CALLER_UNTRUSTED), "another team");
-    let listless = product_admits(&local_signed(Role::Other, house, "ai.anemnez.horaid"), None);
+    assert_eq!(product_admits(&other, false, Some(&horaid)), Err(PRODUCT_CALLER_UNTRUSTED), "another team");
+    let listless = product_admits(&local_signed(Role::Other, house, "ai.anemnez.horaid"), false, None);
     assert_eq!(listless, Err(PRODUCT_CALLERS_UNNAMED), "no list fails closed");
 }
 

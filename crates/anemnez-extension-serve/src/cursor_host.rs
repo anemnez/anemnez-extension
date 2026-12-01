@@ -135,7 +135,8 @@ impl CursorFace {
         if let Some(bound) = request.extensions().get::<crate::plane::CarriedBound>() {
             return CallerOf::Principal(bound.principal.clone());
         }
-        match crate::accepted::judged(request).map(|j| crate::plane::product_admits(j, Some(&self.products))) {
+        let stamped = request.metadata().contains_key(anemnez_extension::mcp::STAMP_METADATA_KEY);
+        match crate::accepted::judged(request).map(|j| crate::plane::product_admits(j, stamped, Some(&self.products))) {
             Some(Ok(product)) => CallerOf::Product(product.identity.identifier),
             _ => CallerOf::Unknown,
         }

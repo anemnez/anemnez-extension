@@ -45,9 +45,10 @@ pub const PRODUCT_CALLERS_UNNAMED: &str = "product-callers-unnamed";
 /// A carried call to a `callers = PRODUCT` method from a proven, house-signed caller whose identifier isn't on the
 /// method's allow-list (a house CLI an agent runs, say): refused by name (D m/32983).
 pub const PRODUCT_CALLER_NOT_ALLOWED: &str = "product-caller-not-allowed";
-/// A call to a `callers = PRODUCT` method from this host's Agora carrying a caller's stamp (N m/43758): a stamp says
-/// Agora relays an agent's call, so admitting it by Agora's own signing identifier would admit any agent, as Agora.
-/// Only Agora's own call, unstamped, is judged as a product caller.
+/// A product's call from a presenter ([`crate::caller::PRESENTERS`], Agora) that isn't shown to be its own (N m/43758,
+/// D m/59578): one carrying a caller's stamp, on this host or carried, is an agent's, and admitting it by the presenter's
+/// signing identifier would admit any agent as it; and a carried one, stamped or not, until a presenter marks every call
+/// it relays to another host. Only a presenter's own call on this host, unstamped, is judged as a product caller.
 pub const PRODUCT_CALLER_STAMPED: &str = "product-caller-stamped";
 /// An allow-list entry for a method whose descriptor doesn't say `callers = PRODUCT`, or that names no identifier.
 pub const PRODUCT_CALLERS_NOT_A_PRODUCT_METHOD: &str = "product-callers-not-a-product-method";

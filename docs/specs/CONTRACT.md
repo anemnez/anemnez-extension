@@ -1118,10 +1118,13 @@ and refused `product-caller-unproven` (its code unreadable at accept), `-untrust
 judges a caller itself. Two steps, so no local caller in service is cut off: a method whose product has named no list
 keeps today's local path, unjudged, and its gap is said at build (`ProductCallers::unnamed`); naming the list is the
 step that judges its local callers. A carried call to an unnamed method is still `product-callers-unnamed`. Fabricd and
-a house reader keep their own rules (Describe alone; the contract's faces). Agora relays agents' calls, so a call from
-Agora carrying a caller's stamp is an agent's, never Agora's own: to a listed method it is refused
-`product-caller-stamped` by name, even where the list names Agora's identifier, so no agent reaches a product method as
-Agora (N m/43758). Only Agora's own call, unstamped (its delivery as a client), is judged as a product caller.
+a house reader keep their own rules (Describe alone; the contract's faces). A presenter (`caller::PRESENTERS`, the one
+list: Agora) relays agents' calls, so its call carrying a caller's stamp, well formed or not, is that caller's, never its
+own: to a method products call it is refused `product-caller-stamped` by name on every role, near or carried, even where
+the list names it, so no agent reaches a product method as Agora (N m/43758, D m/59578). A presenter's carried call is
+refused by that name unstamped too, until it marks every call it relays to another host (an agent with no lane crosses
+unstamped today). Only its own call on this host, unstamped, is judged as a product caller. A product's stamp on its own
+call, as themisd's on Import, is its own and unread here.
 
 <!-- claim: a-call-has-one-caller-judged-once -->
 **A call has one caller, judged once** (D m/59168, m/59188, m/59192; prosopon IDENTITY-CENSUS.md). `caller::judge` reads

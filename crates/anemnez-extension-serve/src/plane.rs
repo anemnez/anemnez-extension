@@ -39,6 +39,7 @@
 
 use std::task::{Context, Poll};
 
+use anemnez_extension::caller::PRESENTERS;
 use anemnez_extension::mcp::STAMP_METADATA_KEY;
 use std::collections::BTreeMap;
 use std::collections::HashSet;
@@ -178,7 +179,8 @@ impl PlaneRefusal {
                 Some("a carried product caller must be one the method's product names as its caller")
             }
             PlaneRefusal::ProductCallerStamped => Some(
-                "a call Agora relays for an agent is never Agora's own: only Agora's unstamped call is a product's",
+                "a call Agora relays for an agent is never Agora's own: only Agora's unstamped call on this host is a \
+                 product's, and one carried from another host isn't yet, stamped or not",
             ),
             PlaneRefusal::ProductCallersNotAProductMethod => Some(
                 "only a method the descriptor says products call may list its callers, and it must name at least one",
@@ -568,15 +570,28 @@ pub struct ProductCaller {
 /// house's (anemnez-trust's anchor, never "the far aegisd said so"), and its identifier on the list. A local peer and a
 /// carried one are judged alike, by the same names (N m/41747 (3), rule 2), so no handler judges a caller itself. The
 /// plane asks it of a local peer only where the method's product has named its list: until then a local caller keeps
-/// today's path, so naming the list is the step that closes it. Pure.
+/// today's path, so naming the list is the step that closes it. `stamped` is whether the request has a stamp at all, well
+/// formed or not: a presenter's call with one is whoever's it relays, never its own, on any role (D m/59578), while a
+/// product's stamp on its own call (themisd's) is its own and unread here. Pure.
 ///
 /// # Errors
 /// [`PRODUCT_CALLERS_UNNAMED`] when the method has no list; [`PRODUCT_CALLER_UNPROVEN`] with no code identity (a local
 /// peer's unreadable at accept, or no preface or no code in it), one meaning whatever the cause;
-/// [`PRODUCT_CALLER_UNTRUSTED`] for another team; [`PRODUCT_CALLER_NOT_ALLOWED`] for an identifier not on the list.
-pub fn product_admits(judged: &Judged, allowed: Option<&[String]>) -> Result<ProductCaller, &'static str> {
+/// [`PRODUCT_CALLER_UNTRUSTED`] for another team; [`PRODUCT_CALLER_STAMPED`] for a presenter's stamped call, or any carried
+/// one; [`PRODUCT_CALLER_NOT_ALLOWED`] for an identifier not on the list.
+pub fn product_admits(
+    judged: &Judged,
+    stamped: bool,
+    allowed: Option<&[String]>,
+) -> Result<ProductCaller, &'static str> {
     let Some(allowed) = allowed else { return Err(PlaneRefusal::ProductCallersUnnamed.name()) };
     let caller = if judged.role == Role::Carried { house_signed(judged)? } else { local_signed(judged)? };
+    // A carried presenter's call is refused unstamped too, until every relayed call is marked: Agora's `carried_of` drops
+    // the stamp of an agent with no lane. Drop that half in the head that takes I's marking (D m/59578 (b)).
+    let presenter = judged.role == Role::Agora || PRESENTERS.contains(&caller.identity.identifier.as_str());
+    if presenter && (stamped || judged.role == Role::Carried) {
+        return Err(PlaneRefusal::ProductCallerStamped.name());
+    }
     if !allowed.contains(&caller.identity.identifier) {
         return Err(PlaneRefusal::ProductCallerNotAllowed.name());
     }
@@ -1270,16 +1285,8 @@ where
                             || (matches!(j.role, Role::Other | Role::Agora)
                                 && self.products.allowed(path).is_some())) =>
                 {
-                    // A stamp says Agora relays an agent's call: never Agora's own, so never judged by Agora's
-                    // identifier, which would admit any agent as Agora (N m/43758).
-                    if j.role == Role::Agora && stamp.is_some() {
-                        Err(PlaneRefusal::ProductCallerStamped.name())
-                    } else {
-                        match product_admits(j, self.products.allowed(path)) {
-                            Ok(caller) => Ok(Some(Admitted::Product(caller))),
-                            Err(name) => Err(name),
-                        }
-                    }
+                    product_admits(j, stamp.is_some(), self.products.allowed(path))
+                        .map(|caller| Some(Admitted::Product(caller)))
                 }
                 // A bound principal, carried, to a product method: admitted as itself, its CarriedBound already on
                 // the request, and no claim made of its stamp.

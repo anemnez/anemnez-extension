@@ -24,6 +24,10 @@ use crate::peer::{Code, NOT_JUDGED, Role};
 pub const TOKEN_REFUSED: &str = "caller-token-refused";
 /// The token's seat is one name and the call presents another.
 pub const CALLER_DISAGREES: &str = "caller-disagrees";
+/// The house's presenters, by code identifier: those that make calls for others, whose stamp names a caller and whose
+/// own standing a relayed call never takes (D m/59578). The one list; [`Role::Agora`] is the first of them, judged here.
+pub const PRESENTERS: [&str; 1] = ["ai.anemnez.agora"];
+
 /// A stamp from a peer that isn't a presenter: set aside, noted.
 pub const STAMP_NOT_FROM_A_PRESENTER: &str = "stamp-not-from-a-presenter";
 /// The peer's own claim and Agora's placement of it differ: the placement stands, noted.
