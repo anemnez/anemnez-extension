@@ -2,6 +2,9 @@
 //! field and number for number with `cursor.proto` (held by -serve's row against its generated types), as Health's are.
 //! A delivery client (hydramq-deliver) asks through `anemnez-extension-client`'s `cursor` calls, which encode and
 //! decode these.
+//!
+//! Every message is `#[non_exhaustive]` (M's should on h-cursor-wire): a caller builds one from `Default` and sets its
+//! fields, so a field `cursor.proto` gains later is a patch here, never a break in every caller's literal.
 
 /// The cursor face's method paths.
 pub const NEXT_PATH: &str = "/anemnez.extension.v1.Cursor/Next";
@@ -14,6 +17,7 @@ pub mod wire {
 
     /// `anemnez.extension.v1.CursorMarks`.
     #[derive(Clone, Copy, PartialEq, Eq, Message)]
+    #[non_exhaustive]
     pub struct CursorMarks {
         #[prost(uint64, tag = "1")]
         pub acked: u64,
@@ -23,6 +27,7 @@ pub mod wire {
 
     /// `anemnez.extension.v1.CursorItem`.
     #[derive(Clone, PartialEq, Eq, Message)]
+    #[non_exhaustive]
     pub struct CursorItem {
         #[prost(uint64, tag = "1")]
         pub position: u64,
@@ -43,6 +48,7 @@ pub mod wire {
 
     /// `anemnez.extension.v1.CursorNextRequest`.
     #[derive(Clone, PartialEq, Eq, Message)]
+    #[non_exhaustive]
     pub struct CursorNextRequest {
         #[prost(string, tag = "1")]
         pub recipient: String,
@@ -54,6 +60,7 @@ pub mod wire {
 
     /// `anemnez.extension.v1.CursorNextReply`.
     #[derive(Clone, PartialEq, Eq, Message)]
+    #[non_exhaustive]
     pub struct CursorNextReply {
         #[prost(message, optional, tag = "1")]
         pub marks: Option<CursorMarks>,
@@ -65,6 +72,7 @@ pub mod wire {
 
     /// `CursorNextReply.answer`.
     #[derive(Clone, PartialEq, Eq, Oneof)]
+    #[non_exhaustive]
     pub enum Answer {
         #[prost(message, tag = "3")]
         Items(CursorItems),
@@ -74,6 +82,7 @@ pub mod wire {
 
     /// `anemnez.extension.v1.CursorItems`.
     #[derive(Clone, PartialEq, Eq, Message)]
+    #[non_exhaustive]
     pub struct CursorItems {
         #[prost(message, repeated, tag = "1")]
         pub items: Vec<CursorItem>,
@@ -83,6 +92,7 @@ pub mod wire {
 
     /// `anemnez.extension.v1.CursorTrimmed`.
     #[derive(Clone, Copy, PartialEq, Eq, Message)]
+    #[non_exhaustive]
     pub struct CursorTrimmed {
         #[prost(uint64, tag = "1")]
         pub from: u64,
@@ -92,6 +102,7 @@ pub mod wire {
 
     /// `anemnez.extension.v1.CursorCommitRequest`.
     #[derive(Clone, PartialEq, Eq, Message)]
+    #[non_exhaustive]
     pub struct CursorCommitRequest {
         #[prost(string, tag = "1")]
         pub recipient: String,
@@ -108,6 +119,7 @@ pub mod wire {
 
     /// `anemnez.extension.v1.CursorSkip`.
     #[derive(Clone, PartialEq, Eq, Message)]
+    #[non_exhaustive]
     pub struct CursorSkip {
         #[prost(uint64, tag = "1")]
         pub position: u64,
@@ -117,6 +129,7 @@ pub mod wire {
 
     /// `anemnez.extension.v1.CursorCommitReply`.
     #[derive(Clone, Copy, PartialEq, Eq, Message)]
+    #[non_exhaustive]
     pub struct CursorCommitReply {
         #[prost(message, optional, tag = "1")]
         pub marks: Option<CursorMarks>,

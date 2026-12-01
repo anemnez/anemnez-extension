@@ -667,12 +667,21 @@ async fn a_ports_sure_refusal_is_never_said_as_unclear() {
 }
 
 /// The cursor face's hand-written wire (anemnez_extension::cursor::wire, what a client with no generated types
-/// decodes) is held to this crate's generated types field for field, both ways, every field set apart: as Health's
-/// wire is. Red with any field numbered apart from cursor.proto.
+/// decodes) is held to this crate's generated types, field for field, both ways, every field set apart, as Health's
+/// wire is. It's the gate for any change to cursor.proto (D m/61994): each generated message goes through the wire and
+/// back and must come out whole, so a field cursor.proto gains with no wire twin is lost on the way and goes red. Red
+/// with any field numbered apart, or one missing from the wire.
 #[test]
 fn the_cursor_wire_is_cursor_protos_field_for_field() {
     use anemnez_extension::cursor::wire;
     use prost::Message;
+    /// `message`, through the wire type `W` and back: whole, or a field the wire doesn't carry.
+    fn through<M: Message + Default + PartialEq + std::fmt::Debug, W: Message + Default>(message: &M) -> W {
+        let read = W::decode(message.encode_to_vec().as_slice()).expect("the wire decodes it");
+        let back = M::decode(read.encode_to_vec().as_slice()).expect("and it decodes back");
+        assert_eq!(&back, message, "every field through the wire and back");
+        read
+    }
     let item = pb::CursorItem {
         position: 7,
         source_key: "h/7".into(),
@@ -687,53 +696,44 @@ fn the_cursor_wire_is_cursor_protos_field_for_field() {
         read_at_ms: 1_767_225_600_123,
         answer: Some(pb::cursor_next_reply::Answer::Items(pb::CursorItems { items: vec![item], scanned_to: 9 })),
     };
-    let read = wire::CursorNextReply::decode(reply.encode_to_vec().as_slice()).expect("decodes");
-    let want = wire::CursorNextReply {
-        marks: Some(wire::CursorMarks { acked: 2, handed: 5 }),
-        read_at_ms: 1_767_225_600_123,
-        answer: Some(wire::Answer::Items(wire::CursorItems {
-            items: vec![wire::CursorItem {
-                position: 7,
-                source_key: "h/7".into(),
-                kind: "posted".into(),
-                urgency: 2,
-                subject: "thread".into(),
-                re: 3,
-                sender: "stoad".into(),
-            }],
-            scanned_to: 9,
-        })),
-    };
-    assert_eq!(read, want);
+    let read: wire::CursorNextReply = through(&reply);
+    let marks = read.marks.expect("marks");
+    assert_eq!((marks.acked, marks.handed, read.read_at_ms), (2, 5, 1_767_225_600_123));
+    let Some(wire::Answer::Items(items)) = read.answer else { panic!("items") };
+    assert_eq!(items.scanned_to, 9);
+    let one = &items.items[0];
+    assert_eq!(
+        (one.position, one.source_key.as_str(), one.kind.as_str(), one.urgency, one.subject.as_str(), one.re),
+        (7, "h/7", "posted", 2, "thread", 3)
+    );
+    assert_eq!(one.sender, "stoad");
     let trimmed = pb::CursorNextReply {
         answer: Some(pb::cursor_next_reply::Answer::Trimmed(pb::CursorTrimmed { from: 1, to: 4 })),
         ..pb::CursorNextReply::default()
     };
-    let read = wire::CursorNextReply::decode(trimmed.encode_to_vec().as_slice()).expect("decodes");
-    assert_eq!(read.answer, Some(wire::Answer::Trimmed(wire::CursorTrimmed { from: 1, to: 4 })));
-    // The client's requests, read as the face reads them.
-    let asked = wire::CursorCommitRequest {
+    let read: wire::CursorNextReply = through(&trimmed);
+    let Some(wire::Answer::Trimmed(cut)) = read.answer else { panic!("trimmed") };
+    assert_eq!((cut.from, cut.to), (1, 4));
+    let commit = pb::CursorCommitRequest {
         recipient: "h".into(),
-        mark: 1,
+        mark: pb::CursorMark::Acked as i32,
         through: 6,
         session: "s-1".into(),
-        skip: Some(wire::CursorSkip { position: 4, why: "unreadable".into() }),
+        skip: Some(pb::CursorSkip { position: 4, why: "unreadable".into() }),
     };
-    let face_reads = pb::CursorCommitRequest::decode(asked.encode_to_vec().as_slice()).expect("decodes");
-    assert_eq!(
-        face_reads,
-        pb::CursorCommitRequest {
-            recipient: "h".into(),
-            mark: pb::CursorMark::Acked as i32,
-            through: 6,
-            session: "s-1".into(),
-            skip: Some(pb::CursorSkip { position: 4, why: "unreadable".into() }),
-        }
-    );
-    let next = wire::CursorNextRequest { recipient: "h".into(), after: 2, max: 10 };
-    let face_reads = pb::CursorNextRequest::decode(next.encode_to_vec().as_slice()).expect("decodes");
-    assert_eq!(face_reads, pb::CursorNextRequest { recipient: "h".into(), after: 2, max: 10 });
-    let marks = pb::CursorCommitReply { marks: Some(pb::CursorMarks { acked: 6, handed: 6 }) };
-    let read = wire::CursorCommitReply::decode(marks.encode_to_vec().as_slice()).expect("decodes");
-    assert_eq!(read.marks, Some(wire::CursorMarks { acked: 6, handed: 6 }));
+    let _: wire::CursorCommitRequest = through(&commit);
+    let _: wire::CursorNextRequest = through(&pb::CursorNextRequest { recipient: "h".into(), after: 2, max: 10 });
+    let _: wire::CursorCommitReply =
+        through(&pb::CursorCommitReply { marks: Some(pb::CursorMarks { acked: 6, handed: 6 }) });
+    // The client builds its requests from Default (they're non_exhaustive), as the face reads them.
+    let mut asked = wire::CursorCommitRequest::default();
+    asked.recipient = "h".into();
+    asked.mark = 1;
+    asked.through = 6;
+    asked.session = "s-1".into();
+    let mut skip = wire::CursorSkip::default();
+    skip.position = 4;
+    skip.why = "unreadable".into();
+    asked.skip = Some(skip);
+    assert_eq!(pb::CursorCommitRequest::decode(asked.encode_to_vec().as_slice()).expect("decodes"), commit);
 }
