@@ -39,7 +39,11 @@ use crate::pb;
 pub const NEXT_WITHIN: Duration = Duration::from_millis(1_200);
 
 /// How long a rising `acked` commit may read its range before it answers how far it read (`cursor-range-unread`).
-pub const COMMIT_READ_WITHIN: Duration = Duration::from_millis(1_000);
+pub const COMMIT_READ_WITHIN: Duration = Duration::from_millis(600);
+
+/// How long the host waits on the port's commit before it answers Unclear (D m/59535, rule 4): a port that hangs
+/// never hangs the call. With [`COMMIT_READ_WITHIN`], inside a delivery client's 1.5 s bound.
+pub const COMMIT_WITHIN: Duration = Duration::from_millis(800);
 
 /// How many events one page of a read takes.
 const PAGE: usize = 256;
@@ -53,9 +57,15 @@ pub struct Skip {
     pub why: String,
 }
 
-/// Why the product's marks couldn't take a commit.
+/// Why the product's marks couldn't take a commit. Non-exhaustive: a failure added later is a patch for every port.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CommitFailed {
+    /// The leader's [`cursor_face::commit_judged`] refused a rise past what the host judged (`cursor-range-unread`).
+    RangeUnread {
+        /// How far the host judged the range.
+        read_to: Pos,
+    },
     /// `through` is past the log's end as the deciding writer holds it: `commit-past-end`, naming it.
     PastEnd {
         /// The log's last position.
@@ -86,11 +96,20 @@ pub trait CursorMarks: Send + Sync + 'static {
     /// item again (`cursor-marks-unread`, M m/58308).
     fn marks(&self, recipient: &str) -> Result<Marks, String>;
 
-    /// Move `recipient`'s `mark` through `through`, at the leader. The leader decides with [`cursor_face::commit`] (its
-    /// end, the marks, the change) and, when `skip` names a position, writes the skip's fact on the product's log before
-    /// the mark, keyed by (recipient, position), so a commit that dies between them leaves the record and an unmoved
-    /// mark, and asking again writes it once.
-    fn commit<'a>(&'a self, recipient: &'a str, mark: Mark, through: Pos, skip: Option<Skip>) -> Committing<'a>;
+    /// Move `recipient`'s `mark` through `through`, at the leader. The leader decides with
+    /// [`cursor_face::commit_judged`] (its end, the marks, the change, and `judged_to`, how far the host read the range
+    /// for unreadable positions: M m/59538), so a lagging replica never commits past what it read. When `skip` names a
+    /// position, the leader writes the skip's fact on the product's log before the mark, keyed by (recipient,
+    /// position), so a commit that dies between them leaves the record and an unmoved mark, and asking again writes it
+    /// once.
+    fn commit<'a>(
+        &'a self,
+        recipient: &'a str,
+        mark: Mark,
+        through: Pos,
+        skip: Option<Skip>,
+        judged_to: Pos,
+    ) -> Committing<'a>;
 }
 
 /// A product's items: whose an event is, and the item it is for them. Pure: no I/O and no clock, so a page is one fold.
@@ -253,7 +272,7 @@ impl CursorFace {
         acked: Pos,
         through: Pos,
         skip: Option<&Skip>,
-    ) -> Result<Option<Skip>, tonic::Status> {
+    ) -> Result<(Option<Skip>, Pos), tonic::Status> {
         let deadline = self.clock.now_mono() + COMMIT_READ_WITHIN;
         let mut read_to = acked;
         let mut crossed: Option<Skip> = None;
@@ -317,6 +336,12 @@ impl CursorFace {
             }
         }
         match (skip, &crossed) {
+            // A skip past what this host read was never judged here (a lagging log): unread, never "reads fine".
+            (Some(named), None) if named.position > read_to => Err(tonic::Status::unavailable(format!(
+                "{CURSOR_RANGE_UNREAD}: read to {read_to} here, short of the skip at {}; commit through {read_to} first, \
+                 or ask a replica that holds more",
+                named.position
+            ))),
             // A skip the range didn't cross because the read found it readable.
             (Some(named), None) if named.position > acked && named.position <= through => {
                 Err(tonic::Status::failed_precondition(format!(
@@ -325,7 +350,7 @@ impl CursorFace {
                     named.position
                 )))
             }
-            _ => Ok(crossed),
+            _ => Ok((crossed, read_to)),
         }
     }
 
@@ -377,7 +402,7 @@ impl CursorFace {
             .map_err(|why| tonic::Status::unavailable(format!("{CURSOR_MARKS_UNREAD}: {why}")))?;
         let acked = cursor_face::marked(&marks).acked;
         // Only a rising acked commit can cross anything; at or below the mark it is the repeat of one that landed.
-        let skip = if mark == Mark::Acked && asked.through > acked {
+        let (skip, judged_to) = if mark == Mark::Acked && asked.through > acked {
             let (this, recipient, through) = (self.clone(), asked.recipient.clone(), asked.through);
             tokio::task::spawn_blocking(move || this.crossings(&recipient, acked, through, skip.as_ref()))
                 .await
@@ -385,21 +410,36 @@ impl CursorFace {
                     tonic::Status::unavailable(format!("the range read ended before it answered: {ended}"))
                 })??
         } else {
-            None
+            // Nothing given up: a handed commit, or one at or below the mark.
+            (None, asked.through)
         };
-        let marked = self.marks.commit(&asked.recipient, mark, asked.through, skip).await.map_err(|failed| match failed {
-            CommitFailed::PastEnd { end } => tonic::Status::failed_precondition(format!(
-                "{COMMIT_PAST_END}: the log ends at {end}; nothing past it is committed"
-            )),
-            CommitFailed::Fenced(why) => tonic::Status::unavailable(format!("fenced: {why}; nothing was written")),
-            CommitFailed::NotLeader { leader } => tonic::Status::unavailable(format!(
-                "unclear: the leader, {leader}, couldn't be reached; it may or may not have landed, and asking {leader} \
-                 again is safe, since a mark only rises"
-            )),
-            CommitFailed::Unclear(why) => tonic::Status::unavailable(format!(
-                "unclear: {why}; it may or may not have landed, and asking again is safe, since a mark only rises"
-            )),
-        })?;
+        let committing = self.marks.commit(&asked.recipient, mark, asked.through, skip, judged_to);
+        let marked = self
+            .clock
+            .timeout(COMMIT_WITHIN, committing)
+            .await
+            .map_err(|_| {
+                tonic::Status::unavailable(format!(
+                    "unclear: the commit had no answer within {COMMIT_WITHIN:?}; it may or may not have landed, and \
+                     asking again is safe, since a mark only rises"
+                ))
+            })?
+            .map_err(|failed| match failed {
+                CommitFailed::PastEnd { end } => tonic::Status::failed_precondition(format!(
+                    "{COMMIT_PAST_END}: the log ends at {end}; nothing past it is committed"
+                )),
+                CommitFailed::RangeUnread { read_to } => tonic::Status::unavailable(format!(
+                    "{CURSOR_RANGE_UNREAD}: judged only through {read_to} here; commit through {read_to} first, then on"
+                )),
+                CommitFailed::Fenced(why) => tonic::Status::unavailable(format!("fenced: {why}; nothing was written")),
+                CommitFailed::NotLeader { leader } => tonic::Status::unavailable(format!(
+                    "unclear: the leader, {leader}, couldn't be reached; it may or may not have landed, and asking \
+                     {leader} again is safe, since a mark only rises"
+                )),
+                CommitFailed::Unclear(why) => tonic::Status::unavailable(format!(
+                    "unclear: {why}; it may or may not have landed, and asking again is safe, since a mark only rises"
+                )),
+            })?;
         Ok(pb::CursorCommitReply { marks: Some(pb::CursorMarks { acked: marked.acked, handed: marked.handed }) })
     }
 }

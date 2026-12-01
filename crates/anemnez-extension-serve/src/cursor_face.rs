@@ -69,19 +69,32 @@ pub enum Commit {
     Write(Change),
 }
 
-/// Why a commit was refused, by name.
+/// Why a commit was refused, by name. Non-exhaustive: a refusal added later is a patch for every caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CommitRefused {
     /// `commit-past-end`: `through` is past the log's last position, `end`.
     PastEnd {
         /// The log's last position (`0`: the log holds nothing).
         end: Pos,
     },
+    /// `cursor-range-unread`: the host that judged this commit's range for unreadable positions read only through
+    /// `read_to` (its log lagged the leader's, or its bound passed), so nothing past it is committed (M m/59538).
+    RangeUnread {
+        /// How far the range was judged.
+        read_to: Pos,
+    },
 }
 
 impl std::fmt::Display for CommitRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::RangeUnread { read_to } => write!(
+                f,
+                "{}: the range was judged only through {read_to} where it was read; commit through {read_to} first, \
+                 then on",
+                anemnez_extension::refusal::CURSOR_RANGE_UNREAD
+            ),
             Self::PastEnd { end } => write!(
                 f,
                 "{}: the log ends at {end}; a client is never handed past it, so nothing past it is committed",
@@ -99,8 +112,28 @@ impl std::fmt::Display for CommitRefused {
 /// # Errors
 /// [`CommitRefused::PastEnd`] when `through` is past `end`, whatever the marks.
 pub fn commit(marks: &Marks, mark: Mark, through: Pos, end: Pos) -> Result<Commit, CommitRefused> {
+    commit_judged(marks, mark, through, end, through)
+}
+
+/// [`commit`] at the leader, for a commit whose range the host judged only through `judged_to` (M m/59538): after the
+/// past-end check, so a true past-end commit stays `commit-past-end`, an `acked` commit that rises past `judged_to` is
+/// refused [`CommitRefused::RangeUnread`]. A lagging replica's host reads less than the leader holds, and an item it
+/// never read is never committed past. A commit at or below the mark, or of `handed`, gives nothing up and isn't judged.
+///
+/// # Errors
+/// [`CommitRefused::PastEnd`] when `through` is past `end`; [`CommitRefused::RangeUnread`] past `judged_to`.
+pub fn commit_judged(
+    marks: &Marks,
+    mark: Mark,
+    through: Pos,
+    end: Pos,
+    judged_to: Pos,
+) -> Result<Commit, CommitRefused> {
     if through > end {
         return Err(CommitRefused::PastEnd { end });
+    }
+    if mark == Mark::Acked && through > marked(marks).acked && through > judged_to {
+        return Err(CommitRefused::RangeUnread { read_to: judged_to });
     }
     let now = marked(marks);
     match mark {

@@ -268,6 +268,8 @@ fn every_short_commit_sequence_keeps_the_marks_rising() {
             let now = committed(&mut marks, *mark, *through, 4);
             match now {
                 Err(CommitRefused::PastEnd { end }) => assert!(*through > end, "{seq:?}"),
+                // `commit` judges the whole range, so never this.
+                Err(refused) => panic!("{refused} on {seq:?}"),
                 Ok(now) => {
                     assert!(now.acked >= last.acked && now.handed >= last.handed, "rose: {seq:?}");
                     assert!(now.handed >= now.acked, "handed at or past acked: {seq:?}");
