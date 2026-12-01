@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 
 use anemnez_clock::ManualClock;
 use anemnez_extension::refusal::{
-    COMMIT_PAST_END, CURSOR_ITEM_UNREADABLE, CURSOR_MARK_UNSPECIFIED, CURSOR_MARKS_UNREAD, CURSOR_NOT_YOURS,
-    CURSOR_RANGE_UNREAD, CURSOR_SKIP_NOT_UNREADABLE, CURSOR_SKIP_UNNAMED,
+    COMMIT_PAST_END, CURSOR_FACE_UNSERVED, CURSOR_ITEM_UNREADABLE, CURSOR_MARK_UNSPECIFIED, CURSOR_MARKS_UNREAD,
+    CURSOR_NOT_YOURS, CURSOR_RANGE_UNREAD, CURSOR_SKIP_NOT_UNREADABLE, CURSOR_SKIP_UNNAMED,
 };
 use hydramq_cursor::Marks;
 use hydramq_events::{Event, Events, Face};
@@ -484,4 +484,59 @@ async fn a_carried_listed_product_is_refused_until_the_caller_host() {
     let message = refused(f.face.next_for(&carried(()), &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
     assert!(message.contains("carried from another host"), "{message}");
     refused(f.face.commit_for(&carried(()), &commit("h", 1, None)).await, CURSOR_NOT_YOURS);
+}
+
+/// One served plane through `serve`, over a socket, each connection a near peer judged as Agora and signed by the
+/// house's team as `ai.anemnez.agora`, with `faces` as built: a channel to it and what keeps it up.
+async fn served(
+    faces: impl FnOnce(crate::serve::ApiFaces) -> crate::serve::ApiFaces,
+) -> (tonic::transport::Channel, ManualClock, tokio::sync::oneshot::Sender<()>, tempfile::TempDir) {
+    use anemnez_extension::peer::{Code, Peer, Role};
+    let manual = ManualClock::new();
+    let built = faces(crate::serve_fn_tests::faces(&manual));
+    let peer = || {
+        let code = Code { identifier: "ai.anemnez.agora".into(), team: anemnez_trust::ANEMNEZ_TEAM.into() };
+        Peer::from_token([501, 501, 20, 501, 20, 41, 100_001, 7], Ok(code))
+    };
+    let (dir, socket, incoming) =
+        crate::serve_tests::listen_as(move |io| crate::Accepted::new(io, peer(), Role::Agora));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let signal = async move {
+        drop(stopped.await);
+    };
+    let stop_on = crate::serve::Stop { signal, within: std::time::Duration::from_secs(30), clock: manual.clock() };
+    tokio::spawn(crate::serve::serve(built, crate::serve::ProductRoutes::new(), &[], incoming, stop_on));
+    (crate::serve_tests::channel_to(socket).await, manual, stop, dir)
+}
+
+/// M m/60590 (rule 10, through the reader's path): `serve` serves the cursor face. A product that mounts none answers
+/// Cursor/Next and Cursor/Commit cursor-face-unserved (Unimplemented, by name, never the router's unnamed one), and
+/// one built with ApiFaces::cursor answers Next to a near listed product and refuses that product's stamped call.
+/// Red with serve's CursorServer line removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn serve_serves_the_cursor_face_and_refuses_it_by_name_when_none_is_mounted() {
+    use anemnez_extension::mcp::{STAMP_METADATA_KEY, Stamp};
+    use pb::cursor_client::CursorClient;
+
+    let (channel, _manual, _stop, _dir) = served(|faces| faces).await;
+    let mut client = CursorClient::new(channel);
+    let refused = client.next(next("h", 0, 10)).await.expect_err("no face");
+    assert_eq!(refused.code(), tonic::Code::Unimplemented, "{refused:?}");
+    assert!(refused.message().starts_with(CURSOR_FACE_UNSERVED), "{}", refused.message());
+    let refused = client.commit(commit("h", 1, None)).await.expect_err("no face");
+    assert!(refused.message().starts_with(CURSOR_FACE_UNSERVED), "{}", refused.message());
+
+    let f = fixture(&[("h/1", "posted")]);
+    let face = CursorFace { products: vec!["ai.anemnez.agora".into()], ..f.face.clone() };
+    let (channel, _manual, _stop, _dir) = served(move |faces| faces.cursor(face)).await;
+    let mut client = CursorClient::new(channel);
+    let answered = client.next(next("h", 0, 10)).await.expect("served to a near listed product").into_inner();
+    assert_eq!(items(&answered), [(1, "h/1".to_owned())]);
+
+    let mut stamped = tonic::Request::new(next("h", 0, 10));
+    let lane = Stamp::new(Some("K".into()), None, None).to_metadata();
+    stamped.metadata_mut().insert_bin(STAMP_METADATA_KEY, tonic::metadata::MetadataValue::from_bytes(&lane));
+    let refused = client.next(stamped).await.expect_err("a relayed call is never Agora's own");
+    assert_eq!(refused.code(), tonic::Code::PermissionDenied, "{refused:?}");
+    assert!(refused.message().starts_with(CURSOR_NOT_YOURS), "the face's own refusal: {}", refused.message());
 }
