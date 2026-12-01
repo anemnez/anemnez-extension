@@ -289,6 +289,18 @@ const FACE_READS: [&str; 1] = ["/anemnez.extension.v1.Describe/"];
 /// checks), so nothing outside the house needs it. A direct caller is judged as before.
 pub const HEALTH_FACE: &str = "/anemnez.extension.v1.Health/";
 
+/// The cursor face's read: a carried call reaches it as any read, and the face alone judges whose (D m/59535 2). Never a
+/// house reader's, who is no recipient.
+pub const CURSOR_NEXT: &str = "/anemnez.extension.v1.Cursor/Next";
+
+/// The cursor face's write: a carried call reaches it only with its principal bound, and the face checks that principal
+/// is the recipient (D m/59535 3).
+pub const CURSOR_COMMIT: &str = "/anemnez.extension.v1.Cursor/Commit";
+
+/// The contract's own methods whose face decides bound callers, by contract and never by a product's word: every plane
+/// keeps a bound here as it does on a method its product listed.
+const FACE_DECIDED: [&str; 2] = [CURSOR_NEXT, CURSOR_COMMIT];
+
 /// The product's methods a carried call may reach: those its descriptor says are `read`, read once when the plane
 /// is built, never per call. A descriptor `check_descriptor` doesn't admit reads as none, so every carried call to a
 /// product method is refused, the safe direction.
@@ -309,6 +321,7 @@ impl Reads {
         self.0.contains(path)
             || path == WATCH_METHOD
             || path == EVENTS_METHOD
+            || path == CURSOR_NEXT
             || FACE_READS.iter().any(|face| path.starts_with(face))
     }
 }
@@ -367,7 +380,7 @@ impl Binder {
 }
 
 /// The contract's own services, every one ruled by its own face's rule (Describe a read, Health house-signed, the log's
-/// Events never carried), so none can be decided by a product for a bound caller.
+/// Events never carried, the cursor's by [`FACE_DECIDED`]), so none can be decided by a product for a bound caller.
 const CONTRACT_PREFIX: &str = "/anemnez.extension.v1.";
 
 /// The methods a product says it decides bound carried callers on itself (E m/36065, M m/36068): it reads
@@ -407,7 +420,7 @@ impl BoundDecided {
     }
 
     fn decides(&self, path: &str) -> bool {
-        self.methods.contains(path)
+        FACE_DECIDED.contains(&path) || self.methods.contains(path)
     }
 
     /// These methods under `earlier`'s seal, never a fresh one (D m/45019): a binder taken from the faces before the
@@ -440,7 +453,7 @@ impl BoundDecided {
 /// write or act (K m/29120), and the product's grant decides. Checked before the claimed path, so a verified principal
 /// wins over a claim on the same call and a stamp beside it is never read (D m/28960). A bound caller to any other
 /// method is judged as an unbound one, reads only; on any other role it changes nothing; and the contract's faces and
-/// methods products call can't be listed. Pure.
+/// methods products call can't be listed, the cursor's two being decided by its face on every plane. Pure.
 #[must_use]
 pub fn bound_admits(judged: Option<&Judged>, path: &str, bound: Option<&CarriedBound>, decided: &BoundDecided) -> bool {
     judged.is_some_and(|j| j.role == Role::Carried) && bound.is_some() && decided.decides(path)
