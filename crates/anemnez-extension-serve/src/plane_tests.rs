@@ -703,7 +703,7 @@ fn every_plane_refusal_round_trips_by_its_name() {
 // ── Carried product callers (D m/32662, m/32698; A's replica Open) ────────────────────────────────────────────────
 
 /// A carried connection whose preface says who signed the far caller.
-fn carried_signed(team: &str, identifier: &str) -> Judged {
+pub(crate) fn carried_signed(team: &str, identifier: &str) -> Judged {
     let mut judged = carried(Some("node-b"));
     if let Some(preface) = judged.carried.as_mut() {
         preface.code =

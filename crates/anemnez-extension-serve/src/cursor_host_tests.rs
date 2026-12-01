@@ -469,3 +469,19 @@ async fn only_a_proven_listed_product_reads_or_moves_marks_for_now() {
     refused(f.face.next_for(&bound_only, &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
     refused(f.face.next_for(&product("ai.anemnez.typhond", ()), &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
 }
+
+/// D m/60192, interim: the near local path only. A carried call from a product the plane would prove (the house's code,
+/// on this face's list) is refused cursor-not-yours by name, for Next and Commit alike, naming the recipient's own host
+/// as the fix. A carried product's reach waits on the Caller host. Red with Role::Carried left to product_admits.
+#[tokio::test]
+async fn a_carried_listed_product_is_refused_until_the_caller_host() {
+    let f = fixture(&[("h/1", "posted")]);
+    let carried = |message| {
+        let mut request = tonic::Request::new(message);
+        request.extensions_mut().insert(crate::plane_tests::carried_signed(anemnez_trust::ANEMNEZ_TEAM, "agora"));
+        request
+    };
+    let message = refused(f.face.next_for(&carried(()), &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
+    assert!(message.contains("carried from another host"), "{message}");
+    refused(f.face.commit_for(&carried(()), &commit("h", 1, None)).await, CURSOR_NOT_YOURS);
+}

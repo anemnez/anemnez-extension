@@ -159,9 +159,17 @@ impl CursorFace {
     /// theirs, and lending the one to the other is the identity ruling's "never lent". Once the Caller host lands, the
     /// face asks the caller's name at least as Placed, or the principal's Seat::Is, and admits a recipient's own call.
     fn caller<T>(&self, request: &tonic::Request<T>) -> CallerOf {
+        let judged = crate::accepted::judged(request);
+        // The near local path only (D m/60192): a carried call, even a house-coded listed product's, is refused here,
+        // before product_admits, since a carried product's reach waits on the Caller host, as a carried lane's does.
+        if let Some(j) = judged
+            && j.role == anemnez_extension::peer::Role::Carried
+        {
+            return CallerOf::Carried;
+        }
         // A presenter's stamped call is whoever's it relays, never its own (M's m-stamp-presenter, D m/59578).
         let stamped = request.metadata().contains_key(anemnez_extension::mcp::STAMP_METADATA_KEY);
-        match crate::accepted::judged(request).map(|j| crate::plane::product_admits(j, stamped, Some(&self.products))) {
+        match judged.map(|j| crate::plane::product_admits(j, stamped, Some(&self.products))) {
             Some(Ok(product)) => CallerOf::Product(product.identity.identifier),
             _ => CallerOf::Unknown,
         }
@@ -171,6 +179,14 @@ impl CursorFace {
     fn admit(&self, caller: &CallerOf, recipient: &str) -> Result<(), tonic::Status> {
         let products: Vec<&str> = self.products.iter().map(String::as_str).collect();
         let caller = match caller {
+            CallerOf::Carried => {
+                return Err(tonic::Status::permission_denied(format!(
+                    "{}: a call carried from another host asked for {recipient}'s marks; until the Caller host lands, \
+                     only a listed product on this host reads or moves them, so ask from the recipient's own host \
+                     (D m/60192)",
+                    anemnez_extension::refusal::CURSOR_NOT_YOURS
+                )));
+            }
             CallerOf::Product(id) => Caller::Product(id),
             CallerOf::Unknown => Caller::Unknown,
         };
@@ -449,6 +465,8 @@ impl CursorFace {
 
 /// The caller, owned, as the plane judged it.
 enum CallerOf {
+    /// A call carried from another host: refused in the interim, whoever signed it.
+    Carried,
     Product(String),
     Unknown,
 }
@@ -458,6 +476,7 @@ impl CallerOf {
     fn by(&self) -> String {
         match self {
             CallerOf::Product(id) => format!("product {id}"),
+            CallerOf::Carried => "a carried call".to_owned(),
             CallerOf::Unknown => "no one judged".to_owned(),
         }
     }
