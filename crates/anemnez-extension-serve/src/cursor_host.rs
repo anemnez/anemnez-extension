@@ -39,7 +39,7 @@ use crate::pb;
 pub const NEXT_WITHIN: Duration = Duration::from_millis(1_200);
 
 /// How long a rising `acked` commit may read its range before it answers how far it read (`cursor-range-unread`).
-pub const COMMIT_READ_WITHIN: Duration = Duration::from_millis(600);
+pub const COMMIT_READ_WITHIN: Duration = Duration::from_millis(400);
 
 /// How long the host waits on the port's commit before it answers Unclear (D m/59535, rule 4): a port that hangs
 /// never hangs the call. With [`COMMIT_READ_WITHIN`], inside a delivery client's 1.5 s bound.
@@ -48,8 +48,14 @@ pub const COMMIT_WITHIN: Duration = Duration::from_millis(600);
 /// How long the host waits on a port's marks read, for Next and Commit alike (D m/61735, rule 4): a port that reads
 /// across the network (the SDK's default, over `Cursors::refresh`) and doesn't keep its own bound never hangs the call.
 /// Past it the read is `cursor-marks-unread`, its blocking thread let finish and its answer dropped. A port bounds its
-/// own read shorter.
-pub const MARKS_READ_WITHIN: Duration = Duration::from_millis(300);
+/// own read shorter, by [`PORT_MARGIN`] (D m/61827). Sized for a read-index round trip on the slowest link, not a local
+/// read: MB14 on Wi-Fi waited about 220 ms to send alone (12-01 morning), so 500.
+pub const MARKS_READ_WITHIN: Duration = Duration::from_millis(500);
+
+/// How much shorter a port bounds its own marks read and commit than the host's bounds on them, so the port's own
+/// bound fires first and its answer is the one said (rule 4, the inner shorter): `MARKS_READ_WITHIN - PORT_MARGIN`,
+/// `COMMIT_WITHIN - PORT_MARGIN`.
+pub const PORT_MARGIN: Duration = Duration::from_millis(100);
 
 // A commit's three waits, one after another, inside a delivery client's own bound (DELIVERY §1b's `SOURCE_WITHIN`,
 // 1.5 s), so the call answers before its caller gives up (rule 4, the inner shorter).
