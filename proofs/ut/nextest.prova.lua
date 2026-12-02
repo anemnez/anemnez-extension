@@ -397,5 +397,6 @@ spoken_for("a-reanswered-token-never-loops (a short answer)", "token::tests::a_s
 spoken_for("a-refused-mint-is-never-retried-blind", "token::tests::a_refused_mint_is_said_and_never_retried_until_cleared")
 spoken_for("append-unclear-reads-the-chain", "watch::tests::an_append_that_times_out_and_landed_is_said_once")
 spoken_for("append-unclear-reads-the-chain (absent: the same record)", "watch::tests::an_unanswered_append_found_absent_appends_the_same_record_never_asks_again")
+spoken_for("append-unclear-reads-the-chain (a stale read dropped)", "watch::tests::a_stale_chain_read_never_appends_again")
 spoken_for("append-unclear-reads-the-chain (every order)", "watch::tests::every_order_of_events_keeps_the_invariants_and_never_appends_a_recorded_record")
 spoken_for("an-outage-is-said-never-stopped", "watch::tests::an_outage_is_never_stopped_and_is_said_once_after_said_after")

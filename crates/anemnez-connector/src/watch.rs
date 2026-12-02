@@ -57,7 +57,12 @@ pub enum Event {
     },
     /// The append went out unanswered: a timeout, a lost connection.
     AppendUnclear,
-    ChainRead(Chain),
+    /// The answer to the `ReadChainTail` numbered `read`: an answer to any other read is dropped (D's
+    /// [read-keyed], m/65339), so a stale Absent never appends a third time.
+    ChainRead {
+        read: u64,
+        found: Chain,
+    },
 }
 
 /// What the host hands in with every event: the time, the rate machine's gate, and a random draw.
@@ -75,7 +80,7 @@ pub enum Action {
     /// Append the facts read, the new ETag and the cursor as one record with this id.
     AppendFacts { record: u64, bound: Duration },
     /// Read the chain's tail for this record's id.
-    ReadChainTail { record: u64, bound: Duration },
+    ReadChainTail { record: u64, read: u64, bound: Duration },
     /// Said once into Health and the binding's status.
     Say(Said),
 }
@@ -126,6 +131,8 @@ pub struct Watch {
     said_failing: bool,
     /// Chain reads that didn't answer, for the Backoff.
     settle_streak: u32,
+    /// Chain reads asked so far: the number of the one whose answer is taken.
+    reads: u64,
 }
 
 impl Watch {
@@ -141,6 +148,7 @@ impl Watch {
             failing_since: None,
             said_failing: false,
             settle_streak: 0,
+            reads: 0,
         }
     }
 
@@ -199,19 +207,21 @@ impl Watch {
             (State::Recording { record, deadline }, Event::Tick) if now >= deadline => {
                 self.read_chain(&mut actions, now, record);
             }
-            (State::Settling { record, reading: true, .. }, Event::ChainRead(found)) => match found {
-                Chain::Ours => self.landed(now, record),
-                Chain::Absent => {
-                    // The same record, the same id: never the vendor again, the facts are in hand.
-                    self.settle_streak = 0;
-                    self.state = State::Recording { record, deadline: now.plus(bound) };
-                    actions.push(Action::AppendFacts { record, bound });
+            (State::Settling { record, reading: true, .. }, Event::ChainRead { read, found }) if read == self.reads => {
+                match found {
+                    Chain::Ours => self.landed(now, record),
+                    Chain::Absent => {
+                        // The same record, the same id: never the vendor again, the facts are in hand.
+                        self.settle_streak = 0;
+                        self.state = State::Recording { record, deadline: now.plus(bound) };
+                        actions.push(Action::AppendFacts { record, bound });
+                    }
+                    Chain::Theirs { named } => {
+                        self.stop(&mut actions, format!("deposed: another holder's record stands ({named})"));
+                    }
+                    Chain::Unclear => self.read_later(at, record),
                 }
-                Chain::Theirs { named } => {
-                    self.stop(&mut actions, format!("deposed: another holder's record stands ({named})"));
-                }
-                Chain::Unclear => self.read_later(at, record),
-            },
+            }
             (State::Settling { record, deadline, reading }, Event::Tick) if now >= deadline => {
                 if reading {
                     self.read_later(at, record);
@@ -234,7 +244,7 @@ impl Watch {
                 | Event::Recorded
                 | Event::RecordRefused { .. }
                 | Event::AppendUnclear
-                | Event::ChainRead(_),
+                | Event::ChainRead { .. },
             ) => {}
         }
         debug_assert!(self.check().is_ok(), "{:?}", self.check());
@@ -254,8 +264,9 @@ impl Watch {
 
     fn read_chain(&mut self, actions: &mut Vec<Action>, now: Host, record: u64) {
         let bound = self.policy.bound;
+        self.reads += 1;
         self.state = State::Settling { record, deadline: now.plus(bound), reading: true };
-        actions.push(Action::ReadChainTail { record, bound });
+        actions.push(Action::ReadChainTail { record, read: self.reads, bound });
     }
 
     fn read_later(&mut self, at: At, record: u64) {
