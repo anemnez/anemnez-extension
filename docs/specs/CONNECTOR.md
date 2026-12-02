@@ -188,6 +188,10 @@ older than the last answer.
 
 ## 3. token
 
+<!-- claim: one-mint-in-flight -->
+<!-- claim: a-reanswered-token-never-loops -->
+<!-- claim: a-refused-mint-is-never-retried-blind -->
+
 A credential's life, one machine per binding. The host does Ladon and the vendor; this decides when.
 
 - **github:** the App's JWT (Ladon's `jwt` edge, LADON §5c; ttl ≤ 600 s) exchanged for an installation token
@@ -221,6 +225,9 @@ left; every deadline is on Host; a `Refused` mint is never retried without a new
 fixed (the host clears it on a config or grant change).
 
 ## 4. watch
+
+<!-- claim: append-unclear-reads-the-chain -->
+<!-- claim: an-outage-is-said-never-stopped -->
 
 One subscription (binding, repo or project), polled with conditional requests by the registry's holder
 alone (INIT §5, jira INIT §7). Agents never poll; the watch does, once, on their behalf.

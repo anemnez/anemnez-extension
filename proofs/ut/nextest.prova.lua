@@ -388,3 +388,14 @@ spoken_for("the-call-machine-keeps-its-invariants", "call::tests::every_order_of
 spoken_for("a-rate-wait-is-capped", "rate::tests::a_wait_past_max_wait_is_capped_and_said")
 spoken_for("a-new-holder-relearns-the-rate", "rate::tests::a_new_holder_starts_open_knowing_nothing")
 spoken_for("the-rate-machine-keeps-its-invariants", "rate::tests::every_order_of_answers_keeps_the_invariants")
+
+-- The connector's token and watch kernels (CONNECTOR.md §3 and §4; D m/65191, m/65260).
+spoken_for("one-mint-in-flight", "token::tests::a_rejection_mid_refresh_never_starts_a_second_mint")
+spoken_for("one-mint-in-flight (every order)", "token::tests::every_order_of_events_keeps_the_invariants_and_one_mint_in_flight")
+spoken_for("a-reanswered-token-never-loops", "token::tests::a_policy_at_the_reanswer_floor_is_refused")
+spoken_for("a-reanswered-token-never-loops (a short answer)", "token::tests::a_short_answer_is_held_and_minted_again_on_backoff_never_at_once")
+spoken_for("a-refused-mint-is-never-retried-blind", "token::tests::a_refused_mint_is_said_and_never_retried_until_cleared")
+spoken_for("append-unclear-reads-the-chain", "watch::tests::an_append_that_times_out_and_landed_is_said_once")
+spoken_for("append-unclear-reads-the-chain (absent: the same record)", "watch::tests::an_unanswered_append_found_absent_appends_the_same_record_never_asks_again")
+spoken_for("append-unclear-reads-the-chain (every order)", "watch::tests::every_order_of_events_keeps_the_invariants_and_never_appends_a_recorded_record")
+spoken_for("an-outage-is-said-never-stopped", "watch::tests::an_outage_is_never_stopped_and_is_said_once_after_said_after")
