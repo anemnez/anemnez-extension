@@ -31,3 +31,26 @@ claims = [
   "docs/specs/CONNECTOR.md#the-rate-machine-keeps-its-invariants",
 ]
 proofs = ["crates/anemnez-connector/src/rate_tests.rs"]
+
+[[machine]]
+name = "token"
+kernel = "crates/anemnez-connector/src/token.rs"
+states = ["Absent", "Minting", "Fresh", "Expiring", "Refreshing", "Waiting", "Refused"]
+events = ["Need", "Minted", "MintFailed", "Rejected", "Cleared", "Tick"]
+claims = [
+  "docs/specs/CONNECTOR.md#one-mint-in-flight",
+  "docs/specs/CONNECTOR.md#a-reanswered-token-never-loops",
+  "docs/specs/CONNECTOR.md#a-refused-mint-is-never-retried-blind",
+]
+proofs = ["crates/anemnez-connector/src/token_tests.rs"]
+
+[[machine]]
+name = "watch"
+kernel = "crates/anemnez-connector/src/watch.rs"
+states = ["Idle", "Asking", "Recording", "Settling", "Stopped"]
+events = ["Tick", "Answered", "Failed", "Gone", "Recorded", "RecordRefused", "AppendUnclear", "ChainRead"]
+claims = [
+  "docs/specs/CONNECTOR.md#append-unclear-reads-the-chain",
+  "docs/specs/CONNECTOR.md#an-outage-is-said-never-stopped",
+]
+proofs = ["crates/anemnez-connector/src/watch_tests.rs"]

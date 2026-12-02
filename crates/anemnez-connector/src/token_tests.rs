@@ -1,0 +1,202 @@
+//! One row per transition of CONNECTOR.md §3, each by value; then a walk of event orders checking the invariants and
+//! that no step ever starts a mint while one is in flight.
+
+use super::*;
+
+const SEC: Duration = Duration::from_secs(1);
+
+fn at(secs: u64) -> Host {
+    Host::from_wire_nanos(1_000_000_000_000 + secs * 1_000_000_000)
+}
+
+fn policy() -> TokenPolicy {
+    TokenPolicy {
+        lead: SEC * 120,
+        min_life: SEC * 30,
+        mint_bound: SEC * 10,
+        backoff: Backoff { initial: SEC * 2, factor: 2, max: SEC * 60, jitter_permille: 0 },
+        jwt_ttl: Some(SEC * 600),
+    }
+}
+
+fn token() -> Token {
+    Token::new(policy()).expect("a policy under the floor")
+}
+
+const MINT: Action = Action::Mint { bound: Duration::from_secs(10) };
+
+fn fresh_until(expires: u64) -> Token {
+    let mut t = token();
+    assert_eq!(t.step(at(0), 0, Event::Need), vec![MINT]);
+    t.step(at(1), 0, Event::Minted { expires: Some(at(expires)) });
+    assert_eq!(t.state(), &State::Fresh { expires: Some(at(expires)) });
+    t
+}
+
+#[test]
+fn a_policy_at_the_reanswer_floor_is_refused() {
+    // ttl 600 s: the floor is 240 s.
+    let mut p = policy();
+    p.lead = SEC * 210;
+    p.min_life = SEC * 30;
+    assert!(matches!(Token::new(p), Err(PolicyError::LeadPastReanswerFloor { .. })));
+    p.lead = SEC * 209;
+    assert!(Token::new(p).is_ok());
+    p.jwt_ttl = None;
+    p.lead = SEC * 9999;
+    assert!(Token::new(p).is_ok(), "no re-answer, no floor");
+}
+
+#[test]
+fn a_need_mints_once_and_a_second_need_waits_for_it() {
+    let mut t = token();
+    assert_eq!(t.step(at(0), 0, Event::Need), vec![MINT]);
+    assert_eq!(t.step(at(0), 0, Event::Need), vec![], "one mint in flight");
+    assert_eq!(t.usable(at(0)), None);
+}
+
+#[test]
+fn a_fresh_token_is_usable_until_min_life_remains() {
+    let t = fresh_until(3600);
+    assert_eq!(t.usable(at(3570)), Some(Some(at(3600))));
+    assert_eq!(t.usable(at(3571)), None, "under min_life it never leaves on a call");
+}
+
+#[test]
+fn a_token_that_doesnt_expire_is_fresh_until_rejected() {
+    let mut t = token();
+    t.step(at(0), 0, Event::Need);
+    t.step(at(1), 0, Event::Minted { expires: None });
+    assert_eq!(t.usable(at(1_000_000)), Some(None));
+    assert_eq!(t.deadline(), None);
+}
+
+#[test]
+fn refresh_starts_lead_before_expiry_and_the_old_token_stays_usable() {
+    let mut t = fresh_until(3600);
+    assert_eq!(t.deadline(), Some(at(3480)));
+    assert_eq!(t.step(at(3480), 0, Event::Tick), vec![MINT]);
+    assert_eq!(t.state(), &State::Refreshing { expires: at(3600), deadline: at(3490) });
+    assert_eq!(t.usable(at(3481)), Some(Some(at(3600))));
+    let actions = t.step(at(3482), 0, Event::Minted { expires: Some(at(7200)) });
+    assert_eq!(actions, vec![Action::Drop], "the old token's bytes are forgotten");
+    assert_eq!(t.state(), &State::Fresh { expires: Some(at(7200)) });
+}
+
+#[test]
+fn a_failed_refresh_keeps_the_token_and_retries_before_it_dies() {
+    let mut t = fresh_until(3600);
+    t.step(at(3480), 0, Event::Tick);
+    t.step(at(3481), 0, Event::MintFailed { why: "ladond busy".into(), failure: MintFailure::Transient });
+    assert_eq!(t.state(), &State::Expiring { expires: at(3600), until: at(3483) });
+    assert_eq!(t.step(at(3483), 0, Event::Tick), vec![MINT]);
+}
+
+#[test]
+fn a_transient_mint_failure_waits_on_backoff() {
+    let mut t = token();
+    t.step(at(0), 0, Event::Need);
+    t.step(at(1), 0, Event::MintFailed { why: "timeout".into(), failure: MintFailure::Transient });
+    assert_eq!(t.state(), &State::Waiting { until: at(3) });
+    assert_eq!(t.step(at(3), 0, Event::Tick), vec![MINT]);
+    t.step(at(4), 0, Event::MintFailed { why: "timeout".into(), failure: MintFailure::Transient });
+    assert_eq!(t.state(), &State::Waiting { until: at(8) }, "the second waits longer");
+}
+
+#[test]
+fn an_unanswered_mint_is_transient() {
+    let mut t = token();
+    t.step(at(0), 0, Event::Need);
+    t.step(at(10), 0, Event::Tick);
+    assert_eq!(t.state(), &State::Waiting { until: at(12) });
+}
+
+#[test]
+fn a_refused_mint_is_said_and_never_retried_until_cleared() {
+    let mut t = token();
+    t.step(at(0), 0, Event::Need);
+    let actions =
+        t.step(at(1), 0, Event::MintFailed { why: "no grant for this product".into(), failure: MintFailure::Refused });
+    assert_eq!(actions, vec![Action::Say { why: "no grant for this product".into() }]);
+    assert_eq!(t.step(at(2), 0, Event::Need), vec![], "never blind");
+    assert_eq!(t.step(at(99), 0, Event::Tick), vec![]);
+    t.step(at(100), 0, Event::Cleared);
+    assert_eq!(t.step(at(100), 0, Event::Need), vec![MINT]);
+}
+
+#[test]
+fn a_rejected_token_is_dropped_and_minted_once_more() {
+    let mut t = fresh_until(3600);
+    assert_eq!(t.step(at(5), 0, Event::Rejected), vec![Action::Drop, MINT]);
+    t.step(at(6), 0, Event::Minted { expires: Some(at(3700)) });
+    let actions = t.step(at(7), 0, Event::Rejected);
+    assert_eq!(actions[0], Action::Drop);
+    assert!(matches!(t.state(), State::Refused { .. }), "a second rejection of a fresh mint: {:?}", t.state());
+}
+
+#[test]
+fn a_rejection_mid_refresh_never_starts_a_second_mint() {
+    let mut t = fresh_until(3600);
+    t.step(at(3480), 0, Event::Tick);
+    assert_eq!(t.step(at(3481), 0, Event::Rejected), vec![Action::Drop]);
+    assert_eq!(t.state(), &State::Minting { deadline: at(3490) });
+}
+
+#[test]
+fn an_ordinary_refresh_starts_the_rejection_count_again() {
+    let mut t = fresh_until(3600);
+    t.step(at(5), 0, Event::Rejected);
+    t.step(at(6), 0, Event::Minted { expires: Some(at(3600)) });
+    t.step(at(3480), 0, Event::Tick);
+    t.step(at(3481), 0, Event::Minted { expires: Some(at(7200)) });
+    t.step(at(3500), 0, Event::Rejected);
+    assert!(matches!(t.state(), State::Minting { .. }), "one more mint, not refused: {:?}", t.state());
+}
+
+#[test]
+fn a_short_answer_is_held_and_minted_again_on_backoff_never_at_once() {
+    let mut t = token();
+    t.step(at(0), 0, Event::Need);
+    t.step(at(1), 0, Event::Minted { expires: Some(at(101)) });
+    assert_eq!(t.state(), &State::Expiring { expires: at(101), until: at(3) });
+    assert_eq!(t.step(at(1), 0, Event::Tick), vec![], "not at once");
+}
+
+#[test]
+fn every_order_of_events_keeps_the_invariants_and_one_mint_in_flight() {
+    let events = [
+        Event::Need,
+        Event::Minted { expires: Some(at(4000)) },
+        Event::Minted { expires: Some(at(150)) },
+        Event::Minted { expires: None },
+        Event::MintFailed { why: "busy".into(), failure: MintFailure::Transient },
+        Event::MintFailed { why: "no grant".into(), failure: MintFailure::Refused },
+        Event::Rejected,
+        Event::Cleared,
+        Event::Tick,
+    ];
+    fn in_flight(t: &Token) -> bool {
+        matches!(t.state(), State::Minting { .. } | State::Refreshing { .. })
+    }
+    fn walk(t: &Token, now: u64, depth: u32, events: &[Event]) {
+        if depth == 0 {
+            return;
+        }
+        for event in events {
+            for jump in [1, 200, 3600] {
+                let mut next = t.clone();
+                let was = in_flight(&next);
+                let actions = next.step(at(now + jump), 0, event.clone());
+                assert_eq!(next.check(), Ok(()));
+                let mints = actions.iter().filter(|a| matches!(a, Action::Mint { .. })).count();
+                assert!(mints <= 1, "{actions:?}");
+                assert!(!(was && mints == 1), "a mint started while one was in flight: {event:?}");
+                if let Some(Some(expires)) = next.usable(at(now + jump)) {
+                    assert!(expires >= at(now + jump).plus(SEC * 30), "usable under min_life");
+                }
+                walk(&next, now + jump, depth - 1, events);
+            }
+        }
+    }
+    walk(&token(), 0, 4, &events);
+}
