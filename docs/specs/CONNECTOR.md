@@ -78,6 +78,10 @@ rebuilt as `Unclear` (INIT §7), by the same process after a crash and by a new 
 and settles by read-back before anything resends it. A fence by time stops our process from sending late; it
 can't stop a request already on the wire from landing after the term ends, so only the read-back may say it
 didn't. A landed act is never left unrecorded.
+The intent's send stamp is Host only when it was stamped on this host in this boot; from another Mac, or another
+boot, it means nothing here (rule 3), so a lagging read's settle window starts at the recovering holder's now
+(D m/65112). A recovered call's own intent names the one it supersedes, so one outcome closes both and no later
+recovery settles the old one again. A read-back carries its fence as a send does.
 
 **States**
 - `Built { attempt }`: not yet sent.
