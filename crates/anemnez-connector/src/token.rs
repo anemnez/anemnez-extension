@@ -68,6 +68,9 @@ pub enum Event {
     Rejected,
     /// The cause of a refusal was fixed (a config or grant change): a `Need` may mint again.
     Cleared,
+    /// A call with the held token was answered without a rejection: a rejection's re-mint has proved good, so a
+    /// later rejection gets one more re-mint (M's should, m/65402).
+    Used,
     Tick,
 }
 
@@ -171,15 +174,11 @@ impl Token {
         match (self.state.clone(), event) {
             (State::Absent, Event::Need) => self.mint(&mut actions, now, None),
             (State::Minting { .. }, Event::Minted { expires }) => self.minted(now, jitter, expires),
-            (State::Refreshing { expires: held, .. }, Event::Minted { expires }) => {
+            (State::Refreshing { .. }, Event::Minted { expires }) => {
+                // The old bytes are dropped and the host holds the new: the state says the new expiry, short or not,
+                // so usable() never promises past what the host holds (M's must, m/65402).
                 actions.push(Action::Drop);
                 self.minted(now, jitter, expires);
-                if let State::Expiring { until, .. } = self.state {
-                    // A short refresh keeps the token we held if it outlives the new one.
-                    if expires.is_some_and(|new| new < held) {
-                        self.state = State::Expiring { expires: held, until };
-                    }
-                }
             }
             (State::Minting { .. }, Event::MintFailed { why, failure }) => match failure {
                 MintFailure::Transient => self.wait(now, jitter, None),
@@ -229,6 +228,9 @@ impl Token {
                     self.reminted_after_rejection = true;
                 }
             }
+            (State::Fresh { .. } | State::Expiring { .. } | State::Refreshing { .. }, Event::Used) => {
+                self.reminted_after_rejection = false;
+            }
             (State::Refused { .. }, Event::Cleared) => {
                 self.state = State::Absent;
                 self.streak = 0;
@@ -249,6 +251,7 @@ impl Token {
                 | Event::MintFailed { .. }
                 | Event::Rejected
                 | Event::Cleared
+                | Event::Used
                 | Event::Tick,
             ) => {}
         }

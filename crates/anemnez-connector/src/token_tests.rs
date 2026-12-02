@@ -153,6 +153,31 @@ fn an_ordinary_refresh_starts_the_rejection_count_again() {
     assert!(matches!(t.state(), State::Minting { .. }), "one more mint, not refused: {:?}", t.state());
 }
 
+/// M's [short-refresh-keeps-dead-bytes] (m/65402): the host holds the new bytes once the old are dropped, so
+/// usable() never promises past the new token's expiry.
+#[test]
+fn a_refresh_answered_short_never_promises_past_the_new_tokens_expiry() {
+    let mut t = fresh_until(3600);
+    t.step(at(3480), 0, Event::Tick);
+    t.step(at(3481), 0, Event::Minted { expires: Some(at(3540)) });
+    assert_eq!(t.usable(at(3500)), Some(Some(at(3540))), "the new token's expiry, not the dropped one's");
+    assert_eq!(t.usable(at(3511)), None);
+}
+
+/// M's should [remint-flag]: a token used fine after a rejection's re-mint gets one more re-mint on a later
+/// rejection, not a refusal (jira's token has no expiry, so no refresh would clear it).
+#[test]
+fn a_token_used_fine_after_a_remint_is_reminted_again_on_a_later_rejection() {
+    let mut t = token();
+    t.step(at(0), 0, Event::Need);
+    t.step(at(1), 0, Event::Minted { expires: None });
+    t.step(at(2), 0, Event::Rejected);
+    t.step(at(3), 0, Event::Minted { expires: None });
+    t.step(at(4), 0, Event::Used);
+    t.step(at(90_000), 0, Event::Rejected);
+    assert!(matches!(t.state(), State::Minting { .. }), "{:?}", t.state());
+}
+
 #[test]
 fn a_short_answer_is_held_and_minted_again_on_backoff_never_at_once() {
     let mut t = token();
