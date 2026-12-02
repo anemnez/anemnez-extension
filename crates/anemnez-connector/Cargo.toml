@@ -1,0 +1,20 @@
+[package]
+name = "anemnez-connector"
+description = "The kernels an extension that speaks to an outside service shares (CONNECTOR.md): call, rate, and next token, id map, bindings and decide. Pure, sync, on Host time"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# A kernel crate (MACHINES.md): allow-list dependencies only, no I/O, no async, no clock reads.
+[package.metadata.anemnez]
+role = "kernel"
+
+[dependencies]
+# The pure face only (Host, Backoff): no runtime in a kernel.
+anemnez-clock = { version = "0.1.46", default-features = false, registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
+
+[lints.clippy]
+wildcard_enum_match_arm = "deny"
+unwrap_used = "deny"

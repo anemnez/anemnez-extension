@@ -1,0 +1,33 @@
+# anemnez-extension's state machines (MACHINES.md §5: each lists its kernel, states, events, claims and proofs).
+# Started 2026-12-02 (K) with the connector's call and rate machines, docs/specs/CONNECTOR.md, approved by D
+# (m/65027).
+
+[[machine]]
+name = "call"
+kernel = "crates/anemnez-connector/src/call.rs"
+states = ["Built", "Intending", "Waiting", "Sent", "Unclear", "Reading", "Settled"]
+events = ["Start", "IntentAppended", "IntentRefused", "Answered", "NotSent", "Lost", "ReadBack", "Tick"]
+claims = [
+  "docs/specs/CONNECTOR.md#a-write-is-fenced-by-its-intent",
+  "docs/specs/CONNECTOR.md#a-write-never-outlives-its-fence",
+  "docs/specs/CONNECTOR.md#ours-is-decidable",
+  "docs/specs/CONNECTOR.md#read-back-is-consistent",
+  "docs/specs/CONNECTOR.md#conflict-after-unclear-reads-back",
+  "docs/specs/CONNECTOR.md#a-call-has-a-total-bound",
+  "docs/specs/CONNECTOR.md#new-holder-settles-first",
+  "docs/specs/CONNECTOR.md#the-call-machine-keeps-its-invariants",
+]
+proofs = ["crates/anemnez-connector/src/call_tests.rs"]
+
+[[machine]]
+name = "rate"
+kernel = "crates/anemnez-connector/src/rate.rs"
+states = ["Open", "Throttled", "Banned"]
+# The rate machine takes its two events as methods: an answer's Signal, and time passing.
+events = ["answered", "tick"]
+claims = [
+  "docs/specs/CONNECTOR.md#a-rate-wait-is-capped",
+  "docs/specs/CONNECTOR.md#a-new-holder-relearns-the-rate",
+  "docs/specs/CONNECTOR.md#the-rate-machine-keeps-its-invariants",
+]
+proofs = ["crates/anemnez-connector/src/rate_tests.rs"]
