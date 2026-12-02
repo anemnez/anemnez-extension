@@ -1,6 +1,7 @@
 # CONNECTOR: what an extension that speaks to an outside service shares
 
-Status: v0.4, K, 2026-12-02. v0.4 adds §3 token, §4 watch and §5 the host's egress client (D m/65073), for
+Status: v0.5, K, 2026-12-02. v0.5 takes D's changes on 3a312f88 (m/65191): the watch's unanswered append
+settles by reading the chain; GitHub's wall-time expiry enters as Host once; a failing watch is said. v0.4 adds §3 token, §4 watch and §5 the host's egress client (D m/65073), for
 review before their kernels. §1–§2 approved by D (m/65027); their kernels in `crates/anemnez-connector`. v0.3 takes D's changes on 137bc4db5937 (m/65006): five musts
 [ours-is-decidable], [read-back-is-consistent], [conflict-after-unclear-reads-back], [a-call-has-a-total-bound],
 [new-holder-settles-first], and both shoulds (one Refused enum; rate relearns on a new holder). v0.2 reconciles with github-extension INIT v0.7.1 (§4, §5a, §6, §7): the intent
@@ -190,7 +191,9 @@ older than the last answer.
 A credential's life, one machine per binding. The host does Ladon and the vendor; this decides when.
 
 - **github:** the App's JWT (Ladon's `jwt` edge, LADON §5c; ttl ≤ 600 s) exchanged for an installation token
-  (1 h). The host does both steps as one mint; the kernel sees one `Minted { expires }`.
+  (1 h). The host does both steps as one mint; the kernel sees one `Minted { expires }`. GitHub says
+  `expires_at` in wall time: the host converts it to Host once, at receipt, as `Host now + (expires_at − Wall
+  now)`, so no Wall reading is ever compared in the machine (rule 3; D's should).
 - **jira:** an API token from Ladon's value edge. It has no expiry of its own: `Minted { expires: None }`, Fresh
   until the vendor rejects it.
 
@@ -222,21 +225,31 @@ fixed (the host clears it on a config or grant change).
 One subscription (binding, repo or project), polled with conditional requests by the registry's holder
 alone (INIT §5, jira INIT §7). Agents never poll; the watch does, once, on their behalf.
 
-**States:** `Idle { next }`, `Asking { deadline }`, `Recording { etag }` (new facts being appended to the
-registry's chain), `Stopped { why }`.
+**States:** `Idle { next }`, `Asking { deadline }`, `Recording { etag, record }` (new facts being appended to the
+registry's chain as one record with its own id), `Settling { record }` (an append went out unanswered: the chain
+is read to learn whether it landed), `Stopped { why }`.
 
 **Events:** `Tick`, `Gate(Gate)` (the rate machine's answer before asking), `Answered { etag, poll_interval,
 changed }` (a 304 is `changed: false` and costs GitHub's budget nothing), `Failed { why }`, `Gone { why }` (the
 repo or project no longer answers to this binding: a 404 or 403 that isn't a limit), `Recorded`,
-`RecordRefused { why }` (the chain refused the append: deposed).
+`RecordRefused { why }` (the chain refused the append: deposed), `AppendUnclear` (the append went out and wasn't
+answered: a timeout, a lost connection), `ChainRead { found }` (the chain's tail read by value for the record's
+id: `Ours`, `Absent` or `Theirs`, another holder's record at that position).
 
-**Actions:** `Ask { etag, bound }`, `AppendFacts { etag }` (the host appends the facts it read and the new
+**Actions:** `Ask { etag, bound }`, `ReadChainTail { record }`, `AppendFacts { etag, record }` (the host appends the facts it read and the new
 ETag and cursor in one record; durable first, then said once, rules 5 and 8: the events log is the chain).
 
 **Transitions:** `Idle` at `next`: the rate gate's `Wait` moves `next`; `Go` → `Asking`. `Answered(changed)` →
 `Recording`; `Recorded` → `Idle { next: now + max(period, poll_interval) }`. `Answered(same)` → `Idle` the same
 way. `Failed` or the deadline → `Idle` on Backoff (never `Stopped`: an outage is not a fact). `Gone` and
 `RecordRefused` → `Stopped`, said by name with the fix.
+`AppendUnclear` → `Settling` (D's [append-unclear-reads-the-chain], rule 5): read the chain's tail for this
+record's id. `Ours` → as `Recorded`; `Absent` → append again, the same record with the same id; `Theirs` →
+`Stopped(Deposed)`; an unanswered read → read again on Backoff. The vendor is never asked again first: the facts
+are in hand, and asking again would say them twice.
+**A failing watch is said** (D's should): `Failed` goes back to `Idle` on Backoff without end, but after
+`policy.said_after` periods in a row it emits `Say { failing_since }` once, into Health and the binding's status,
+and once more when it next answers. A silent watch is never taken for a quiet repo.
 
 **A new holder** reads the last ETag and cursor from the chain and starts `Idle { next: now }`: no fact said
 twice (the cursor), none missed (the ETag only skips what the last holder recorded).
