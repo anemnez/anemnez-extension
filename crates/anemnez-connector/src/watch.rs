@@ -110,6 +110,12 @@ pub enum State {
         deadline: Host,
         reading: bool,
     },
+    /// The chain refused an append and then said it doesn't hold the record: the same record goes again at `until`,
+    /// on Backoff, never at once (D's [refused-then-absent-waits], m/65454).
+    Backing {
+        record: u64,
+        until: Host,
+    },
     Stopped {
         why: String,
     },
@@ -133,6 +139,12 @@ pub struct Watch {
     settle_streak: u32,
     /// Chain reads asked so far: the number of the one whose answer is taken.
     reads: u64,
+    /// The append now settling was refused, so an Absent read can't be ours landing late.
+    refused: bool,
+    /// Refusals the chain read couldn't explain, in a row, since when, and whether that was said.
+    refusals: u32,
+    refused_since: Option<Host>,
+    said_refusals: bool,
 }
 
 impl Watch {
@@ -149,6 +161,10 @@ impl Watch {
             said_failing: false,
             settle_streak: 0,
             reads: 0,
+            refused: false,
+            refusals: 0,
+            refused_since: None,
+            said_refusals: false,
         }
     }
 
@@ -167,6 +183,7 @@ impl Watch {
             State::Asking { deadline } | State::Recording { deadline, .. } | State::Settling { deadline, .. } => {
                 Some(deadline)
             }
+            State::Backing { until, .. } => Some(until),
             State::Stopped { .. } => None,
         }
     }
@@ -199,10 +216,11 @@ impl Watch {
                 self.failed(&mut actions, at, "no answer within the bound".into());
             }
             (State::Asking { .. }, Event::Gone { why }) => self.stop(&mut actions, why),
-            (State::Recording { record, .. }, Event::Recorded) => self.landed(now, record),
+            (State::Recording { record, .. }, Event::Recorded) => self.landed(&mut actions, now, record),
             (State::Recording { record, .. }, Event::RecordRefused { .. }) => {
                 // A refused conditional append is read by value (rule 5; M's must, m/65402): it may be our own record,
                 // landed late, at that position. Only another holder's record there is deposed.
+                self.refused = true;
                 self.read_chain(&mut actions, now, record);
             }
             (State::Recording { record, .. }, Event::AppendUnclear) => self.read_chain(&mut actions, now, record),
@@ -211,7 +229,22 @@ impl Watch {
             }
             (State::Settling { record, reading: true, .. }, Event::ChainRead { read, found }) if read == self.reads => {
                 match found {
-                    Chain::Ours => self.landed(now, record),
+                    Chain::Ours => self.landed(&mut actions, now, record),
+                    Chain::Absent if self.refused => {
+                        // A refusal the read can't explain: the same record again on Backoff, never at once, and said
+                        // once after said_after rounds (D's [refused-then-absent-waits], m/65454).
+                        self.refused = false;
+                        self.settle_streak = 0;
+                        let since = *self.refused_since.get_or_insert(now);
+                        self.refusals = self.refusals.saturating_add(1);
+                        if self.refusals >= self.policy.said_after && !self.said_refusals {
+                            self.said_refusals = true;
+                            let why = "the chain refuses the append and doesn't hold the record".to_string();
+                            actions.push(Action::Say(Said::Failing { since, why }));
+                        }
+                        let wait = self.policy.backoff.next_delay(self.refusals - 1, at.jitter);
+                        self.state = State::Backing { record, until: now.plus(wait) };
+                    }
                     Chain::Absent => {
                         // The same record, the same id: never the vendor again, the facts are in hand.
                         self.settle_streak = 0;
@@ -231,6 +264,10 @@ impl Watch {
                     self.read_chain(&mut actions, now, record);
                 }
             }
+            (State::Backing { record, until }, Event::Tick) if now >= until => {
+                self.state = State::Recording { record, deadline: now.plus(bound) };
+                actions.push(Action::AppendFacts { record, bound });
+            }
             // Out of turn for its state, and nothing to do: a late answer to an ask already given up on, a tick
             // before its deadline, a chain read when none was asked.
             (
@@ -238,6 +275,7 @@ impl Watch {
                 | State::Asking { .. }
                 | State::Recording { .. }
                 | State::Settling { .. }
+                | State::Backing { .. }
                 | State::Stopped { .. },
                 Event::Tick
                 | Event::Answered { .. }
@@ -258,7 +296,14 @@ impl Watch {
         self.state = State::Idle { next: now.plus(wait) };
     }
 
-    fn landed(&mut self, now: Host, record: u64) {
+    fn landed(&mut self, actions: &mut Vec<Action>, now: Host, record: u64) {
+        if self.said_refusals {
+            actions.push(Action::Say(Said::Answering));
+        }
+        self.refused = false;
+        self.refusals = 0;
+        self.refused_since = None;
+        self.said_refusals = false;
         self.recorded = record;
         self.settle_streak = 0;
         self.idle(now);
@@ -306,16 +351,21 @@ impl Watch {
     /// The invariants (CONNECTOR.md §4), for the proofs.
     pub fn check(&self) -> Result<(), String> {
         match &self.state {
-            State::Recording { record, .. } | State::Settling { record, .. } if *record != self.recorded + 1 => {
+            State::Recording { record, .. } | State::Settling { record, .. } | State::Backing { record, .. }
+                if *record != self.recorded + 1 =>
+            {
                 Err(format!("record {record} isn't the one past the chain's {}", self.recorded))
             }
             State::Idle { .. }
             | State::Asking { .. }
             | State::Recording { .. }
             | State::Settling { .. }
+            | State::Backing { .. }
             | State::Stopped { .. } => {
                 if self.said_failing && self.failing < self.policy.said_after {
                     Err("failing said before said_after periods".into())
+                } else if self.said_refusals && self.refusals < self.policy.said_after {
+                    Err("refusals said before said_after rounds".into())
                 } else {
                     Ok(())
                 }

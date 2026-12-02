@@ -254,6 +254,9 @@ ETag and cursor in one record; durable first, then said once, rules 5 and 8: the
 way. `Failed` or the deadline → `Idle` on Backoff (never `Stopped`: an outage is not a fact). `Gone` and
 `RecordRefused` reads the chain as `AppendUnclear` does (rule 5; M m/65402): our own record, landed late at
 that position, is `Ours`; only another holder's is `Theirs`, `Stopped(Deposed)`, said by name with the fix.
+An `Absent` read after a refusal can't be ours landing late: the same record waits in `Backing { record, until }`
+and goes again on Backoff, never at once; after `said_after` such rounds it is said once, and once more when it
+lands (D's [refused-then-absent-waits], m/65454).
 `AppendUnclear` → `Settling` (D's [append-unclear-reads-the-chain], rule 5): read the chain's tail for this
 record's id. Each read is numbered, and an answer to any read but the latest is dropped (D's [read-keyed]), so a
 late Absent never appends a third time. `Ours` → as `Recorded`; `Absent` → append again, the same record with the same id; `Theirs` →

@@ -402,3 +402,4 @@ spoken_for("append-unclear-reads-the-chain (every order)", "watch::tests::every_
 spoken_for("an-outage-is-said-never-stopped", "watch::tests::an_outage_is_never_stopped_and_is_said_once_after_said_after")
 spoken_for("a-reanswered-token-never-loops (a short refresh promises no dead bytes)", "token::tests::a_refresh_answered_short_never_promises_past_the_new_tokens_expiry")
 spoken_for("append-unclear-reads-the-chain (a refused re-append is read)", "watch::tests::a_reappend_refused_by_our_own_late_record_lands")
+spoken_for("append-unclear-reads-the-chain (a refusal the read can't explain waits)", "watch::tests::a_chain_refusing_every_append_is_backed_off_and_said_once")
