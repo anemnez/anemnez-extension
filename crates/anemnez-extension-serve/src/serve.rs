@@ -91,6 +91,14 @@ pub struct ApiFaces {
 }
 
 impl ApiFaces {
+    /// The plane's one read set, from the descriptor these faces' Describe serves: what a carried call is admitted by,
+    /// and what the SDK's drain layer serves through a drain (D m/65369 descriptor-from-the-product), so the two are one
+    /// set by construction.
+    #[must_use]
+    pub fn reads(&self) -> crate::plane::Reads {
+        crate::plane::Reads::of(self.describe.descriptor())
+    }
+
     /// The three faces [`serve`] puts beside the product's calls. `events` is the product's Journal (an
     /// `EventsService`, retiring) or its own log (a `LogEvents`), as an [`EventsFace`].
     ///
@@ -471,7 +479,7 @@ where
         .accept_http1(accept_http1)
         .layer(admit)
         .layer(
-            ApiPlaneLayer::new(crate::plane::Reads::of(faces.describe.descriptor()))
+            ApiPlaneLayer::new(faces.reads())
                 .far_ruled(faces.far.map(|rule| rule.on(&faces.health)))
                 .reading_on(stop.clock.clone())
                 .claiming(faces.claimed)

@@ -719,3 +719,18 @@ async fn a_journals_stream_refuses_a_carried_caller_by_name() {
     direct.extensions_mut().insert(judged(anemnez_extension::peer::Role::Other));
     assert!(service.events(direct).await.is_ok(), "a direct caller opens it as before");
 }
+
+/// D m/65369 descriptor-from-the-product: the faces answer the plane's one read set, from the descriptor their Describe
+/// serves, so the SDK's drain layer reads the very set the plane admits a carried call by.
+#[test]
+fn the_faces_read_set_is_their_describes() {
+    let faces = |effect: pb::Effect| {
+        let (journal, manual) = journal(4);
+        let board = Board::new(journal.clone());
+        let events = crate::journal::EventsService::new(journal, crate::principal_tests::verifier(&manual, false));
+        crate::ApiFaces::new(Describe::new(land_descriptor_with(effect)), board, events)
+    };
+    assert!(faces(pb::Effect::Read).reads().reads("/h.v1.H/Land"), "a read method");
+    assert!(!faces(pb::Effect::Act).reads().reads("/h.v1.H/Land"), "an act is no read");
+    assert!(faces(pb::Effect::Act).reads().reads(crate::plane::CURSOR_NEXT), "a reading face, whatever the descriptor");
+}
