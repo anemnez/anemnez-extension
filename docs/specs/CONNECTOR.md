@@ -1,6 +1,6 @@
 # CONNECTOR: what an extension that speaks to an outside service shares
 
-Status: v0.3, K, 2026-12-02. v0.3 takes D's changes on 137bc4db5937 (m/65006): five musts
+Status: v0.3, K, 2026-12-02; approved by D (m/65027); kernels in `crates/anemnez-connector`. v0.3 takes D's changes on 137bc4db5937 (m/65006): five musts
 [ours-is-decidable], [read-back-is-consistent], [conflict-after-unclear-reads-back], [a-call-has-a-total-bound],
 [new-holder-settles-first], and both shoulds (one Refused enum; rate relearns on a new holder). v0.2 reconciles with github-extension INIT v0.7.1 (§4, §5a, §6, §7): the intent
 append as the write's fence, nested bounds, restart from an intent with no outcome, the read-back's unrecognized
@@ -32,6 +32,16 @@ leading-until, compared across processes and across host sleep (rule 3), and a v
 being compared across two kinds.
 
 ## 1. call
+
+Claims, each spoken for in `proofs/ut/nextest.prova.lua`:
+<!-- claim: a-write-is-fenced-by-its-intent -->
+<!-- claim: a-write-never-outlives-its-fence -->
+<!-- claim: ours-is-decidable -->
+<!-- claim: read-back-is-consistent -->
+<!-- claim: conflict-after-unclear-reads-back -->
+<!-- claim: a-call-has-a-total-bound -->
+<!-- claim: new-holder-settles-first -->
+<!-- claim: the-call-machine-keeps-its-invariants -->
 
 One outbound request, from built to settled. One machine per request; the adapter runs many.
 
@@ -133,6 +143,10 @@ attempt never exceeds `policy.attempts`; no deadline is later than `total_until`
 a `Lagging` Write never resends on `Absent` inside its settle window; a Read never enters `Unclear` or `Reading`; settled states take no event.
 
 ## 2. rate
+
+<!-- claim: a-rate-wait-is-capped -->
+<!-- claim: a-new-holder-relearns-the-rate -->
+<!-- claim: the-rate-machine-keeps-its-invariants -->
 
 When the next request to one vendor account may go. One machine per (binding, bucket).
 
