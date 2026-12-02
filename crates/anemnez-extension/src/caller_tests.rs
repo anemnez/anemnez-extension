@@ -92,7 +92,6 @@ fn c_d_agora_for_itself_is_on_nobodys_behalf() {
 #[test]
 fn e_f_a_cli_or_a_hook_is_named_by_its_placement_never_raised_by_its_claim() {
     let cli = code("ai.anemnez.ergon");
-    type Case = (Placement, Option<&'static str>, Option<(&'static str, Proof)>, &'static [&'static str]);
     let cases: [Case; 9] = [
         (Placement::Bound(name("M")), Some("M"), Some(("M", Proof::Placed)), &[]),
         (Placement::Bound(name("M")), None, Some(("M", Proof::Placed)), &[]),
@@ -109,14 +108,7 @@ fn e_f_a_cli_or_a_hook_is_named_by_its_placement_never_raised_by_its_claim() {
         (Placement::NoSession, None, None, &[]),
         (Placement::Instance("ergond".into()), Some("M"), None, &[CLAIM_NOT_PLACED]),
     ];
-    for role in [Role::Other, Role::HouseReader] {
-        for (placement, claim, want, notes) in cases.clone() {
-            let presented = Presented { claim: claim.map(name), placement: placement.clone(), ..Presented::default() };
-            let caller = judge(local(role, &cli), presented).expect("a caller");
-            assert_eq!(named(&caller), want, "{role:?} {placement:?} {claim:?}");
-            assert_eq!(caller.noted.iter().map(|(n, _)| *n).collect::<Vec<_>>(), notes, "{placement:?} {claim:?}");
-        }
-    }
+    judged_as(&cli, &cases, |_, _| {});
 }
 
 /// G, H: a launched session's near token, verified and bound to its process, proves its principal; its name only
@@ -281,6 +273,8 @@ fn no_combination_raises_what_it_wasnt_proven() {
         Placement::NoSession,
         Placement::Instance("i".into()),
         Placement::Unplaced,
+        Placement::Leased(name("M")),
+        Placement::AgentUnleased,
     ];
     let seats = [Seat::Unread, Seat::None, Seat::Is(name("M")), Seat::Is(name("K"))];
     let mut walked = 0;
@@ -327,5 +321,73 @@ fn no_combination_raises_what_it_wasnt_proven() {
             }
         }
     }
-    assert_eq!(walked, 5 * 3 * 2 * 3 * 6 * 4);
+    assert_eq!(walked, 5 * 3 * 2 * 3 * 8 * 4);
+}
+
+/// A placement, the claim beside it, the name and proof it should judge to, and the notes it should say.
+type Case = (Placement, Option<&'static str>, Option<(&'static str, Proof)>, &'static [&'static str]);
+
+/// Judges each case as a local caller of code `cli`, in each role that reads a placement, and checks it named and
+/// noted as the case says, then `also`.
+fn judged_as(cli: &Result<Code, String>, cases: &[Case], also: impl Fn(&Caller, &Placement)) {
+    for role in [Role::Other, Role::HouseReader] {
+        for (placement, claim, want, notes) in cases.iter().cloned() {
+            let presented = Presented { claim: claim.map(name), placement: placement.clone(), ..Presented::default() };
+            let caller = judge(local(role, cli), presented).expect("a caller");
+            assert_eq!(named(&caller), want, "{role:?} {placement:?} {claim:?}");
+            assert_eq!(caller.noted.iter().map(|(n, _)| *n).collect::<Vec<_>>(), notes, "{placement:?} {claim:?}");
+            also(&caller, &placement);
+        }
+    }
+}
+
+/// i' (D m/63979 claimed-strength, m/64029 agent-tree-is-never-the-person): Agora's LEASED names the lane at Claimed,
+/// never Placed, over any other claim; an agent harness with no live lease is never a person's terminal: unplaced, its
+/// claim a claim, said with the fix. A lease is still never Placed, whatever else is present.
+#[test]
+fn i_prime_a_leased_tree_is_claimed_and_an_unleased_agent_is_never_the_person() {
+    let cli = code("ai.anemnez.ergon");
+    let cases: [Case; 5] = [
+        (Placement::Leased(name("M")), Some("M"), Some(("M", Proof::Claimed)), &[]),
+        (Placement::Leased(name("M")), None, Some(("M", Proof::Claimed)), &[]),
+        (Placement::Leased(name("M")), Some("K"), Some(("M", Proof::Claimed)), &[CLAIM_NOT_LEASED]),
+        (Placement::AgentUnleased, Some("M"), Some(("M", Proof::Claimed)), &[AGENT_UNLEASED]),
+        (Placement::AgentUnleased, None, None, &[AGENT_UNLEASED]),
+    ];
+    judged_as(&cli, &cases, |caller, placement| {
+        assert!(caller.name_at_least(Proof::Placed).is_none(), "a lease is never Placed: {placement:?}");
+    });
+    let unleased =
+        judge(local(Role::Other, &cli), Presented { placement: Placement::AgentUnleased, ..Presented::default() });
+    let why = &unleased.expect("a caller").noted[0].1;
+    assert!(why.contains("relaunch it from its card") && why.contains("lease"), "said with its fix: {why}");
+}
+
+/// D m/64029 (1): the own-scope rule, the SDK's one. A write into the caller's own scope admits its name at any proof,
+/// Claimed included, recorded with the proof it had (`claimed:O`); into another's scope, this rule admits nothing, so
+/// the method's own least proof decides, and a Claimed name there is refused needs-placed, by name.
+#[test]
+fn own_scope_admits_its_own_name_at_claimed_and_never_anothers() {
+    use super::policy::{NEEDS_PLACED, Own, own_scope_admits_claimed};
+    let cli = code("ai.anemnez.ergon");
+    let as_placed = |placement: Placement, claim: Option<&str>| {
+        judge(local(Role::Other, &cli), Presented { claim: claim.map(name), placement, ..Presented::default() })
+            .expect("a caller")
+    };
+    let claimed = as_placed(Placement::Unasked, Some("O"));
+    let leased = as_placed(Placement::Leased(name("O")), None);
+    let placed = as_placed(Placement::Bound(name("O")), None);
+    let nobody = as_placed(Placement::NoSession, None);
+
+    let admitted = own_scope_admits_claimed(&claimed, &name("O")).expect("its own book");
+    assert_eq!(admitted.to_string(), "claimed:O");
+    assert_eq!(own_scope_admits_claimed(&leased, &name("O")).expect("leased").to_string(), "claimed:O");
+    assert_eq!(own_scope_admits_claimed(&placed, &name("O")).expect("placed").to_string(), "placed:O");
+    assert!(matches!(admitted, Own { proof: Proof::Claimed, .. }));
+
+    let another = own_scope_admits_claimed(&claimed, &name("K")).expect_err("another's book");
+    assert_eq!(another.name(), NEEDS_PLACED);
+    assert!(another.to_string().contains("O") && another.to_string().contains("K"), "{another}");
+    let none = own_scope_admits_claimed(&nobody, &name("O")).expect_err("no name");
+    assert_eq!(none.name(), NEEDS_PLACED);
 }

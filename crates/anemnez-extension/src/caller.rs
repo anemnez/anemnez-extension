@@ -34,6 +34,11 @@ pub const STAMP_NOT_FROM_A_PRESENTER: &str = "stamp-not-from-a-presenter";
 pub const CLAIM_NOT_PLACED: &str = "claim-not-placed";
 /// A name presented beside a principal that holds no seat: set aside, noted.
 pub const NAME_NOT_SEATED: &str = "name-not-seated";
+/// The peer's own claim and the lane its tree's lease names differ: the lease's name stands, at Claimed, noted.
+pub const CLAIM_NOT_LEASED: &str = "claim-not-leased";
+/// An agent harness in the peer's ancestry with no live lease (D m/64029, agent-tree-is-never-the-person): never a
+/// person's terminal, so unplaced; its claim stays a claim, noted with the fix.
+pub const AGENT_UNLEASED: &str = "agent-unleased";
 
 /// How a name or a principal is known. Ordered: a later one is proven more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -45,6 +50,18 @@ pub enum Proof {
     Placed,
     /// A token verified, its binding included.
     Token,
+}
+
+impl Proof {
+    /// The proof's one word, as a record names it (`claimed:O`, D m/64029 (1)).
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Proof::Claimed => "claimed",
+            Proof::Placed => "placed",
+            Proof::Token => "token",
+        }
+    }
 }
 
 /// A lane's name: a [`label::plain_label`], never empty.
@@ -259,6 +276,12 @@ pub enum Placement {
     Instance(String),
     /// Neither: its tree reaches nothing the person started, or it is gone.
     Unplaced,
+    /// Agora's LEASED (D m/63979): its tree holds this lane's live lease, matched by pid and pid version at every hop,
+    /// and nothing more proven. The lane at [`Proof::Claimed`], never Placed (claimed-strength).
+    Leased(Name),
+    /// Agora's AGENT_UNLEASED (D m/64029): an agent harness is in its ancestry, judged by signature, and holds no live
+    /// lease. Never [`Placement::NoSession`], so never a person; unplaced.
+    AgentUnleased,
 }
 
 /// What the one seat mapping says of a verified principal.
@@ -418,7 +441,92 @@ fn own(claim: Option<Name>, placement: Placement, noted: &mut Vec<(&'static str,
             noted.push(("caller-placement-unread", why));
             claimed(claim)
         }
+        // A lease names the lane at Claimed, over a claim that names another (D m/63979 claimed-strength).
+        Placement::Leased(name) => {
+            if let Some(claim) = claim.filter(|claim| *claim != name) {
+                noted.push((CLAIM_NOT_LEASED, claim.0));
+            }
+            Some((name, Proof::Claimed))
+        }
+        Placement::AgentUnleased => {
+            noted.push((
+                AGENT_UNLEASED,
+                "an agent harness with no live lease: relaunch it from its card, or take its lane's lease".to_owned(),
+            ));
+            claimed(claim)
+        }
         Placement::Unasked | Placement::Unplaced => claimed(claim),
+    }
+}
+
+/// The SDK's named policies over a judged [`Caller`] (D m/64029 (1)): one rule each, so a policy means the same in
+/// every product. A product opts in by name, per method, and E's census lists each opt-in.
+pub mod policy {
+    use super::{Caller, Name, Proof};
+
+    /// A write outside the caller's own scope that its proof doesn't reach: the method needs a placed caller.
+    pub const NEEDS_PLACED: &str = "needs-placed";
+
+    /// A write admitted into its caller's own scope, with the proof it came with: recorded as `<proof>:<name>`
+    /// (`claimed:O`), so the record says how little it was proven.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Own<'a> {
+        pub name: &'a Name,
+        pub proof: Proof,
+    }
+
+    impl std::fmt::Display for Own<'_> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{}:{}", self.proof.as_str(), self.name.as_str())
+        }
+    }
+
+    /// Not the caller's own scope, or no name at all: this policy admits nothing, and the method's own least proof
+    /// decides. Said [`NEEDS_PLACED`] when the method refuses on it.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct NotOwn {
+        pub caller: Option<(Name, Proof)>,
+        pub scope: Name,
+    }
+
+    impl NotOwn {
+        #[must_use]
+        pub fn name(&self) -> &'static str {
+            NEEDS_PLACED
+        }
+    }
+
+    impl std::fmt::Display for NotOwn {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            let scope = self.scope.as_str();
+            match &self.caller {
+                Some((name, proof)) => write!(
+                    f,
+                    "{NEEDS_PLACED}: {scope}'s scope, and the call is {}:{}, which writes only its own: call from a \
+                     session placed as {scope}",
+                    proof.as_str(),
+                    name.as_str()
+                ),
+                None => {
+                    write!(f, "{NEEDS_PLACED}: {scope}'s scope, and the call names nobody: call from {scope}'s session")
+                }
+            }
+        }
+    }
+
+    impl std::error::Error for NotOwn {}
+
+    /// `own_scope_admits_claimed` (D m/64029 (1)): a write whose target is the caller's own scope (its book, its
+    /// cursor, its card), named `scope`, admits the caller's name at any proof, [`Proof::Claimed`] included. Any other
+    /// target, or a call that names nobody, is [`NotOwn`]: this rule never admits a write into another's scope.
+    ///
+    /// # Errors
+    /// [`NotOwn`], when the scope isn't the caller's own.
+    pub fn own_scope_admits_claimed<'a>(caller: &'a Caller, scope: &Name) -> Result<Own<'a>, NotOwn> {
+        match &caller.on_behalf.name {
+            Some((name, proof)) if name == scope => Ok(Own { name, proof: *proof }),
+            other => Err(NotOwn { caller: other.clone(), scope: scope.clone() }),
+        }
     }
 }
 
