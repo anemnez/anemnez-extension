@@ -1,6 +1,7 @@
 # CONNECTOR: what an extension that speaks to an outside service shares
 
-Status: v0.3, K, 2026-12-02; approved by D (m/65027); kernels in `crates/anemnez-connector`. v0.3 takes D's changes on 137bc4db5937 (m/65006): five musts
+Status: v0.4, K, 2026-12-02. v0.4 adds §3 token, §4 watch and §5 the host's egress client (D m/65073), for
+review before their kernels. §1–§2 approved by D (m/65027); their kernels in `crates/anemnez-connector`. v0.3 takes D's changes on 137bc4db5937 (m/65006): five musts
 [ours-is-decidable], [read-back-is-consistent], [conflict-after-unclear-reads-back], [a-call-has-a-total-bound],
 [new-holder-settles-first], and both shoulds (one Refused enum; rate relearns on a new holder). v0.2 reconciles with github-extension INIT v0.7.1 (§4, §5a, §6, §7): the intent
 append as the write's fence, nested bounds, restart from an intent with no outcome, the read-back's unrecognized
@@ -184,10 +185,80 @@ A call held by `Throttled` or `Banned` is an outcome that teaches when (rule 15)
 **Invariants:** `until` never later than `now + max_wait` at the time it was set; `Open` has no streak
 older than the last answer.
 
-## 3. Next, after these two are reviewed
+## 3. token
 
-token (Absent → Minting → Fresh(expires) → Expiring → Refreshing, one mint in flight, deadlines on Host;
-github's re-answered life floor ttl/2 − 60 s, N), watch (Idle(next) → Asking → Changed(etag) | Same | Unclear;
-ETags and cursors on the registry's chain),
+A credential's life, one machine per binding. The host does Ladon and the vendor; this decides when.
+
+- **github:** the App's JWT (Ladon's `jwt` edge, LADON §5c; ttl ≤ 600 s) exchanged for an installation token
+  (1 h). The host does both steps as one mint; the kernel sees one `Minted { expires }`.
+- **jira:** an API token from Ladon's value edge. It has no expiry of its own: `Minted { expires: None }`, Fresh
+  until the vendor rejects it.
+
+**States:** `Absent`, `Minting { deadline, attempt }`, `Fresh { expires }`, `Expiring { expires }` (past
+`refresh_at`, still usable), `Refreshing { expires, deadline }` (a new mint in flight, the old token still
+usable), `Waiting { until, attempt }` (a mint failed, on Backoff), `Refused { why }` (a mint the vendor or
+Ladon refused by name: a grant missing, a key gone; said, with its fix, never retried blind).
+
+**Events:** `Need` (a call wants a token), `Minted { expires: Option<Host> }`, `MintFailed { why, kind }` where
+`kind` is `Transient` (Backoff) or `Refused` (named, settles), `Rejected` (the vendor answered 401 to a token
+we hold: drop it and mint once more; a second rejection of a fresh mint is `Refused { why: Rejected }`), `Tick`.
+
+**Actions:** `Mint { bound }`, `Drop` (forget the token's bytes; the host zeroes them).
+
+**Asked:** `usable(now) -> Option<expires>`: Fresh, Expiring or Refreshing with at least `min_life` left, else
+none, so a call never leaves with a token that dies on the wire.
+
+**Bounds.** `refresh_at = expires − lead`. Ladon may answer a mint again from its cache with a life as short as
+`ttl/2 − 60 s` (N): with `lead` at or past that floor, a re-answered token would be Expiring on arrival and the
+machine would mint in a loop. So a policy is refused at build unless `lead + min_life < ttl/2 − 60 s`. The
+installation token is minted from a JWT used at once, so the floor binds the JWT's re-answer, not the hour.
+
+**Invariants (`check()`):** at most one mint in flight; `usable` never answers with less than `min_life`
+left; every deadline is on Host; a `Refused` mint is never retried without a new `Need` after the cause is
+fixed (the host clears it on a config or grant change).
+
+## 4. watch
+
+One subscription (binding, repo or project), polled with conditional requests by the registry's holder
+alone (INIT §5, jira INIT §7). Agents never poll; the watch does, once, on their behalf.
+
+**States:** `Idle { next }`, `Asking { deadline }`, `Recording { etag }` (new facts being appended to the
+registry's chain), `Stopped { why }`.
+
+**Events:** `Tick`, `Gate(Gate)` (the rate machine's answer before asking), `Answered { etag, poll_interval,
+changed }` (a 304 is `changed: false` and costs GitHub's budget nothing), `Failed { why }`, `Gone { why }` (the
+repo or project no longer answers to this binding: a 404 or 403 that isn't a limit), `Recorded`,
+`RecordRefused { why }` (the chain refused the append: deposed).
+
+**Actions:** `Ask { etag, bound }`, `AppendFacts { etag }` (the host appends the facts it read and the new
+ETag and cursor in one record; durable first, then said once, rules 5 and 8: the events log is the chain).
+
+**Transitions:** `Idle` at `next`: the rate gate's `Wait` moves `next`; `Go` → `Asking`. `Answered(changed)` →
+`Recording`; `Recorded` → `Idle { next: now + max(period, poll_interval) }`. `Answered(same)` → `Idle` the same
+way. `Failed` or the deadline → `Idle` on Backoff (never `Stopped`: an outage is not a fact). `Gone` and
+`RecordRefused` → `Stopped`, said by name with the fix.
+
+**A new holder** reads the last ETag and cursor from the chain and starts `Idle { next: now }`: no fact said
+twice (the cursor), none missed (the ETag only skips what the last holder recorded).
+
+**Admission** (a pure function beside the machine): a watch is admitted only while the installation's worst
+case, `3600 / period × (repos + 2 × watched open PRs)` asks an hour with every ask a 200, stays under half the
+rate machine's `live_limit()`. Past it, `Watch` is refused with the budget, the cost and the fix: a longer
+period or fewer PRs. With no live limit known yet, the first ask is made and admission decided on its answer.
+
+## 5. The host's egress client (anemnez-connector-host; D m/65073)
+
+`[[egress]]` (EXTENSION_FORM §2: exact lowercase host, port defaulting to 443, a `why`) is a signed
+declaration, enforced in this one client, not an OS sandbox. So this client is the one door:
+- **[no-redirect-off-list]:** a redirect is followed only to a listed host and port; any other is refused by
+  name, never followed and then checked.
+- **[tls-is-the-host]:** it connects to the listed name with TLS verified against that name (no IP literal,
+  verification never off), and ignores `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` unless a listed proxy
+  entry exists.
+- **[one-client]:** a standards row (E) flags any outbound HTTP client crate (reqwest, a hyper client, ureq) in a
+  connector product outside anemnez-connector-host.
+
+## 6. Next
+
 id map (opaque id ↔ vendor key, on the replicated log, org-bound by type), bindings (`accounts.toml`,
 `schema = 1`), decide (caller, grant, binding, policy, method → Allow | Refuse(named)).
