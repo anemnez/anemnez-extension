@@ -275,8 +275,13 @@ private func reply(state: Anemnez_Extension_V1_State, parts: [Anemnez_Extension_
         try #require(bound == 0 && listen(listener, 8) == 0, "listening on \(path)")
         // The client's connections run in a task of their own, cancelled when the row ends: that closes them at once,
         // where a graceful shutdown would wait for ever on the call the silent socket never answers.
+        // An authority of its own (standards swift/unix-dial-authority; K m/34218): without one, grpc-swift sends the
+        // socket's path as HTTP/2's :authority, and a peer that checks it resets the stream (PROTOCOL_ERROR).
         let client = GRPCClient(
-            transport: try .http2NIOPosix(target: .unixDomainSocket(path: path), transportSecurity: .plaintext)
+            transport: try .http2NIOPosix(
+                target: .unixDomainSocket(path: path, authority: "localhost"),
+                transportSecurity: .plaintext
+            )
         )
         let connections = Task { try? await client.runConnections() }
         defer { connections.cancel() }
