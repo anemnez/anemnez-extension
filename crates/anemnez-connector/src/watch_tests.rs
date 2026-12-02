@@ -81,8 +81,8 @@ fn a_change_is_recorded_before_the_next_ask() {
 fn an_append_that_times_out_and_landed_is_said_once() {
     let mut w = asking();
     w.step(go(1), Event::Answered { changed: true, poll_interval: None });
-    assert_eq!(w.step(go(11), Event::Tick), vec![Action::ReadChainTail { record: 1, bound: SEC * 10 }]);
-    assert_eq!(w.step(go(12), Event::ChainRead(Chain::Ours)), vec![], "never appended again");
+    assert_eq!(w.step(go(11), Event::Tick), vec![Action::ReadChainTail { record: 1, read: 1, bound: SEC * 10 }]);
+    assert_eq!(w.step(go(12), Event::ChainRead { read: 1, found: Chain::Ours }), vec![], "never appended again");
     assert_eq!(w.recorded(), 1);
     w.step(go(72), Event::Tick);
     assert_eq!(w.step(go(73), Event::Answered { changed: true, poll_interval: None }), vec![append(2)]);
@@ -93,7 +93,11 @@ fn an_unanswered_append_found_absent_appends_the_same_record_never_asks_again() 
     let mut w = asking();
     w.step(go(1), Event::Answered { changed: true, poll_interval: None });
     w.step(go(2), Event::AppendUnclear);
-    assert_eq!(w.step(go(3), Event::ChainRead(Chain::Absent)), vec![append(1)], "the same id, no Ask");
+    assert_eq!(
+        w.step(go(3), Event::ChainRead { read: 1, found: Chain::Absent }),
+        vec![append(1)],
+        "the same id, no Ask"
+    );
 }
 
 #[test]
@@ -101,7 +105,8 @@ fn another_holders_record_stops_the_watch_by_name() {
     let mut w = asking();
     w.step(go(1), Event::Answered { changed: true, poll_interval: None });
     w.step(go(2), Event::AppendUnclear);
-    let actions = w.step(go(3), Event::ChainRead(Chain::Theirs { named: "term 9 on studio".into() }));
+    let actions =
+        w.step(go(3), Event::ChainRead { read: 1, found: Chain::Theirs { named: "term 9 on studio".into() } });
     assert!(matches!(&actions[..], [Action::Say(Said::Stopped { .. })]), "{actions:?}");
     assert!(matches!(w.state(), State::Stopped { .. }));
 }
@@ -111,9 +116,23 @@ fn an_unclear_chain_read_reads_again_on_backoff() {
     let mut w = asking();
     w.step(go(1), Event::Answered { changed: true, poll_interval: None });
     w.step(go(2), Event::AppendUnclear);
-    assert_eq!(w.step(go(3), Event::ChainRead(Chain::Unclear)), vec![]);
+    assert_eq!(w.step(go(3), Event::ChainRead { read: 1, found: Chain::Unclear }), vec![]);
     assert_eq!(w.state(), &State::Settling { record: 1, deadline: h(8), reading: false });
-    assert_eq!(w.step(go(8), Event::Tick), vec![Action::ReadChainTail { record: 1, bound: SEC * 10 }]);
+    assert_eq!(w.step(go(8), Event::Tick), vec![Action::ReadChainTail { record: 1, read: 2, bound: SEC * 10 }]);
+}
+
+/// D's [read-keyed] (m/65339): an answer to an earlier chain read, arriving during a later one, is dropped.
+#[test]
+fn a_stale_chain_read_never_appends_again() {
+    let mut w = asking();
+    w.step(go(1), Event::Answered { changed: true, poll_interval: None });
+    w.step(go(2), Event::AppendUnclear);
+    w.step(go(3), Event::ChainRead { read: 1, found: Chain::Absent });
+    let reread = w.step(go(4), Event::AppendUnclear);
+    assert_eq!(reread, vec![Action::ReadChainTail { record: 1, read: 2, bound: SEC * 10 }]);
+    assert_eq!(w.step(go(5), Event::ChainRead { read: 1, found: Chain::Absent }), vec![], "read 1's answer, late");
+    assert_eq!(w.step(go(6), Event::ChainRead { read: 2, found: Chain::Ours }), vec![]);
+    assert_eq!(w.recorded(), 1);
 }
 
 #[test]
@@ -157,9 +176,10 @@ fn every_order_of_events_keeps_the_invariants_and_never_appends_a_recorded_recor
         Event::Failed { why: "503".into() },
         Event::Recorded,
         Event::AppendUnclear,
-        Event::ChainRead(Chain::Ours),
-        Event::ChainRead(Chain::Absent),
-        Event::ChainRead(Chain::Unclear),
+        Event::ChainRead { read: 1, found: Chain::Ours },
+        Event::ChainRead { read: 1, found: Chain::Absent },
+        Event::ChainRead { read: 2, found: Chain::Absent },
+        Event::ChainRead { read: 2, found: Chain::Unclear },
     ];
     fn walk(w: &Watch, now: u64, depth: u32, events: &[Event]) {
         if depth == 0 {
