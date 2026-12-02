@@ -150,6 +150,34 @@ fn a_reappend_refused_by_our_own_late_record_lands() {
     assert!(matches!(w.state(), State::Idle { .. }), "never Stopped: {:?}", w.state());
 }
 
+/// D's [refused-then-absent-waits] (m/65454): a chain that refuses every append while every read says Absent is
+/// re-appended on Backoff, never back to back, and said once.
+#[test]
+fn a_chain_refusing_every_append_is_backed_off_and_said_once() {
+    let mut w = asking();
+    w.step(go(1), Event::Answered { changed: true, poll_interval: None });
+    let mut t = 2;
+    let mut appends = Vec::new();
+    let mut said = 0;
+    for round in 0..6_u64 {
+        w.step(go(t), Event::RecordRefused { why: "fence".into() });
+        let actions = w.step(go(t), Event::ChainRead { read: round + 1, found: Chain::Absent });
+        assert!(
+            !actions.iter().any(|a| matches!(a, Action::AppendFacts { .. })),
+            "never re-appended at once after a refusal: {actions:?}"
+        );
+        said += actions.iter().filter(|a| matches!(a, Action::Say(Said::Failing { .. }))).count();
+        let next = w.deadline().expect("a wait");
+        assert!(next > h(t), "spaced by Backoff");
+        t = next.saturating_since(h(0)).as_secs();
+        appends.extend(w.step(go(t), Event::Tick));
+    }
+    assert_eq!(appends.len(), 6, "one append per round: {appends:?}");
+    assert_eq!(said, 1, "said once");
+    let back = w.step(go(t + 1), Event::Recorded);
+    assert_eq!(back, vec![Action::Say(Said::Answering)], "and once more when it lands");
+}
+
 #[test]
 fn a_refused_append_is_deposed() {
     let mut w = asking();
@@ -192,6 +220,7 @@ fn every_order_of_events_keeps_the_invariants_and_never_appends_a_recorded_recor
         Event::Failed { why: "503".into() },
         Event::Recorded,
         Event::AppendUnclear,
+        Event::RecordRefused { why: "fence".into() },
         Event::ChainRead { read: 1, found: Chain::Ours },
         Event::ChainRead { read: 1, found: Chain::Absent },
         Event::ChainRead { read: 2, found: Chain::Absent },

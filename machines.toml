@@ -47,7 +47,7 @@ proofs = ["crates/anemnez-connector/src/token_tests.rs"]
 [[machine]]
 name = "watch"
 kernel = "crates/anemnez-connector/src/watch.rs"
-states = ["Idle", "Asking", "Recording", "Settling", "Stopped"]
+states = ["Idle", "Asking", "Recording", "Settling", "Backing", "Stopped"]
 events = ["Tick", "Answered", "Failed", "Gone", "Recorded", "RecordRefused", "AppendUnclear", "ChainRead"]
 claims = [
   "docs/specs/CONNECTOR.md#append-unclear-reads-the-chain",
