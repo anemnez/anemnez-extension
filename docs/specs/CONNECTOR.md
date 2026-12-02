@@ -1,6 +1,8 @@
 # CONNECTOR: what an extension that speaks to an outside service shares
 
-Status: v0.2, K, 2026-12-02. v0.2 reconciles with github-extension INIT v0.7.1 (§4, §5a, §6, §7): the intent
+Status: v0.3, K, 2026-12-02. v0.3 takes D's changes on 137bc4db5937 (m/65006): five musts
+[ours-is-decidable], [read-back-is-consistent], [conflict-after-unclear-reads-back], [a-call-has-a-total-bound],
+[new-holder-settles-first], and both shoulds (one Refused enum; rate relearns on a new holder). v0.2 reconciles with github-extension INIT v0.7.1 (§4, §5a, §6, §7): the intent
 append as the write's fence, nested bounds, restart from an intent with no outcome, the read-back's unrecognized
 case, rate's Banned state and live limit. v0.1: the call and rate machines. Machines first, for review before code
 (MACHINES.md; house rule 1).
@@ -33,8 +35,23 @@ being compared across two kinds.
 
 One outbound request, from built to settled. One machine per request; the adapter runs many.
 
-**Input, at build:** `Request { kind: Read | Write, idempotency_key: Option<String>, policy }`, where
-`policy` holds `bound`, `attempts`, `margin`, `min_bound` and the method's `bound_secs`. Bounds are nested
+**Input, at build:** `Request { kind: Read | Write(WriteKind), idempotency_key: Option<String>, policy, total_until }`,
+where `policy` holds `bound`, `attempts`, `margin`, `min_bound` and the method's `bound_secs`, and
+`total_until` (Host) is the whole bound the caller gave the call (D's [a-call-has-a-total-bound]). Past it,
+whatever the state, the call settles `Refused(PastBound { last })`: a vendor that throttles forever, each wait
+under `max_wait`, can't loop without end.
+
+**A write kind declares how it settles** (D's [ours-is-decidable], [read-back-is-consistent]):
+`WriteKind { marker: Marker, read_back: ReadBack }`.
+- `Marker`: something of ours carried in the written value: the call id in a hidden field, a label, a body
+  trailer (github's `<!-- anemnez-call: <id> -->`, INIT §4), or the chain's own record of the act (a repo's
+  creation). An idempotency key alone settles nothing: GitHub's REST and Jira's mostly honour none, and two
+  writes of the same text can't be told apart. The read-back matches the marker, never the text.
+- `ReadBack`: `Consistent` (a GET by id or by key, never search), `Lagging { settle }` (only a lagging read
+  exists: `Absent` counts only once `settle` has passed since the write's last send; earlier, it is read
+  again), or `None`.
+- A kind with `Marker::None` or `ReadBack::None` is not read-backable: an `Unclear` on it settles
+  `Refused(Unsettleable)`, said by name, never retried blind. Bounds are nested
 (rule 4; INIT §6): `policy.bound < bound_secs < Agora's call timeout`, refused at build otherwise, so the
 kernel can never outlast the call that asked for it. The holder covers writes only (D's must): a Read never
 asks for a fence and writes no intent.
@@ -46,8 +63,11 @@ asks for a fence and writes no intent.
 2. the holder's **leading-until** on Host covers the request's whole bound.
 The first stops a deposed holder; the second stops a holder whose lease runs out mid-flight.
 
-**Restart.** An intent on the chain with no outcome is rebuilt as `Unclear` (INIT §7), and settles by
-read-back exactly as a timeout does. A landed act is never left unrecorded.
+**Restart and a new holder** (D's [new-holder-settles-first]). An intent on the chain with no outcome is
+rebuilt as `Unclear` (INIT §7), by the same process after a crash and by a new holder after the lease moves,
+and settles by read-back before anything resends it. A fence by time stops our process from sending late; it
+can't stop a request already on the wire from landing after the term ends, so only the read-back may say it
+didn't. A landed act is never left unrecorded.
 
 **States**
 - `Built { attempt }`: not yet sent.
@@ -82,23 +102,35 @@ read-back exactly as a timeout does. A landed act is never left unrecorded.
   `FenceTooShort` if `fence − now − margin < policy.min_bound`; otherwise `Sent` with
   `bound = min(policy.bound, fence − now − margin)`. The call never outlives the fence (D's must,
   as Herald m/63902, m/63912), and the same check runs again before each retry and each read-back.
-- `Sent` + `Answered(Ok)` → `Done`. `ClientError` → `Refused(Vendor(code))`, said, never retried.
+- `Sent` + `Answered(Ok)` → `Done`. `ClientError` on a first attempt → `Refused(Vendor(code))`, said, never
+  retried. `ClientError` on a Write's retry that follows an `Unclear` (a 409, a 422 "already exists") may be
+  our own earlier write: → `Unclear`, settled by read-back, never `Refused(Vendor)` (D's
+  [conflict-after-unclear-reads-back]).
   `Throttled` → `Waiting` until the rate machine's `until` (§2), not counted as an attempt's failure.
   `ServerError` on a Read → `Waiting` on Backoff; on a Write → `Unclear` (a 502 may have landed).
 - `Sent` + `NotSent` → `Waiting` on Backoff (attempt + 1). `Sent` + `Lost` or the deadline on a Write
   → `Unclear`; on a Read → `Waiting` on Backoff (a read has nothing to land).
 - `Unclear` → `Reading` (`SendReadBack`), fenced as a send is. `ReadBack(Ours)` → `Done`;
-  `Absent` → `Waiting` then retry, with the same idempotency key; `Theirs` → `Refused(Lost { named })`;
+  `Absent` → `Waiting` then retry, with the same idempotency key (on `Lagging`, only past the settle window); `Theirs` → `Refused(Lost { named })`;
   `Unrecognized` → `Refused(UnclearNamed { named })`;
   `Unclear` or the read's deadline → stays `Unclear`, read again on Backoff.
 - Any retry past `policy.attempts` → `Refused(GaveUp { last })`, naming the last state.
+- `Tick` at or past `total_until`, in any unsettled state → `Refused(PastBound { last })`. A Write past its
+  bound while `Sent` or `Unclear` keeps its intent unanswered on the chain, for the next settle.
 
-**Deadline:** `Waiting.until`, `Sent.deadline`, `Reading.deadline`, or the next read-back's time.
+**One enum for why** (D's should): `Refused` is `Deposed`, `NotLeading`, `FenceTooShort`, `Vendor(code)`,
+`Lost { named }`, `UnclearNamed { named }`, `Unsettleable`, `GaveUp { last }`, `PastBound { last }`. It is
+`#[non_exhaustive]` for the crate's readers and matched with no `_` arm inside it; each says its cause and its
+fix (rule 15).
+
+**Deadline:** the earliest of `Waiting.until`, `Sent.deadline`, `Reading.deadline` or the next read-back's
+time, and `total_until`.
 
 **Invariants (`check()`):** no Write is `Sent` without its intent appended first; no `Sent` or `Reading`
 Write without a fence that covers its deadline;
-attempt never exceeds `policy.attempts`; a Write only reaches `Done` from an `Ok` answer or a read-back
-of `Ours`; a Read never enters `Unclear` or `Reading`; settled states take no event.
+attempt never exceeds `policy.attempts`; no deadline is later than `total_until`; a Write only reaches
+`Done` from an `Ok` answer or a read-back of `Ours`; a not-read-backable Write never resends after `Unclear`;
+a `Lagging` Write never resends on `Absent` inside its settle window; a Read never enters `Unclear` or `Reading`; settled states take no event.
 
 ## 2. rate
 
@@ -123,6 +155,9 @@ secondary limit's 403 is `limited`. Jira Cloud: 429 with `Retry-After`). `Tick {
 - Every wait is capped at `policy.max_wait`; a vendor asking longer is said as `Throttled { why: Capped }`,
   so a bad header never parks the connector for a day.
 - `Tick` at or past `until` → `Open`. Any answer not `secondary` resets the streak.
+- **A new holder starts `Open`** with no remaining or live limit known, and relearns from the first answer's
+  headers (D's should). The budget is the installation's, so the first answer says what another holder
+  already spent.
 - **The live limit** (`x-ratelimit-limit`) is kept from the last answer and asked as `live_limit()`, never a
   constant: the watch kernel admits a subscription only while its worst case stays under half of it (INIT §5).
 
