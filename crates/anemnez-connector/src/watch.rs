@@ -200,8 +200,10 @@ impl Watch {
             }
             (State::Asking { .. }, Event::Gone { why }) => self.stop(&mut actions, why),
             (State::Recording { record, .. }, Event::Recorded) => self.landed(now, record),
-            (State::Recording { .. } | State::Settling { .. }, Event::RecordRefused { why }) => {
-                self.stop(&mut actions, format!("deposed: the chain refused the append ({why})"));
+            (State::Recording { record, .. }, Event::RecordRefused { .. }) => {
+                // A refused conditional append is read by value (rule 5; M's must, m/65402): it may be our own record,
+                // landed late, at that position. Only another holder's record there is deposed.
+                self.read_chain(&mut actions, now, record);
             }
             (State::Recording { record, .. }, Event::AppendUnclear) => self.read_chain(&mut actions, now, record),
             (State::Recording { record, deadline }, Event::Tick) if now >= deadline => {

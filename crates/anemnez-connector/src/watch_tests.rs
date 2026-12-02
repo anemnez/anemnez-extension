@@ -135,12 +135,28 @@ fn a_stale_chain_read_never_appends_again() {
     assert_eq!(w.recorded(), 1);
 }
 
+/// M's [refused-append-is-read] (m/65402, rule 5): a re-append refused by our own late-landing record is read by
+/// value, and lands; it never stops as deposed.
+#[test]
+fn a_reappend_refused_by_our_own_late_record_lands() {
+    let mut w = asking();
+    w.step(go(1), Event::Answered { changed: true, poll_interval: None });
+    w.step(go(2), Event::AppendUnclear);
+    w.step(go(3), Event::ChainRead { read: 1, found: Chain::Absent });
+    let read = w.step(go(4), Event::RecordRefused { why: "position 1 taken".into() });
+    assert_eq!(read, vec![Action::ReadChainTail { record: 1, read: 2, bound: SEC * 10 }]);
+    w.step(go(5), Event::ChainRead { read: 2, found: Chain::Ours });
+    assert_eq!(w.recorded(), 1);
+    assert!(matches!(w.state(), State::Idle { .. }), "never Stopped: {:?}", w.state());
+}
+
 #[test]
 fn a_refused_append_is_deposed() {
     let mut w = asking();
     w.step(go(1), Event::Answered { changed: true, poll_interval: None });
     w.step(go(2), Event::RecordRefused { why: "term 8 is behind 9".into() });
-    assert!(matches!(w.state(), State::Stopped { .. }));
+    w.step(go(3), Event::ChainRead { read: 1, found: Chain::Theirs { named: "term 9".into() } });
+    assert!(matches!(w.state(), State::Stopped { .. }), "deposed only on another's record, read by value");
 }
 
 #[test]

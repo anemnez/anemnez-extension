@@ -400,3 +400,5 @@ spoken_for("append-unclear-reads-the-chain (absent: the same record)", "watch::t
 spoken_for("append-unclear-reads-the-chain (a stale read dropped)", "watch::tests::a_stale_chain_read_never_appends_again")
 spoken_for("append-unclear-reads-the-chain (every order)", "watch::tests::every_order_of_events_keeps_the_invariants_and_never_appends_a_recorded_record")
 spoken_for("an-outage-is-said-never-stopped", "watch::tests::an_outage_is_never_stopped_and_is_said_once_after_said_after")
+spoken_for("a-reanswered-token-never-loops (a short refresh promises no dead bytes)", "token::tests::a_refresh_answered_short_never_promises_past_the_new_tokens_expiry")
+spoken_for("append-unclear-reads-the-chain (a refused re-append is read)", "watch::tests::a_reappend_refused_by_our_own_late_record_lands")

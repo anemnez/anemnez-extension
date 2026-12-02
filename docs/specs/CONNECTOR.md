@@ -208,7 +208,10 @@ Ladon refused by name: a grant missing, a key gone; said, with its fix, never re
 
 **Events:** `Need` (a call wants a token), `Minted { expires: Option<Host> }`, `MintFailed { why, kind }` where
 `kind` is `Transient` (Backoff) or `Refused` (named, settles), `Rejected` (the vendor answered 401 to a token
-we hold: drop it and mint once more; a second rejection of a fresh mint is `Refused { why: Rejected }`), `Tick`.
+we hold: drop it and mint once more; a second rejection of a fresh mint is `Refused { why: Rejected }`), `Used`
+(a call with the token answered without a rejection: the re-mint proved good, so a later rejection mints once
+more; M m/65402), `Tick`. A refresh's new token replaces the held one whatever its expiry: the host holds its
+bytes, so `usable` never promises past it (M m/65402).
 
 **Actions:** `Mint { bound }`, `Drop` (forget the token's bytes; the host zeroes them).
 
@@ -239,7 +242,7 @@ is read to learn whether it landed), `Stopped { why }`.
 **Events:** `Tick`, `Gate(Gate)` (the rate machine's answer before asking), `Answered { etag, poll_interval,
 changed }` (a 304 is `changed: false` and costs GitHub's budget nothing), `Failed { why }`, `Gone { why }` (the
 repo or project no longer answers to this binding: a 404 or 403 that isn't a limit), `Recorded`,
-`RecordRefused { why }` (the chain refused the append: deposed), `AppendUnclear` (the append went out and wasn't
+`RecordRefused { why }` (the chain refused the conditional append at that position), `AppendUnclear` (the append went out and wasn't
 answered: a timeout, a lost connection), `ChainRead { found }` (the chain's tail read by value for the record's
 id: `Ours`, `Absent` or `Theirs`, another holder's record at that position).
 
@@ -249,7 +252,8 @@ ETag and cursor in one record; durable first, then said once, rules 5 and 8: the
 **Transitions:** `Idle` at `next`: the rate gate's `Wait` moves `next`; `Go` → `Asking`. `Answered(changed)` →
 `Recording`; `Recorded` → `Idle { next: now + max(period, poll_interval) }`. `Answered(same)` → `Idle` the same
 way. `Failed` or the deadline → `Idle` on Backoff (never `Stopped`: an outage is not a fact). `Gone` and
-`RecordRefused` → `Stopped`, said by name with the fix.
+`RecordRefused` reads the chain as `AppendUnclear` does (rule 5; M m/65402): our own record, landed late at
+that position, is `Ours`; only another holder's is `Theirs`, `Stopped(Deposed)`, said by name with the fix.
 `AppendUnclear` → `Settling` (D's [append-unclear-reads-the-chain], rule 5): read the chain's tail for this
 record's id. Each read is numbered, and an answer to any read but the latest is dropped (D's [read-keyed]), so a
 late Absent never appends a third time. `Ours` → as `Recorded`; `Absent` → append again, the same record with the same id; `Theirs` →
