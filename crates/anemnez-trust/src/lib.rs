@@ -17,8 +17,20 @@ pub const ANEMNEZ_TEAM: &str = "P9DJA3JCKP";
 /// # Errors
 /// [`IDENTIFIER_NOT_PLAIN`], naming an identifier or team that isn't plain, never spliced in.
 pub fn app_requirement(identifier: &str, team: &str) -> Result<String, String> {
-    let (identifier, team) = (plain(identifier)?, plain(team)?);
-    Ok(format!(r#"identifier "{identifier}" and anchor apple generic and certificate leaf[subject.OU] = "{team}""#))
+    let identifier = plain(identifier)?;
+    Ok(format!(r#"identifier "{identifier}" and {}"#, team_requirement(team)?))
+}
+
+/// The requirement any house build meets, whatever it is (D m/64316): anchored at Apple, the leaf's OU `team`, and
+/// nothing else: no identifier, and no intermediate marker, since the OU is Apple-issued and the team's alone under the
+/// Apple anchor, and a marker would tie it to one signing chain (D m/63968). The only writer of the team's clause:
+/// "is this a house peer" checks read it, and [`app_requirement`] is an identifier before it.
+///
+/// # Errors
+/// [`IDENTIFIER_NOT_PLAIN`], naming a team that isn't plain, never spliced in.
+pub fn team_requirement(team: &str) -> Result<String, String> {
+    let team = plain(team)?;
+    Ok(format!(r#"anchor apple generic and certificate leaf[subject.OU] = "{team}""#))
 }
 
 /// The prefix of every house signing identifier, bundle identifier and launchd label: `ai.anemnez.<product>` (J m/35366).
@@ -68,7 +80,10 @@ pub fn plain(value: &str) -> Result<&str, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ANEMNEZ_TEAM, IDENTIFIER_NOT_PLAIN, IDENTIFIER_PREFIX, app_requirement, daemon_info_plist, plain};
+    use super::{
+        ANEMNEZ_TEAM, IDENTIFIER_NOT_PLAIN, IDENTIFIER_PREFIX, app_requirement, daemon_info_plist, plain,
+        team_requirement,
+    };
 
     /// `text` compiled by `csreq`, as fabric compares an app's designated requirement. std only: this crate takes no
     /// dependency, dev ones included.
@@ -106,6 +121,22 @@ mod tests {
         );
         assert_eq!(ours, compiled(&identifier_first));
         assert_ne!(ours, compiled(&anchor_first), "clause order must count once compiled, or this row proves nothing");
+    }
+
+    /// D m/64316: "any house build" is the team's clause alone, anchored at Apple, the leaf's OU, with no identifier and
+    /// no intermediate marker (D m/63968), and an app's requirement is its identifier before that same clause, so the
+    /// two never disagree on what the team is. A team that isn't plain is refused by name.
+    #[test]
+    fn any_house_build_is_the_teams_clause_and_an_app_is_its_identifier_before_it() {
+        let team = team_requirement(ANEMNEZ_TEAM).expect("plain");
+        assert_eq!(team, format!(r#"anchor apple generic and certificate leaf[subject.OU] = "{ANEMNEZ_TEAM}""#));
+        let app = app_requirement("ai.anemnez.ergon", ANEMNEZ_TEAM).expect("plain");
+        assert_eq!(app, format!(r#"identifier "ai.anemnez.ergon" and {team}"#));
+        assert!(!team.contains("identifier") && !team.contains("1.2.840.113635"), "no identifier, no marker: {team}");
+        for bad in ["", r#"P9" or anchor apple"#, "a b"] {
+            let refused = team_requirement(bad);
+            assert!(refused.as_ref().is_err_and(|why| why.starts_with(IDENTIFIER_NOT_PLAIN)), "{bad:?}: {refused:?}");
+        }
     }
 
     /// J m/29701: an identifier or team that could widen its requirement is refused by name, never spliced in.
