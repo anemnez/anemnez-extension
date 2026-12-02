@@ -319,7 +319,12 @@ impl Reads {
         Reads(Arc::new(reads))
     }
 
-    pub(crate) fn reads(&self, path: &str) -> bool {
+    /// Whether a call to `path` is a read: one of the descriptor's `read` methods, or a contract face that reads (the
+    /// log's Watch and Events, the cursor's Next, Describe). The one read set (rule 2): the plane admits a carried call
+    /// by it, and the SDK's drain layer checks a path a product names as served through a drain against it (D m/64752
+    /// reads-are-reads), so a write can never be named a read.
+    #[must_use]
+    pub fn reads(&self, path: &str) -> bool {
         self.0.contains(path)
             || path == WATCH_METHOD
             || path == EVENTS_METHOD
