@@ -162,7 +162,11 @@ pub struct At {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Append the intent record to the registry's chain under the holder's term, as a fenced append.
-    AppendIntent,
+    /// `supersedes`: this call was recovered, so the record names the unanswered intent it replaces, and one
+    /// outcome closes both (D's should, m/65112): a later recovery never settles the old one again.
+    AppendIntent {
+        supersedes: bool,
+    },
     Send {
         bound: Duration,
         idempotency_key: Option<String>,
@@ -259,6 +263,7 @@ pub enum State {
     },
     Reading {
         deadline: Host,
+        fence: Option<Host>,
     },
     Settled(Settled),
 }
@@ -281,6 +286,18 @@ pub struct Call {
     resends_after_unclear: u32,
     /// The earliest a lagging read's Absent may lead to a resend.
     resend_floor: Option<Host>,
+    /// Built by `recover`: its first intent supersedes the unanswered one.
+    recovered: bool,
+}
+
+/// Where a recovered intent's send was stamped (D's [recovered-sent-at-is-not-another-hosts-host]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stamped {
+    /// On this host, in this boot: its Host reading compares with ours.
+    Here(Host),
+    /// On another host, or in another boot: its Host reading means nothing here (rule 3), so the settle window
+    /// starts at the recovering holder's now.
+    Elsewhere,
 }
 
 impl Call {
@@ -300,13 +317,14 @@ impl Call {
             last_sent: None,
             resends_after_unclear: 0,
             resend_floor: None,
+            recovered: false,
         })
     }
 
     /// A Write whose intent is on the chain with no outcome: after a crash, or under a new holder (D's
     /// [new-holder-settles-first]). It starts `Unclear` and settles by read-back before anything resends,
     /// under this holder's own intent.
-    pub fn recover(request: Request, agora_timeout: Duration, sent_at: Host) -> Result<Call, BuildError> {
+    pub fn recover(request: Request, agora_timeout: Duration, now: Host, stamped: Stamped) -> Result<Call, BuildError> {
         if let Kind::Read = request.kind {
             return Err(BuildError::NotAWrite);
         }
@@ -314,7 +332,11 @@ impl Call {
         call.sends = 1;
         call.maybe_landed = true;
         call.after_unclear = true;
-        call.last_sent = Some(sent_at);
+        call.recovered = true;
+        call.last_sent = Some(match stamped {
+            Stamped::Here(sent_at) => sent_at,
+            Stamped::Elsewhere => now,
+        });
         call.state = State::Unclear { why: "an intent with no outcome".into() };
         Ok(call)
     }
@@ -327,7 +349,7 @@ impl Call {
     pub fn deadline(&self) -> Option<Host> {
         let own = match &self.state {
             State::Waiting { until, .. } => Some(*until),
-            State::Sent { deadline, .. } | State::Reading { deadline } => Some(*deadline),
+            State::Sent { deadline, .. } | State::Reading { deadline, .. } => Some(*deadline),
             State::Built | State::Intending { .. } | State::Unclear { .. } => None,
             State::Settled(_) => return None,
         };
@@ -378,7 +400,7 @@ impl Call {
                 self.unanswered(&mut actions, at, "no answer within the bound".into());
             }
             (State::Reading { .. }, Event::ReadBack(found)) => self.found(&mut actions, at, found),
-            (State::Reading { deadline }, Event::Tick) if at.now >= deadline => {
+            (State::Reading { deadline, .. }, Event::Tick) if at.now >= deadline => {
                 self.found(&mut actions, at, Found::Unclear);
             }
             (State::Waiting { until, then }, Event::Tick) if at.now >= until => match then {
@@ -414,7 +436,7 @@ impl Call {
     fn go_send(&mut self, actions: &mut Vec<Action>, at: At) {
         if self.write_kind().is_some() && !self.intent {
             self.state = State::Intending { then: Next::Send };
-            actions.push(Action::AppendIntent);
+            actions.push(Action::AppendIntent { supersedes: self.recovered });
             return;
         }
         if let Some(floor) = self.resend_floor
@@ -443,8 +465,8 @@ impl Call {
                 return;
             }
         }
-        let Some((bound, _)) = self.bound(actions, at) else { return };
-        self.state = State::Reading { deadline: at.now.plus(bound) };
+        let Some((bound, fence)) = self.bound(actions, at) else { return };
+        self.state = State::Reading { deadline: at.now.plus(bound), fence };
         actions.push(Action::SendReadBack { bound });
     }
 
@@ -595,6 +617,10 @@ impl Call {
             (Kind::Read, State::Unclear { .. } | State::Reading { .. } | State::Intending { .. }) => {
                 return Err(format!("a Read in {:?}", self.state));
             }
+            (Kind::Write(_), State::Reading { deadline, fence }) => match fence {
+                Some(fence) if deadline <= fence => {}
+                Some(_) | None => return Err(format!("a Write's read-back past its fence {fence:?}")),
+            },
             (Kind::Write(_), State::Sent { deadline, fence }) => {
                 if !self.intent {
                     return Err("a Write sent with no intent appended".into());

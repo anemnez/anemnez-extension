@@ -381,6 +381,8 @@ spoken_for("read-back-is-consistent", "call::tests::absent_on_a_lagging_read_wai
 spoken_for("conflict-after-unclear-reads-back", "call::tests::a_conflict_after_unclear_reads_back_not_refused")
 spoken_for("a-call-has-a-total-bound", "call::tests::a_call_throttled_forever_ends_past_its_whole_bound")
 spoken_for("new-holder-settles-first", "call::tests::a_new_holder_reads_back_before_it_resends_under_its_own_intent")
+spoken_for("new-holder-settles-first (a stamp from another host)", "call::tests::a_recovered_lagging_intent_from_another_host_waits_from_now")
+spoken_for("a-write-never-outlives-its-fence (read-back)", "call::tests::a_read_back_never_outlives_its_fence")
 spoken_for("new-holder-settles-first (unanswered intent kept)", "call::tests::a_write_that_may_have_landed_leaves_its_intent_unanswered")
 spoken_for("the-call-machine-keeps-its-invariants", "call::tests::every_order_of_events_keeps_the_invariants")
 spoken_for("a-rate-wait-is-capped", "rate::tests::a_wait_past_max_wait_is_capped_and_said")

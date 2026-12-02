@@ -43,7 +43,7 @@ const LEAD: Option<u64> = Some(1000);
 /// A Write started, its intent appended, and sent at t=0.
 fn sent_write(kind: Kind) -> Call {
     let mut c = call(kind);
-    assert_eq!(c.step(at(0, LEAD), Event::Start), vec![Action::AppendIntent]);
+    assert_eq!(c.step(at(0, LEAD), Event::Start), vec![Action::AppendIntent { supersedes: false }]);
     let actions = c.step(at(0, LEAD), Event::IntentAppended);
     assert_eq!(actions, vec![Action::Send { bound: SEC * 10, idempotency_key: Some("call-1".into()) }]);
     c
@@ -101,7 +101,7 @@ fn a_read_unanswered_retries_and_is_never_unclear() {
 #[test]
 fn a_write_appends_its_intent_before_it_sends() {
     let mut c = call(marked(ReadBack::Consistent));
-    assert_eq!(c.step(at(0, LEAD), Event::Start), vec![Action::AppendIntent]);
+    assert_eq!(c.step(at(0, LEAD), Event::Start), vec![Action::AppendIntent { supersedes: false }]);
     assert_eq!(c.state(), &State::Intending { then: Next::Send });
 }
 
@@ -292,12 +292,31 @@ fn a_conflict_after_unclear_reads_back_not_refused() {
 
 #[test]
 fn a_new_holder_reads_back_before_it_resends_under_its_own_intent() {
-    let mut c = Call::recover(request(marked(ReadBack::Consistent)), AGORA, at_secs(0)).expect("nested");
+    let mut c = Call::recover(request(marked(ReadBack::Consistent)), AGORA, at_secs(5), Stamped::Here(at_secs(0)))
+        .expect("nested");
     let actions = c.step(at(5, LEAD), Event::Start);
     assert_eq!(actions, vec![Action::SendReadBack { bound: SEC * 10 }], "settle first");
     c.step(at(6, LEAD), Event::ReadBack(Found::Absent));
     let actions = c.step(at(7, LEAD), Event::Tick);
-    assert_eq!(actions, vec![Action::AppendIntent], "its own intent before any resend");
+    assert_eq!(actions, vec![Action::AppendIntent { supersedes: true }], "its own intent before any resend");
+}
+
+/// D's [recovered-sent-at-is-not-another-hosts-host] (m/65112): Host is per machine, so an intent stamped on
+/// another Mac starts the settle window at this holder's now.
+#[test]
+fn a_recovered_lagging_intent_from_another_host_waits_from_now() {
+    let kind = marked(ReadBack::Lagging { settle: SEC * 60 });
+    let mut c = Call::recover(request(kind), AGORA, at_secs(100), Stamped::Elsewhere).expect("nested");
+    c.step(at(100, LEAD), Event::Start);
+    c.step(at(101, LEAD), Event::ReadBack(Found::Absent));
+    assert_eq!(c.state(), &State::Waiting { until: at_secs(160), then: Next::ReadBack }, "not before now + settle");
+}
+
+#[test]
+fn a_read_back_never_outlives_its_fence() {
+    let mut c = sent_write(marked(ReadBack::Consistent));
+    c.step(at(10, Some(15)), Event::Tick);
+    assert_eq!(c.state(), &State::Reading { deadline: at_secs(14), fence: Some(at_secs(15)) });
 }
 
 #[test]
@@ -378,7 +397,7 @@ fn every_order_of_events_keeps_the_invariants() {
     }
     for kind in kinds {
         walk(&call(kind.clone()), 0, 3, &events, &fences);
-        match Call::recover(request(kind), AGORA, at_secs(0)) {
+        match Call::recover(request(kind), AGORA, at_secs(0), Stamped::Elsewhere) {
             Ok(recovered) => walk(&recovered, 0, 3, &events, &fences),
             Err(BuildError::NotAWrite) => {}
             Err(other) => panic!("{other:?}"),
