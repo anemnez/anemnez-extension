@@ -651,6 +651,47 @@ fn streaming_paths_are_every_streaming_method_and_no_unary_one() {
     assert!(matches!(super::streaming_paths(b"\xff\xff"), Err(DescriptorRefusal::Malformed(_))));
 }
 
+/// Q m/64285 (SWEEP-METRICS step 0): every method a descriptor offers, unary and streaming, by its gRPC path in
+/// descriptor order, across services and files: what a product's request counting is closed over at start, read from
+/// the Describe it already hands serve_api, never a list typed by hand. Bytes that aren't a descriptor are refused.
+#[test]
+fn method_paths_are_every_method_of_every_service_in_order() {
+    use prost::Message as _;
+    use prost_types::{MethodDescriptorProto, ServiceDescriptorProto};
+    let method = |name: &str, server: bool| MethodDescriptorProto {
+        name: Some(name.into()),
+        server_streaming: Some(server),
+        ..MethodDescriptorProto::default()
+    };
+    let service = |name: &str, methods: Vec<MethodDescriptorProto>| ServiceDescriptorProto {
+        name: Some(name.into()),
+        method: methods,
+        ..ServiceDescriptorProto::default()
+    };
+    let set = FileDescriptorSet {
+        file: vec![
+            FileDescriptorProto {
+                package: Some("ergon.v1".into()),
+                service: vec![
+                    service("Items", vec![method("List", false), method("Watch", true)]),
+                    service("Books", vec![method("Get", false)]),
+                ],
+                ..FileDescriptorProto::default()
+            },
+            FileDescriptorProto {
+                service: vec![service("Bare", vec![method("Ping", false)])],
+                ..FileDescriptorProto::default()
+            },
+        ],
+    }
+    .encode_to_vec();
+    assert_eq!(
+        super::method_paths(&set).expect("reads"),
+        ["/ergon.v1.Items/List", "/ergon.v1.Items/Watch", "/ergon.v1.Books/Get", "/Bare/Ping"]
+    );
+    assert!(matches!(super::method_paths(b"\xff\xff"), Err(DescriptorRefusal::Malformed(_))));
+}
+
 /// The registry rows (CONTRACT.md §1a): an entry built the way a producer's build writes one.
 mod registry {
     use std::borrow::Cow;

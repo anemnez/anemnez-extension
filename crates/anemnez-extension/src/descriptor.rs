@@ -414,12 +414,31 @@ fn method_path(
 /// # Errors
 /// [`DescriptorRefusal::Malformed`] for bytes that are not a `FileDescriptorSet`.
 pub fn streaming_paths(file_descriptor_set: &[u8]) -> Result<Vec<String>, DescriptorRefusal> {
+    paths_where(file_descriptor_set, |m| m.client_streaming() || m.server_streaming())
+}
+
+/// Every method of an encoded `FileDescriptorSet`, unary and streaming, by its gRPC path in descriptor order: the
+/// closed set a product's request counting is built over at start (Q m/64285, SWEEP-METRICS step 0), read from the
+/// Describe the product already hands its API plane, so no product types its methods by hand (rule 2).
+///
+/// # Errors
+/// [`DescriptorRefusal::Malformed`] for bytes that are not a `FileDescriptorSet`.
+pub fn method_paths(file_descriptor_set: &[u8]) -> Result<Vec<String>, DescriptorRefusal> {
+    paths_where(file_descriptor_set, |_| true)
+}
+
+/// The gRPC paths of the methods of `file_descriptor_set` that `keep` keeps, in descriptor order: the one walk
+/// [`streaming_paths`] and [`method_paths`] share.
+fn paths_where(
+    file_descriptor_set: &[u8],
+    keep: impl Fn(&prost_types::MethodDescriptorProto) -> bool,
+) -> Result<Vec<String>, DescriptorRefusal> {
     let set =
         FileDescriptorSet::decode(file_descriptor_set).map_err(|e| DescriptorRefusal::Malformed(e.to_string()))?;
     let mut paths = Vec::new();
     for file in &set.file {
         for service in &file.service {
-            for method in service.method.iter().filter(|m| m.client_streaming() || m.server_streaming()) {
+            for method in service.method.iter().filter(|m| keep(m)) {
                 paths.push(method_path(file, service, method));
             }
         }
