@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use anemnez_clock::Clock;
 use bytes::Bytes;
-use http::header::{CONTENT_LENGTH, HOST, LOCATION};
+use http::header::{AUTHORIZATION, CONTENT_LENGTH, COOKIE, HOST, LOCATION, PROXY_AUTHORIZATION, TRANSFER_ENCODING};
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
@@ -132,6 +132,9 @@ pub struct Request {
     pub bound: Duration,
     /// The most body bytes read; past it the answer is `AnsweredOverCap`.
     pub max_body: usize,
+    /// Headers beyond `Authorization`, `Proxy-Authorization` and `Cookie` that carry a credential: all of them stay
+    /// with the request's own origin (D's [credentials-stay-with-their-origin]).
+    pub credentials: Vec<http::HeaderName>,
 }
 
 /// What the wire did.
@@ -235,7 +238,12 @@ impl Client {
     }
 
     async fn follow(&self, mut url: Url, request: Request, written: Arc<AtomicBool>) -> Outcome {
-        let Request { mut method, headers, mut body, max_body, .. } = request;
+        let Request { mut method, mut headers, mut body, max_body, credentials, .. } = request;
+        // The caller never frames a body: the client sets Content-Length on each hop (D's nit, m/66141).
+        headers.remove(CONTENT_LENGTH);
+        headers.remove(TRANSFER_ENCODING);
+        let origin = origin_of(&url);
+        let mut stripped = false;
         for _ in 0..=MAX_REDIRECTS {
             let answer = match self.hop(&url, &method, &headers, &body, max_body, &written).await {
                 Hop::Answer(answer) => answer,
@@ -261,6 +269,14 @@ impl Client {
             {
                 method = Method::GET;
                 body = Bytes::new();
+            }
+            // D's [credentials-stay-with-their-origin]: a hop to another (host, port) carries no credential, and once
+            // stripped they never come back, even if a later hop returns to the origin.
+            if !stripped && origin_of(&next) != origin {
+                for name in [AUTHORIZATION, PROXY_AUTHORIZATION, COOKIE].iter().chain(credentials.iter()) {
+                    headers.remove(name);
+                }
+                stripped = true;
             }
             url = next;
         }
@@ -364,6 +380,11 @@ impl Drop for Abort {
     fn drop(&mut self) {
         self.0.abort();
     }
+}
+
+/// A URL's origin as this crate compares it: https only, so (host, port).
+fn origin_of(url: &Url) -> (Option<String>, Option<u16>) {
+    (url.host_str().map(str::to_owned), url.port_or_known_default())
 }
 
 fn path_and_query(url: &Url) -> String {

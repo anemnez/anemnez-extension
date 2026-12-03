@@ -73,8 +73,25 @@ impl Dial for SimDial {
 /// What a row's server says to each request, given its path: the whole response, or empty to never answer.
 type Answerer = fn(&str) -> String;
 
-/// A TLS server at `NAME:port` on `net`, answering every request with `answer(path)`; it counts what it accepts.
-fn serve(net: &SimNet, port: u16, pki: &Pki, answer: Answerer) -> Arc<AtomicUsize> {
+/// What a row's server saw: the connections it accepted and each request's head.
+struct Served {
+    accepted: Arc<AtomicUsize>,
+    heads: Arc<Mutex<Vec<String>>>,
+}
+
+impl Served {
+    fn heads(&self) -> Vec<String> {
+        self.heads.lock().map(|h| h.clone()).unwrap_or_default()
+    }
+}
+
+/// A TLS server at `NAME:port` on `net`, answering every request with `answer(path)`.
+fn serve(net: &SimNet, port: u16, pki: &Pki, answer: Answerer) -> Served {
+    serve_at(net, NAME, port, pki, answer)
+}
+
+/// A TLS server at `host:port` on `net`, answering every request with `answer(path)`.
+fn serve_at(net: &SimNet, host: &str, port: u16, pki: &Pki, answer: Answerer) -> Served {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -83,15 +100,18 @@ fn serve(net: &SimNet, port: u16, pki: &Pki, answer: Answerer) -> Arc<AtomicUsiz
         .with_single_cert(vec![pki.leaf.clone()], pki.key.clone_key())
         .expect("a server config");
     let acceptor = TlsAcceptor::from(Arc::new(config));
-    let server = net.host(&format!("vendor-{port}"), "vendor");
-    let mut listener = server.listen(&format!("{NAME}:{port}")).expect("a listener");
+    let server = net.host(&format!("{host}-{port}"), "vendor");
+    let mut listener = server.listen(&format!("{host}:{port}")).expect("a listener");
     let accepted = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&accepted);
+    let heads = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&heads);
     tokio::spawn(async move {
         let _server = server;
         while let Ok(stream) = listener.accept().await {
             count.fetch_add(1, Ordering::SeqCst);
             let acceptor = acceptor.clone();
+            let seen = Arc::clone(&seen);
             tokio::spawn(async move {
                 let Ok(mut tls) = acceptor.accept(stream).await else { return };
                 let mut buf = Vec::new();
@@ -102,7 +122,10 @@ fn serve(net: &SimNet, port: u16, pki: &Pki, answer: Answerer) -> Arc<AtomicUsiz
                         Ok(n) => buf.extend_from_slice(&chunk[..n]),
                     }
                 }
-                let head = String::from_utf8_lossy(&buf);
+                let head = String::from_utf8_lossy(&buf).to_lowercase();
+                if let Ok(mut h) = seen.lock() {
+                    h.push(head.clone());
+                }
                 let path = head.split_whitespace().nth(1).unwrap_or("/").to_owned();
                 let response = answer(&path);
                 if response.is_empty() {
@@ -116,7 +139,7 @@ fn serve(net: &SimNet, port: u16, pki: &Pki, answer: Answerer) -> Arc<AtomicUsiz
             });
         }
     });
-    accepted
+    Served { accepted, heads }
 }
 
 fn ok(body: &str) -> String {
@@ -136,10 +159,14 @@ struct World {
 }
 
 fn world(listed: &[u16], trust: &Pki) -> World {
+    world_on(&listed.iter().map(|port| (NAME, *port)).collect::<Vec<_>>(), trust)
+}
+
+fn world_on(listed: &[(&str, u16)], trust: &Pki) -> World {
     let net = SimNet::new();
     let clock = ManualClock::new();
     let dial = Arc::new(SimDial { host: net.host("connector", "connector"), dialled: Mutex::new(Vec::new()) });
-    let list = listed.iter().map(|port| Egress { host: NAME.into(), port: *port }).collect();
+    let list = listed.iter().map(|(host, port)| Egress { host: (*host).into(), port: *port }).collect();
     let as_dial: Arc<dyn Dial> = Arc::clone(&dial) as Arc<dyn Dial>;
     let client = Client::with_dial(list, roots(trust), as_dial, clock.clock()).expect("a client");
     World { net, clock, dial, client }
@@ -153,8 +180,21 @@ fn get(url: String) -> Request {
         body: Bytes::new(),
         bound: Duration::from_secs(5),
         max_body: 1 << 16,
+        credentials: Vec::new(),
     }
 }
+
+/// A request carrying the vendor token and a caller-marked credential header.
+fn with_token(url: String) -> Request {
+    let mut request = get(url);
+    request.headers.insert(http::header::AUTHORIZATION, HeaderValue::from_static("token secret-installation-token"));
+    request.headers.insert("x-vendor-key", HeaderValue::from_static("secret-key"));
+    request.credentials = vec![http::HeaderName::from_static("x-vendor-key")];
+    request
+}
+
+/// The second listed host: the vendor's uploads host.
+const OTHER: &str = "uploads.vendor.test";
 
 fn url(port: u16, path: &str) -> String {
     format!("https://{NAME}:{port}{path}")
@@ -222,7 +262,7 @@ async fn an_unlisted_host_or_port_is_refused_before_any_dial() {
     assert_eq!(refusal, Refused::NotListed { host: NAME.into(), port: 8443 });
     let refusal = refused(w.client.send(get("https://elsewhere.test/".into())).await);
     assert!(matches!(refusal, Refused::NotListed { .. }), "{refusal:?}");
-    assert_eq!(accepted.load(Ordering::SeqCst), 0, "nothing reached the server");
+    assert_eq!(accepted.accepted.load(Ordering::SeqCst), 0, "nothing reached the server");
     assert!(w.dial.dialled().is_empty(), "nothing was dialled: {:?}", w.dial.dialled());
 }
 
@@ -247,7 +287,7 @@ async fn a_redirect_off_the_list_is_refused_and_never_followed() {
     serve(&w.net, 443, &pki, |_| redirect(&format!("https://{NAME}:8443/")));
     let refusal = refused(w.client.send(get(url(443, "/"))).await);
     assert!(matches!(&refusal, Refused::RedirectOffList { to } if to.contains(":8443")), "{refusal:?}");
-    assert_eq!(off.load(Ordering::SeqCst), 0, "never followed, then checked");
+    assert_eq!(off.accepted.load(Ordering::SeqCst), 0, "never followed, then checked");
     assert_eq!(w.dial.dialled(), vec![format!("{NAME}:443")]);
 }
 
@@ -258,6 +298,56 @@ async fn a_redirect_on_the_list_is_followed() {
     serve(&w.net, 443, &pki, |path| if path == "/moved" { redirect("/here") } else { ok("here") });
     let (_, body) = answered(w.client.send(get(url(443, "/moved"))).await);
     assert_eq!(&body[..], b"here");
+}
+
+/// D's [credentials-stay-with-their-origin] (m/66141): a redirect to another listed host arrives without the token or
+/// any header the caller marked a credential.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_redirect_to_another_listed_host_drops_the_credentials() {
+    let pki = pki(&[NAME, OTHER]);
+    let w = world_on(&[(NAME, 443), (OTHER, 443)], &pki);
+    let first = serve(&w.net, 443, &pki, |_| redirect(&format!("https://{OTHER}/blob")));
+    let second = serve_at(&w.net, OTHER, 443, &pki, |_| ok("blob"));
+    answered(w.client.send(with_token(url(443, "/asset"))).await);
+    assert!(first.heads()[0].contains("secret-installation-token"), "the origin gets its token");
+    let heads = second.heads();
+    assert_eq!(heads.len(), 1);
+    assert!(!heads[0].contains("authorization"), "no token off its origin: {}", heads[0]);
+    assert!(!heads[0].contains("secret-key"), "no marked credential off its origin: {}", heads[0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_same_origin_redirect_keeps_the_credentials() {
+    let pki = pki(&[NAME]);
+    let w = world(&[443], &pki);
+    let served = serve(&w.net, 443, &pki, |path| if path == "/moved" { redirect("/here") } else { ok("here") });
+    answered(w.client.send(with_token(url(443, "/moved"))).await);
+    let heads = served.heads();
+    assert_eq!(heads.len(), 2);
+    assert!(heads[1].contains("secret-installation-token") && heads[1].contains("secret-key"), "{}", heads[1]);
+}
+
+/// D's nit [caller-framing-headers]: a caller's framing headers never travel; the client frames each hop itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_303_after_a_post_sends_a_get_with_no_caller_framing() {
+    let pki = pki(&[NAME]);
+    let w = world(&[443], &pki);
+    let served = serve(&w.net, 443, &pki, |path| {
+        if path == "/make" {
+            "HTTP/1.1 303 See Other\r\nlocation: /made\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into()
+        } else {
+            ok("made")
+        }
+    });
+    let mut request = get(url(443, "/make"));
+    request.method = Method::POST;
+    request.body = Bytes::from_static(b"{}");
+    request.headers.insert(http::header::CONTENT_LENGTH, HeaderValue::from_static("999"));
+    answered(w.client.send(request).await);
+    let heads = served.heads();
+    assert!(heads[0].contains("content-length: 2"), "the client frames the POST: {}", heads[0]);
+    assert!(heads[1].starts_with("get /made"), "{}", heads[1]);
+    assert!(!heads[1].contains("content-length: 999") && !heads[1].contains("content-length: 2"), "{}", heads[1]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -319,7 +409,7 @@ async fn a_dial_that_never_connects_is_not_sent_at_the_bound() {
     let pki = pki(&[NAME]);
     let w = world(&[443], &pki);
     serve(&w.net, 443, &pki, |_| ok("unreachable"));
-    w.net.partition("connector", "vendor-443");
+    w.net.partition("connector", &format!("{NAME}-443"));
     let (outcome, _) = w
         .clock
         .run_until(w.client.send(get(url(443, "/"))), Duration::from_secs(10))

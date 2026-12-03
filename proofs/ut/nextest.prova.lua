@@ -411,3 +411,4 @@ spoken_for("tls-is-the-host", "tests::a_certificate_for_another_name_is_never_an
 spoken_for("tls-is-the-host (an untrusted peer)", "tests::an_untrusted_peer_is_never_answered")
 spoken_for("tls-is-the-host (no environment proxy)", "tests::an_environment_proxy_is_ignored")
 spoken_for("tls-is-the-host (no IP literal)", "tests::plain_http_an_ip_literal_and_userinfo_are_refused_by_name")
+spoken_for("tls-is-the-host (credentials stay with their origin)", "tests::a_redirect_to_another_listed_host_drops_the_credentials")
