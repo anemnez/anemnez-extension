@@ -4,6 +4,8 @@
 //! on Host time throughout (rule 3), so a fence or a vendor's wait survives a laptop lid closing.
 
 pub mod call;
+pub mod decide;
+pub mod idmap;
 pub mod rate;
 pub mod token;
 pub mod watch;

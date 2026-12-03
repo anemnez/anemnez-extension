@@ -419,3 +419,11 @@ spoken_for("a-dropped-token-leaves-at-once", "token::tests::a_rejected_tokens_by
 spoken_for("a-dropped-token-leaves-at-once (a mint the machine never took)", "token::tests::only_a_mint_the_machine_takes_is_kept")
 spoken_for("a-refused-mint-is-never-retried-blind (host)", "token::tests::a_refusal_is_said_to_every_caller_and_nothing_mints_until_cleared")
 spoken_for("one-mint-in-flight (host)", "token::tests::callers_asking_at_once_share_one_mint")
+
+-- The connector's decide and id map (CONNECTOR.md §6b, §6d; D m/66083).
+spoken_for("an-id-maps-first-record-wins", "idmap::tests::the_first_record_for_a_key_wins_and_a_later_one_is_counted")
+spoken_for("an-id-maps-first-record-wins (every interleaving)", "idmap::tests::every_interleaving_of_two_holders_agrees")
+spoken_for("decide-never-allows-a-claimed-work-write", "decide::tests::a_claimed_caller_never_writes_through_a_work_binding_but_may_read")
+spoken_for("decide-never-allows-a-claimed-work-write (every combination)", "decide::tests::every_combination_keeps_the_claims")
+spoken_for("a-refusal-names-every-unmet-precondition", "decide::tests::a_request_with_three_faults_names_all_three")
+spoken_for("no-lane-words-leave-without-the-bindings-list", "decide::tests::a_text_field_the_binding_doesnt_list_never_leaves")
