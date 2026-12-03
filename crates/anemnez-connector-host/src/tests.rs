@@ -166,7 +166,7 @@ fn world_on(listed: &[(&str, u16)], trust: &Pki) -> World {
     let net = SimNet::new();
     let clock = ManualClock::new();
     let dial = Arc::new(SimDial { host: net.host("connector", "connector"), dialled: Mutex::new(Vec::new()) });
-    let list = listed.iter().map(|(host, port)| Egress { host: (*host).into(), port: *port }).collect();
+    let list = listed.iter().map(|(host, port)| Egress::new(host, "the rows' vendor").on_port(*port)).collect();
     let as_dial: Arc<dyn Dial> = Arc::clone(&dial) as Arc<dyn Dial>;
     let client = Client::with_dial(list, roots(trust), as_dial, clock.clock()).expect("a client");
     World { net, clock, dial, client }
@@ -428,15 +428,15 @@ async fn a_dial_that_never_connects_is_not_sent_at_the_bound() {
 }
 
 #[test]
-fn a_list_entry_must_be_an_exact_lowercase_name() {
+fn a_list_entry_egress_check_refuses_never_builds_a_client() {
     let pki = pki(&[NAME]);
     let clock = ManualClock::new();
     let build = |host: &str| {
         let dial: Arc<dyn Dial> = Arc::new(TcpDial);
-        Client::with_dial(vec![Egress { host: host.into(), port: 443 }], roots(&pki), dial, clock.clock())
+        Client::with_dial(vec![Egress::new(host, "w")], roots(&pki), dial, clock.clock())
     };
     for bad in ["", "GitHub.com", "*.github.com", "github.com.", "192.0.2.1", "-a.com", "a_b.com"] {
-        assert!(matches!(build(bad), Err(BuildError::NotAName { .. })), "{bad:?}");
+        assert!(matches!(build(bad), Err(BuildError::Malformed { .. })), "{bad:?}");
     }
     assert!(build("api.github.com").is_ok());
     let dial: Arc<dyn Dial> = Arc::new(TcpDial);

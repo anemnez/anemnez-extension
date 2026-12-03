@@ -38,12 +38,7 @@ use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_rustls::rustls::{self, ClientConfig, RootCertStore};
 use url::{Host, Url};
 
-/// One `[[egress]]` entry: an exact lowercase host and its port.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Egress {
-    pub host: String,
-    pub port: u16,
-}
+pub use anemnez_extension::egress::Egress;
 
 /// A byte stream to a host: TCP in production, SimNet in the proofs.
 pub trait Io: AsyncRead + AsyncWrite + Send + Unpin + 'static {}
@@ -76,8 +71,9 @@ impl Dial for TcpDial {
 pub enum BuildError {
     /// An empty list: a connector with no egress has nothing to call.
     Empty,
-    /// A host that isn't an exact lowercase DNS name (an IP literal, upper case, a wildcard, a trailing dot).
-    NotAName { host: String },
+    /// An entry `Egress::check` refuses (a host that isn't an exact lowercase DNS name, port 0, no why), said as it
+    /// says it.
+    Malformed { why: String },
     /// The system's trust store gave no root, or the TLS stack wouldn't build.
     Tls { why: String },
 }
@@ -210,8 +206,8 @@ impl Client {
         if list.is_empty() {
             return Err(BuildError::Empty);
         }
-        if let Some(bad) = list.iter().find(|entry| !is_exact_name(&entry.host)) {
-            return Err(BuildError::NotAName { host: bad.host.clone() });
+        for entry in &list {
+            entry.check().map_err(|why| BuildError::Malformed { why })?;
         }
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = ClientConfig::builder_with_provider(provider)
@@ -426,20 +422,6 @@ fn admit(list: &[Egress], url: &Url) -> Result<(), Refused> {
     } else {
         Err(Refused::NotListed { host, port })
     }
-}
-
-/// An exact lowercase DNS name: labels of `[a-z0-9-]`, no wildcard, no trailing dot, not all-numeric.
-fn is_exact_name(host: &str) -> bool {
-    !host.is_empty()
-        && host.len() <= 253
-        && host.split('.').all(|label| {
-            !label.is_empty()
-                && label.len() <= 63
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        })
-        && !host.split('.').all(|label| label.bytes().all(|b| b.is_ascii_digit()))
 }
 
 #[cfg(test)]

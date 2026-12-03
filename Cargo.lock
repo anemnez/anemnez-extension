@@ -33,6 +33,7 @@ name = "anemnez-connector-host"
 version = "0.10.120"
 dependencies = [
  "anemnez-clock",
+ "anemnez-extension",
  "anemnez-sim",
  "bytes",
  "http",
