@@ -8,6 +8,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The manifest's egress entry, its one type and check (D m/66513): the list a manifest checks is the list admitted.
+anemnez-extension = { workspace = true }
 # One HTTP/1.1 exchange per hop on hyper 1 (tonic 0.12's, so no second copy), over a stream the caller's `Dial` gives:
 # the network is a seam (SHARED row 36), so the proofs run TLS over SimNet, never a loopback port.
 hyper = { version = "1", default-features = false, features = ["client", "http1"] }
