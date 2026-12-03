@@ -40,6 +40,7 @@ use url::{Host, Url};
 
 pub use anemnez_extension::egress::Egress;
 
+pub mod bindings;
 pub mod token;
 
 /// A byte stream to a host: TCP in production, SimNet in the proofs.

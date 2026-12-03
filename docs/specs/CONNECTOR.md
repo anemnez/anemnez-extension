@@ -344,6 +344,18 @@ deadline. The host reads config and the log and hands values in.
 - **One binding per target.** Two bindings whose scopes overlap on the same host are refused at load, by name. So the
   decide step's "exactly one binding" can't be met by config ordering.
 
+<!-- claim: bindings-load-whole-under-their-schema -->
+**The file loads whole, under its schema** (`anemnez_connector_host::bindings::load`; E's should
+[first-reader-reads-schema], m/67584). It is read through anemnez-config (SHARED row 32). A schema above this build's
+refuses the file by name. Within it, an unknown top-level key is skipped and WARNed once, and an unknown key inside a
+`[[binding]]` closes that binding: it is left out, WARNed by name, and acts for no one, so a key a newer build added
+never loosens an older one. The adapter's own table (`[binding.<adapter>]`) is the adapter's and never unknown. Every
+other fault in any binding refuses the whole file by name with its fix: the id's shape, a host the manifest's egress
+doesn't list, a wildcard scope, a credential that isn't `secret://<registry>/<name>`, a `work` binding on the `value`
+edge where the adapter needs `jwt`, a word outside the adapter's closed list, a title pattern that isn't anchored, is
+past 512 bytes or doesn't compile, an unknown policy value, and `decide::check_bindings` (one id, lowercase, a
+scope, one binding per target).
+
 ### 6b. The id map (a fold over the registry's chain)
 
 Org-bound targets leave the host only as an opaque id (E m/63133). The map from `(host, vendor key)` to opaque id is

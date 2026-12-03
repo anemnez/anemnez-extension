@@ -10,6 +10,11 @@ publish.workspace = true
 [dependencies]
 # The token machine this crate hosts (CONNECTOR.md §3): its decisions are the kernel's, never the host's.
 anemnez-connector = { workspace = true }
+# accounts.toml, read so builds of different ages share it (SHARED row 32, HOUSE.md rule 8).
+anemnez-config = { version = "0.1.98", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
+serde = { workspace = true }
+# A binding's anchored title rule (CONNECTOR.md §6a), compiled at load under a size limit.
+regex = "1"
 # A token's bytes are zeroed when the last copy drops.
 zeroize = "1"
 tracing = { workspace = true }
