@@ -278,11 +278,18 @@ period or fewer PRs. With no live limit known yet, the first ask is made and adm
 
 `[[egress]]` (EXTENSION_FORM §2: exact lowercase host, port defaulting to 443, a `why`) is a signed
 declaration, enforced in this one client, not an OS sandbox. So this client is the one door:
+<!-- claim: no-redirect-off-list -->
 - **[no-redirect-off-list]:** a redirect is followed only to a listed host and port; any other is refused by
   name, never followed and then checked.
+<!-- claim: tls-is-the-host -->
 - **[tls-is-the-host]:** it connects to the listed name with TLS verified against that name (no IP literal,
   verification never off), and ignores `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` unless a listed proxy
   entry exists.
+- **Built as** hyper 1's HTTP/1.1 over rustls (the swarm's stack), with this crate's own redirect loop: each hop's URL is
+  admitted before it is dialled, so no library follows anything. There is no proxy path at all. The network is a
+  `Dial` seam (SHARED row 36): TCP in production, SimNet in the proofs, so no proof holds a port. Each request's bound
+  runs on the injected clock. A request never written is `NotSent`; one written and unanswered is `Unclear`
+  (rule 5).
 - **[one-client]:** a standards row (E) flags any outbound HTTP client crate (reqwest, a hyper client, ureq) in a
   connector product outside anemnez-connector-host.
 
