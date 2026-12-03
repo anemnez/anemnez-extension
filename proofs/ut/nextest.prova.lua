@@ -403,3 +403,11 @@ spoken_for("an-outage-is-said-never-stopped", "watch::tests::an_outage_is_never_
 spoken_for("a-reanswered-token-never-loops (a short refresh promises no dead bytes)", "token::tests::a_refresh_answered_short_never_promises_past_the_new_tokens_expiry")
 spoken_for("append-unclear-reads-the-chain (a refused re-append is read)", "watch::tests::a_reappend_refused_by_our_own_late_record_lands")
 spoken_for("append-unclear-reads-the-chain (a refusal the read can't explain waits)", "watch::tests::a_chain_refusing_every_append_is_backed_off_and_said_once")
+
+-- The connector's one door out (CONNECTOR.md §5; D m/65073).
+spoken_for("no-redirect-off-list", "tests::a_redirect_off_the_list_is_refused_and_never_followed")
+spoken_for("no-redirect-off-list (on the list, followed)", "tests::a_redirect_on_the_list_is_followed")
+spoken_for("tls-is-the-host", "tests::a_certificate_for_another_name_is_never_answered")
+spoken_for("tls-is-the-host (an untrusted peer)", "tests::an_untrusted_peer_is_never_answered")
+spoken_for("tls-is-the-host (no environment proxy)", "tests::an_environment_proxy_is_ignored")
+spoken_for("tls-is-the-host (no IP literal)", "tests::plain_http_an_ip_literal_and_userinfo_are_refused_by_name")
