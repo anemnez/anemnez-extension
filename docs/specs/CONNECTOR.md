@@ -290,6 +290,10 @@ declaration, enforced in this one client, not an OS sandbox. So this client is t
   `Dial` seam (SHARED row 36): TCP in production, SimNet in the proofs, so no proof holds a port. Each request's bound
   runs on the injected clock. A request never written is `NotSent`; one written and unanswered is `Unclear`
   (rule 5).
+- **Credentials stay with their origin** (D's [credentials-stay-with-their-origin], m/66141). A hop to another
+  (host, port) drops `Authorization`, `Proxy-Authorization`, `Cookie` and every header the request marks as a
+  credential, and they never return on a later hop. The caller never frames a body: the client sets each hop's
+  `Content-Length`.
 - **[one-client]:** a standards row (E) flags any outbound HTTP client crate (reqwest, a hyper client, ureq) in a
   connector product outside anemnez-connector-host.
 
