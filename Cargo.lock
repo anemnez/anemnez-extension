@@ -33,6 +33,7 @@ name = "anemnez-connector-host"
 version = "0.10.120"
 dependencies = [
  "anemnez-clock",
+ "anemnez-connector",
  "anemnez-extension",
  "anemnez-sim",
  "bytes",
@@ -44,7 +45,9 @@ dependencies = [
  "rustls-native-certs",
  "tokio",
  "tokio-rustls",
+ "tracing",
  "url",
+ "zeroize",
 ]
 
 [[package]]

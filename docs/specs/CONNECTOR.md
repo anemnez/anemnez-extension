@@ -191,6 +191,8 @@ older than the last answer.
 <!-- claim: one-mint-in-flight -->
 <!-- claim: a-reanswered-token-never-loops -->
 <!-- claim: a-refused-mint-is-never-retried-blind -->
+<!-- claim: every-mint-ends-at-its-bound -->
+<!-- claim: a-dropped-token-leaves-at-once -->
 
 A credential's life, one machine per binding. The host does Ladon and the vendor; this decides when.
 
@@ -226,6 +228,18 @@ installation token is minted from a JWT used at once, so the floor binds the JWT
 **Invariants (`check()`):** at most one mint in flight; `usable` never answers with less than `min_life`
 left; every deadline is on Host; a `Refused` mint is never retried without a new `Need` after the cause is
 fixed (the host clears it on a config or grant change).
+
+**A vendor's status, by value** (`failure_of_status`; N m/65265 for the split). 2xx: the minter reads on. 401, 403
+and 404: `Refused`, since the credential, grant or installation is wrong or gone and a retry sends the same thing.
+408, 429 and every 5xx: `Transient`. Anything else is `Refused`, said with its status. Ladon's Sign refusals map by
+anemnez-secret's names and its `is_refusal`, never by words (N's head).
+
+**The host** (`anemnez_connector_host::token::Tokens`, one per binding). A vendor's `Minter` does the mint; the host
+only runs the machine. Each `Mint` starts as its own task, bounded by the action's bound on the injected clock, so a
+hung mint ends at its bound and never holds the loop (rule 1, rule 4); its answer returns as an event. The loop wakes
+at `deadline()`. A caller asks `get(bound)` and is answered by value: a token the machine calls usable, `Refused` with
+its cause, or `NotYet` when its own bound passes. On `Drop` the host lets go of the bytes at once, and they are zeroed
+when the last copy drops.
 
 ## 4. watch
 

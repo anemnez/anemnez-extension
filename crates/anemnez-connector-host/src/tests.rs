@@ -77,6 +77,8 @@ type Answerer = fn(&str) -> String;
 struct Served {
     accepted: Arc<AtomicUsize>,
     heads: Arc<Mutex<Vec<String>>>,
+    /// Rung each time a request's head has been read: the request was written, whatever comes after.
+    read: Arc<tokio::sync::Notify>,
 }
 
 impl Served {
@@ -106,12 +108,15 @@ fn serve_at(net: &SimNet, host: &str, port: u16, pki: &Pki, answer: Answerer) ->
     let count = Arc::clone(&accepted);
     let heads = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&heads);
+    let read = Arc::new(tokio::sync::Notify::new());
+    let rung = Arc::clone(&read);
     tokio::spawn(async move {
         let _server = server;
         while let Ok(stream) = listener.accept().await {
             count.fetch_add(1, Ordering::SeqCst);
             let acceptor = acceptor.clone();
             let seen = Arc::clone(&seen);
+            let rung = Arc::clone(&rung);
             tokio::spawn(async move {
                 let Ok(mut tls) = acceptor.accept(stream).await else { return };
                 let mut buf = Vec::new();
@@ -126,6 +131,7 @@ fn serve_at(net: &SimNet, host: &str, port: u16, pki: &Pki, answer: Answerer) ->
                 if let Ok(mut h) = seen.lock() {
                     h.push(head.clone());
                 }
+                rung.notify_one();
                 let path = head.split_whitespace().nth(1).unwrap_or("/").to_owned();
                 let response = answer(&path);
                 if response.is_empty() {
@@ -139,7 +145,7 @@ fn serve_at(net: &SimNet, host: &str, port: u16, pki: &Pki, answer: Answerer) ->
             });
         }
     });
-    Served { accepted, heads }
+    Served { accepted, heads, read }
 }
 
 fn ok(body: &str) -> String {
@@ -402,12 +408,14 @@ async fn a_body_past_its_cap_keeps_the_status_and_drops_the_body() {
 async fn a_server_that_never_answers_is_unclear_at_the_bound() {
     let pki = pki(&[NAME]);
     let w = world(&[443], &pki);
-    serve(&w.net, 443, &pki, |_| String::new());
-    let (outcome, fired) = w
-        .clock
-        .run_until(w.client.send(get(url(443, "/"))), Duration::from_secs(10))
-        .await
-        .expect("the bound fires on the clock");
+    let served = serve(&w.net, 443, &pki, |_| String::new());
+    // The bound passes only once the server has read the request, by that event: never a race between the
+    // handshake and the clock.
+    let after_read = async {
+        served.read.notified().await;
+        w.clock.advance(Duration::from_secs(10)).await
+    };
+    let (outcome, fired) = tokio::join!(w.client.send(get(url(443, "/"))), after_read);
     assert!(matches!(outcome, Outcome::Unclear { .. }), "a written request unanswered is Unclear: {outcome:?}");
     assert_eq!(fired.len(), 1, "one bound, fired once: {fired:?}");
 }

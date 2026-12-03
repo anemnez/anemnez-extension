@@ -24,6 +24,7 @@ serde_json = "1"
 anemnez-extension = { path = "crates/anemnez-extension", version = "0.10.0", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 # The house's trust anchor, its one home (D m/32487), moved here from the SDK (D m/33174): no dependencies, so the
 # kernel takes it freely. Its first release here is 0.10.1, above every 0.3.x the SDK released of it (E m/33177).
+anemnez-connector = { path = "crates/anemnez-connector", version = "0.10.0", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 anemnez-trust = { path = "crates/anemnez-trust", version = "0.10.0", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 # The one clock, by version from Artichoke's index, never a git rev (C m/56838; ergon:E/clock-switch-hand-heads): each rev
 # is a crate of its own, and cargo picks one 0.1.x, as layout, sim and hydramq take it.

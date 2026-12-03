@@ -225,3 +225,17 @@ fn every_order_of_events_keeps_the_invariants_and_one_mint_in_flight() {
     }
     walk(&token(), 0, 4, &events);
 }
+
+/// A vendor's answer to a mint, read by value (N m/65265): a refusal is never retried, a passing fault always is.
+#[test]
+fn a_vendors_status_says_refused_or_transient_by_value() {
+    for ok in [200, 201, 204] {
+        assert_eq!(failure_of_status(ok), None, "{ok}");
+    }
+    for refused in [400, 401, 403, 404, 409, 422] {
+        assert_eq!(failure_of_status(refused), Some(MintFailure::Refused), "{refused}");
+    }
+    for transient in [408, 429, 500, 502, 503, 504] {
+        assert_eq!(failure_of_status(transient), Some(MintFailure::Transient), "{transient}");
+    }
+}
