@@ -275,6 +275,7 @@ async fn plain_http_an_ip_literal_and_userinfo_are_refused_by_name() {
     assert!(matches!(refused(send("https://192.0.2.1/".into()).await), Refused::IpLiteral { .. }));
     assert!(matches!(refused(send("https://[2001:db8::1]/".into()).await), Refused::IpLiteral { .. }));
     assert_eq!(refused(send(format!("https://u:p@{NAME}/")).await), Refused::Userinfo);
+    assert!(matches!(refused(send("not a url".into()).await), Refused::Malformed { .. }), "M's nit");
     assert!(w.dial.dialled().is_empty());
 }
 
@@ -343,11 +344,19 @@ async fn a_303_after_a_post_sends_a_get_with_no_caller_framing() {
     request.method = Method::POST;
     request.body = Bytes::from_static(b"{}");
     request.headers.insert(http::header::CONTENT_LENGTH, HeaderValue::from_static("999"));
+    request.headers.insert(http::header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    request.headers.insert(http::header::CONNECTION, HeaderValue::from_static("x-smuggle"));
+    request.headers.insert(http::header::HOST, HeaderValue::from_static("elsewhere.test"));
     answered(w.client.send(request).await);
     let heads = served.heads();
     assert!(heads[0].contains("content-length: 2"), "the client frames the POST: {}", heads[0]);
     assert!(heads[1].starts_with("get /made"), "{}", heads[1]);
     assert!(!heads[1].contains("content-length: 999") && !heads[1].contains("content-length: 2"), "{}", heads[1]);
+    assert!(heads[0].contains("content-type: application/json"), "a POST keeps its type: {}", heads[0]);
+    assert!(!heads[1].contains("content-type"), "a GET made from it has none (M's should): {}", heads[1]);
+    for head in &heads {
+        assert!(!head.contains("x-smuggle") && !head.contains("elsewhere.test"), "no caller framing: {head}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

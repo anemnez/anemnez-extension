@@ -25,7 +25,10 @@ use std::time::Duration;
 
 use anemnez_clock::Clock;
 use bytes::Bytes;
-use http::header::{AUTHORIZATION, CONTENT_LENGTH, COOKIE, HOST, LOCATION, PROXY_AUTHORIZATION, TRANSFER_ENCODING};
+use http::header::{
+    AUTHORIZATION, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, LOCATION, PROXY_AUTHORIZATION,
+    TRANSFER_ENCODING,
+};
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
@@ -82,6 +85,10 @@ pub enum BuildError {
 /// Why a request was refused before anything was sent, or a redirect was refused before it was dialled.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
+    /// Not a URL at all.
+    Malformed {
+        url: String,
+    },
     NotHttps {
         url: String,
     },
@@ -108,6 +115,7 @@ impl Refused {
     /// The fix, said with the refusal (rule 15).
     pub fn fix(&self) -> String {
         match self {
+            Refused::Malformed { url } => format!("{url:?} doesn't parse as a URL: build it from the binding's base"),
             Refused::NotHttps { .. } => "use an https URL".into(),
             Refused::IpLiteral { .. } => "name the host; an IP literal is never listed".into(),
             Refused::Userinfo => "send credentials in a header, never in the URL".into(),
@@ -223,7 +231,7 @@ impl Client {
     pub async fn send(&self, request: Request) -> Outcome {
         let url = match Url::parse(&request.url) {
             Ok(url) => url,
-            Err(_) => return Outcome::Refused(Refused::NotHttps { url: request.url }),
+            Err(_) => return Outcome::Refused(Refused::Malformed { url: request.url }),
         };
         if let Err(refused) = admit(&self.list, &url) {
             return Outcome::Refused(refused);
@@ -240,8 +248,11 @@ impl Client {
     async fn follow(&self, mut url: Url, request: Request, written: Arc<AtomicBool>) -> Outcome {
         let Request { mut method, mut headers, mut body, max_body, credentials, .. } = request;
         // The caller never frames a body: the client sets Content-Length on each hop (D's nit, m/66141).
-        headers.remove(CONTENT_LENGTH);
-        headers.remove(TRANSFER_ENCODING);
+        // Host and Connection too: the client sets each hop's Host, and a caller never names a hop-by-hop header
+        // (M's should, m/66143).
+        for framing in [CONTENT_LENGTH, TRANSFER_ENCODING, HOST, CONNECTION] {
+            headers.remove(framing);
+        }
         let origin = origin_of(&url);
         let mut stripped = false;
         for _ in 0..=MAX_REDIRECTS {
@@ -269,6 +280,7 @@ impl Client {
             {
                 method = Method::GET;
                 body = Bytes::new();
+                headers.remove(CONTENT_TYPE);
             }
             // D's [credentials-stay-with-their-origin]: a hop to another (host, port) carries no credential, and once
             // stripped they never come back, even if a later hop returns to the origin.
