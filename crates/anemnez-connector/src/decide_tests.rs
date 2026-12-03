@@ -83,6 +83,7 @@ fn a_claimed_caller_never_writes_through_a_work_binding_but_may_read() {
     let bindings = [work()];
     let mut r = request(&bindings, "work", "ybor-org", Kind::Write);
     r.caller.strength = Strength::Claimed;
+    r.args.title_matches = Some(true);
     assert_eq!(refused(decide(&r)), vec![Unmet::NeedsVerified { binding: "ybor".into() }]);
     r.method.kind = Kind::Read;
     assert!(matches!(decide(&r), Decision::Allow { .. }), "a read on a claimed caller is recorded as claimed");
@@ -95,6 +96,7 @@ fn a_title_off_the_bindings_pattern_is_refused_and_a_merge_needs_the_persons_act
     r.args.title_matches = Some(false);
     assert_eq!(refused(decide(&r)), vec![Unmet::TitleUnmatched { binding: "ybor".into() }]);
     let mut r = request(&bindings, "work", "ybor-org", Kind::Merge);
+    r.args.title_matches = Some(true);
     assert!(matches!(&refused(decide(&r))[..], [Unmet::PersonActOnly { .. }]));
     r.args.person_act = true;
     assert!(matches!(decide(&r), Decision::Allow { .. }));
@@ -109,6 +111,7 @@ fn a_text_field_the_binding_doesnt_list_never_leaves() {
     assert_eq!(refused(decide(&r)), vec![Unmet::WordsNotAllowed { fields: vec!["outcome".into()] }]);
     let mut r = request(&bindings, "work", "ybor-org", Kind::Write);
     r.args.fields = vec!["outcome".into()];
+    r.args.title_matches = Some(true);
     assert!(matches!(decide(&r), Decision::Allow { ref fields, .. } if *fields == ["outcome"]));
 }
 
@@ -123,6 +126,27 @@ fn a_request_with_three_faults_names_all_three() {
     assert!(unmet.iter().any(|u| matches!(u, Unmet::NoGrant { .. })), "{unmet:?}");
     assert!(unmet.iter().any(|u| matches!(u, Unmet::CrossesRegistry { .. })), "{unmet:?}");
     assert!(unmet.iter().any(|u| matches!(u, Unmet::WordsNotAllowed { .. })), "{unmet:?}");
+}
+
+/// D's [an-unchecked-title-is-unmatched] (m/66444): a write through a title_rule binding the host never checked is
+/// refused, never let through.
+#[test]
+fn a_title_the_host_never_checked_is_refused() {
+    let bindings = [work()];
+    let r = request(&bindings, "work", "ybor-org", Kind::Write);
+    assert_eq!(r.args.title_matches, None);
+    assert_eq!(refused(decide(&r)), vec![Unmet::TitleUnchecked { binding: "ybor".into() }]);
+}
+
+/// D's [scope-is-one-case]: a scope or host entry not in lowercase is refused at load, so matching and overlap
+/// compare one form.
+#[test]
+fn a_mixed_case_scope_or_host_is_refused_at_load() {
+    let a = binding("a", "personal", &["Anemnez"], &[]);
+    assert_eq!(check_bindings(&[a]), Err(BindingError::NotLowercase { id: "a".into(), entry: "Anemnez".into() }));
+    let mut b = binding("b", "personal", &["anemnez"], &[]);
+    b.host = "GitHub.com".into();
+    assert_eq!(check_bindings(&[b]), Err(BindingError::NotLowercase { id: "b".into(), entry: "GitHub.com".into() }));
 }
 
 #[test]
@@ -211,6 +235,10 @@ fn holds(r: &Request<'_>, d: &Decision) {
             );
             assert!(fields.iter().all(|f| b.words.contains(f)), "a field off the binding's words left: {r:?}");
             assert_eq!(b.registry, r.caller.registry, "crossed a registry: {r:?}");
+            assert!(
+                !(r.method.kind.writes() && b.title_rule && r.args.title_matches != Some(true)),
+                "a title_rule write allowed without a checked title: {r:?}"
+            );
         }
         Decision::Refuse(unmet) => {
             assert!(!unmet.is_empty(), "a refusal names something: {r:?}");

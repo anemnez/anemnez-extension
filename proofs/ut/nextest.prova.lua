@@ -427,3 +427,4 @@ spoken_for("decide-never-allows-a-claimed-work-write", "decide::tests::a_claimed
 spoken_for("decide-never-allows-a-claimed-work-write (every combination)", "decide::tests::every_combination_keeps_the_claims")
 spoken_for("a-refusal-names-every-unmet-precondition", "decide::tests::a_request_with_three_faults_names_all_three")
 spoken_for("no-lane-words-leave-without-the-bindings-list", "decide::tests::a_text_field_the_binding_doesnt_list_never_leaves")
+spoken_for("decide-never-allows-a-claimed-work-write (an unchecked title is refused)", "decide::tests::a_title_the_host_never_checked_is_refused")

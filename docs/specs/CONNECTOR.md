@@ -339,6 +339,8 @@ deadline. The host reads config and the log and hands values in.
 - **Org-bound is never a key.** No binding key turns reach on or off (6c).
 - **Who counts as a person is never a key** (github INIT §3b, D m/9). A vendor user id becomes a person only by an Iris
   `person_act` recorded in the chain. A binding may list ids for display only.
+- **One case.** A `host` or `scope` entry not in lowercase is refused at load (D m/66444), so matching and overlap
+  compare one form.
 - **One binding per target.** Two bindings whose scopes overlap on the same host are refused at load, by name. So the
   decide step's "exactly one binding" can't be met by config ordering.
 
@@ -411,6 +413,7 @@ just the first.
 | `CrossesRegistry { binding, caller_registry }` | the binding's registry isn't the caller's | none: refused by design (github INIT §3b) |
 | `NeedsVerified { binding }` | a write through a `work`-registry binding by a `claimed` caller | verified principals (I, M); until then refused |
 | `Policy { rule, fix }` | `title_pattern` unmatched; merge without a person's act | the rule says its fix |
+| `TitleUnchecked { binding }` | a write through a binding with a `title_pattern` the host never checked: fail closed (D m/66444) | the extension's host |
 | `WordsNotAllowed { fields }` | the args carry a text field the binding's `words` doesn't list | the binding's owner lists it, or the caller drops it |
 | `PersonActOnly { method }` | merge, or a mapping of a person, not from a `person_act` | the person, at the card |
 

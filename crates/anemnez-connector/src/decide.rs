@@ -130,6 +130,10 @@ pub enum Unmet {
     TitleUnmatched {
         binding: String,
     },
+    /// A write through a binding with a `title_pattern` that the host never checked: fail closed (D m/66444).
+    TitleUnchecked {
+        binding: String,
+    },
     PersonActOnly {
         method: String,
     },
@@ -155,6 +159,9 @@ impl Unmet {
                 format!("a write through {binding} needs a verified principal (Agora, Prosopon); until then refused")
             }
             Unmet::TitleUnmatched { binding } => format!("the title must match {binding}'s title_pattern"),
+            Unmet::TitleUnchecked { binding } => {
+                format!("the host didn't check the title against {binding}'s title_pattern: the extension's bug")
+            }
             Unmet::PersonActOnly { method } => format!("{method} is a person's act: the person answers its card"),
             Unmet::WordsNotAllowed { fields } => format!(
                 "the binding doesn't allow {} to reach the vendor: its owner lists them in words, or drop them",
@@ -174,6 +181,7 @@ impl Unmet {
             Unmet::CrossesRegistry { .. } => "none: by design",
             Unmet::NeedsVerified { .. } => "I and M (verified principals)",
             Unmet::TitleUnmatched { .. } => "the caller",
+            Unmet::TitleUnchecked { .. } => "the extension's host",
             Unmet::WordsNotAllowed { .. } => "the binding's owner, or the caller",
         }
     }
@@ -239,6 +247,9 @@ pub fn decide(request: &Request<'_>) -> Decision {
         if kind.writes() && b.title_rule && request.args.title_matches == Some(false) {
             unmet.push(Unmet::TitleUnmatched { binding: b.id.clone() });
         }
+        if kind.writes() && b.title_rule && request.args.title_matches.is_none() {
+            unmet.push(Unmet::TitleUnchecked { binding: b.id.clone() });
+        }
         if kind == Kind::Merge && b.merge_by_person && !request.args.person_act {
             unmet.push(Unmet::PersonActOnly { method: request.method.name.clone() });
         }
@@ -261,6 +272,11 @@ pub enum BindingError {
     DuplicateId {
         id: String,
     },
+    /// A host or scope entry not in lowercase: one form, so matching and overlap compare the same (D m/66444).
+    NotLowercase {
+        id: String,
+        entry: String,
+    },
     EmptyScope {
         id: String,
     },
@@ -278,6 +294,9 @@ pub fn check_bindings(bindings: &[Binding]) -> Result<(), BindingError> {
     for (i, a) in bindings.iter().enumerate() {
         if a.scope.is_empty() {
             return Err(BindingError::EmptyScope { id: a.id.clone() });
+        }
+        if let Some(entry) = std::iter::once(&a.host).chain(&a.scope).find(|e| e.to_ascii_lowercase() != **e) {
+            return Err(BindingError::NotLowercase { id: a.id.clone(), entry: entry.clone() });
         }
         for b in &bindings[i + 1..] {
             if a.id == b.id {
