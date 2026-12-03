@@ -412,3 +412,9 @@ spoken_for("tls-is-the-host (an untrusted peer)", "tests::an_untrusted_peer_is_n
 spoken_for("tls-is-the-host (no environment proxy)", "tests::an_environment_proxy_is_ignored")
 spoken_for("tls-is-the-host (no IP literal)", "tests::plain_http_an_ip_literal_and_userinfo_are_refused_by_name")
 spoken_for("tls-is-the-host (credentials stay with their origin)", "tests::a_redirect_to_another_listed_host_drops_the_credentials")
+
+-- The token machine's host (CONNECTOR.md §3).
+spoken_for("every-mint-ends-at-its-bound", "token::tests::a_mint_that_never_answers_passes_its_bound_and_is_retried")
+spoken_for("a-dropped-token-leaves-at-once", "token::tests::a_rejected_tokens_bytes_are_dropped_at_once")
+spoken_for("a-refused-mint-is-never-retried-blind (host)", "token::tests::a_refusal_is_said_to_every_caller_and_nothing_mints_until_cleared")
+spoken_for("one-mint-in-flight (host)", "token::tests::callers_asking_at_once_share_one_mint")

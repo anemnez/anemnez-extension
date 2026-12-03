@@ -52,6 +52,18 @@ pub enum MintFailure {
     Refused,
 }
 
+/// What a vendor's HTTP status says of a mint, read by value (N m/65265 for the vendor half): `None` for a 2xx, which
+/// the minter reads on. 401, 403 and 404 are Refused: the credential, the grant or the installation is wrong or gone, and
+/// a retry sends the same thing. 408, 429 and every 5xx are Transient. Any other answer is Refused, said with its status:
+/// a request the vendor won't take is fixed by a change, never by asking again.
+pub fn failure_of_status(status: u16) -> Option<MintFailure> {
+    match status {
+        200..=299 => None,
+        408 | 429 | 500..=599 => Some(MintFailure::Transient),
+        _ => Some(MintFailure::Refused),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     /// A call wants a token.

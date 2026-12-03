@@ -8,6 +8,11 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The token machine this crate hosts (CONNECTOR.md §3): its decisions are the kernel's, never the host's.
+anemnez-connector = { workspace = true }
+# A token's bytes are zeroed when the last copy drops.
+zeroize = "1"
+tracing = { workspace = true }
 # The manifest's egress entry, its one type and check (D m/66513): the list a manifest checks is the list admitted.
 anemnez-extension = { workspace = true }
 # One HTTP/1.1 exchange per hop on hyper 1 (tonic 0.12's, so no second copy), over a stream the caller's `Dial` gives:
@@ -20,7 +25,7 @@ bytes = { workspace = true }
 # rustls with the system's roots, the swarm's one TLS stack (as Agora, Herald and Artichoke lock it).
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 rustls-native-certs = "0.8"
-tokio = { version = "1", features = ["net", "rt", "io-util"] }
+tokio = { version = "1", features = ["net", "rt", "io-util", "sync", "macros"] }
 url = "2"
 # Every bound on the injected clock (rule 3), never tokio's time.
 anemnez-clock = { workspace = true }
