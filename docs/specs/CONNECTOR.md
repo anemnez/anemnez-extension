@@ -355,6 +355,17 @@ records on the registry's replicated chain, the same log as the audit records (Â
   org-bound binding they live in the extension's **host-local store**, which isn't replicated and is read only
   through its API on that host, by cursor (rule 12). The store's placement is the guard. No `Reach` variant is needed,
   G rules, and the store is not a declared events kind.
+- **An org-bound binding is pinned to one host** (D's [reference-after-the-holder-moves], m/66072). Its config, its
+  credential (Ladon's sealed copy, which answers `not-held-here` elsewhere, N m/65265), its host-local store and its
+  watch all live on that host. Its holder is elected among that host's instances only, so a failover elsewhere never
+  takes it.
+  <!-- claim: an-org-bound-reference-is-answered-by-name-off-its-host -->
+  - A reference read on another host is answered `OnHost { host }`, by name: "ask there". Never empty, never Unclear.
+  - With its host down, the binding is down. Its calls and references answer `HostDown { host, since }`, said once into
+    Health, never failed over.
+  - A store whose host is retired answers `Gone { host }` for every reference into it.
+  - The store is never copied to another host to keep a reference alive: that would undo the guard.
+  A Swarm binding isn't pinned: its holder moves with the leader, and its references are served wherever it leads.
 
 ### 6d. decide (a pure function)
 
