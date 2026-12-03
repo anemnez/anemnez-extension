@@ -144,9 +144,9 @@ dependencies = [
 
 [[package]]
 name = "anemnez-layout"
-version = "0.1.156+163e7a53496d"
+version = "0.1.162+434ecd98610f"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "c3e4a5cc4e8aac8c32019a0aaa0efba156528ce93a05bc0710b5402f67d56b79"
+checksum = "0609664d46d848fc83a9742e448f1f0c8467a281fe6d017e0f8ae1292e9a6a42"
 dependencies = [
  "anemnez-sim-io",
 ]
@@ -524,7 +524,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1446,7 +1446,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1736,7 +1736,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
