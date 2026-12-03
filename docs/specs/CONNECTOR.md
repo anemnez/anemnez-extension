@@ -292,8 +292,9 @@ declaration, enforced in this one client, not an OS sandbox. So this client is t
   (rule 5).
 - **Credentials stay with their origin** (D's [credentials-stay-with-their-origin], m/66141). A hop to another
   (host, port) drops `Authorization`, `Proxy-Authorization`, `Cookie` and every header the request marks as a
-  credential, and they never return on a later hop. The caller never frames a body: the client sets each hop's
-  `Content-Length`.
+  credential, and they never return on a later hop. The caller never frames a request: its `Content-Length`,
+  `Transfer-Encoding`, `Host` and `Connection` are dropped and the client sets each hop's, and a hop turned into a
+  GET drops `Content-Type` (M m/66143).
 - **[one-client]:** a standards row (E) flags any outbound HTTP client crate (reqwest, a hyper client, ureq) in a
   connector product outside anemnez-connector-host.
 
