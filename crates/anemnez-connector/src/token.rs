@@ -93,6 +93,10 @@ pub enum Action {
     },
     /// Forget the token's bytes; the host zeroes them.
     Drop,
+    /// Hold the bytes of the mint that just answered: emitted only when this step took that `Minted`, so a mint the
+    /// machine didn't take (one that lands after the machine refused) is never held (D's should
+    /// [held-only-if-the-machine-took-it], m/67755). After a `Drop` in the same step, the new bytes replace the old.
+    Keep,
     /// Say why minting stopped, once (rule 15).
     Say {
         why: String,
@@ -185,11 +189,15 @@ impl Token {
         let mut actions = Vec::new();
         match (self.state.clone(), event) {
             (State::Absent, Event::Need) => self.mint(&mut actions, now, None),
-            (State::Minting { .. }, Event::Minted { expires }) => self.minted(now, jitter, expires),
+            (State::Minting { .. }, Event::Minted { expires }) => {
+                actions.push(Action::Keep);
+                self.minted(now, jitter, expires);
+            }
             (State::Refreshing { .. }, Event::Minted { expires }) => {
                 // The old bytes are dropped and the host holds the new: the state says the new expiry, short or not,
                 // so usable() never promises past what the host holds (M's must, m/65402).
                 actions.push(Action::Drop);
+                actions.push(Action::Keep);
                 self.minted(now, jitter, expires);
             }
             (State::Minting { .. }, Event::MintFailed { why, failure }) => match failure {

@@ -144,11 +144,14 @@ impl Tokens {
 async fn run(mut machine: Token, minter: Arc<dyn Minter>, clock: Clock, mut rx: mpsc::UnboundedReceiver<Msg>) {
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<(Event, Option<Secret>)>();
     let mut held: Option<Secret> = None;
+    // A mint's bytes as they land: held only when the machine's step says Keep, and dropped (zeroed) otherwise.
+    let mut landed: Option<Secret>;
     let mut waiters: Vec<oneshot::Sender<Result<Secret, Unavailable>>> = Vec::new();
     let mut draws = Draws::default();
     loop {
         let wake =
             machine.deadline().map(|at| Duration::from_nanos(at.nanos().saturating_sub(clock.now_host().nanos())));
+        landed = None;
         let event = tokio::select! {
             msg = rx.recv() => match msg {
                 None => return,
@@ -161,9 +164,7 @@ async fn run(mut machine: Token, minter: Arc<dyn Minter>, clock: Clock, mut rx: 
                 Some(Msg::Cleared) => Event::Cleared,
             },
             Some((event, secret)) = done_rx.recv() => {
-                if let Some(secret) = secret {
-                    held = Some(secret);
-                }
+                landed = secret;
                 event
             }
             () = sleep_for(&clock, wake) => Event::Tick,
@@ -195,6 +196,7 @@ async fn run(mut machine: Token, minter: Arc<dyn Minter>, clock: Clock, mut rx: 
                     });
                 }
                 Action::Drop => held = None,
+                Action::Keep => held = landed.take(),
                 Action::Say { why } => tracing::warn!(target: "anemnez_connector_host::token", %why, "minting stopped"),
             }
         }
