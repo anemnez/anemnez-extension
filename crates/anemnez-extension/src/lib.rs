@@ -15,6 +15,7 @@ pub mod cursor;
 pub mod describe;
 pub mod described;
 pub mod descriptor;
+pub mod egress;
 pub mod exposure;
 pub mod health;
 pub mod label;
