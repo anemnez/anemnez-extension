@@ -1,6 +1,7 @@
 # CONNECTOR: what an extension that speaks to an outside service shares
 
-Status: v0.5, K, 2026-12-02. v0.5 takes D's changes on 3a312f88 (m/65191): the watch's unanswered append
+Status: v0.6, K, 2026-12-03. v0.6 adds §6: bindings (with D's [mirror-opts-in-to-words]), the id map, reach
+(adopting hydramq-message's `Reach`) and decide, for review before code. v0.5 takes D's changes on 3a312f88 (m/65191): the watch's unanswered append
 settles by reading the chain; GitHub's wall-time expiry enters as Host once; a failing watch is said. v0.4 adds §3 token, §4 watch and §5 the host's egress client (D m/65073), for
 review before their kernels. §1–§2 approved by D (m/65027); their kernels in `crates/anemnez-connector`. v0.3 takes D's changes on 137bc4db5937 (m/65006): five musts
 [ours-is-decidable], [read-back-is-consistent], [conflict-after-unclear-reads-back], [a-call-has-a-total-bound],
@@ -19,8 +20,8 @@ adapter over these. Two users from the first day, so this is the shared home (ru
 |---|---|---|
 | call: one outbound request, fenced, resolved by value | §1 machine | which methods write, the read-back request |
 | rate: when the next request may go | §2 machine | reading the vendor's headers into a `Signal` |
-| token: a credential's life | §3 (next) | the grant (Ladon jwt edge for github, value edge for jira) |
-| id map, bindings, decide | §4 (next) | the vendor's keys and scopes |
+| token: a credential's life | §3 | the grant (Ladon jwt edge for github, value edge for jira) |
+| bindings, id map, reach, decide | §6 | the vendor's keys, scope words and closed `words` list |
 | egress HTTP client | host crate | the base URL, from `[[egress]]` |
 
 Adopted, never rebuilt: `anemnez-clock` Host and `Backoff` (SHARED rows 4, 16, 24), `Read<T>` (46),
@@ -298,7 +299,105 @@ declaration, enforced in this one client, not an OS sandbox. So this client is t
 - **[one-client]:** a standards row (E) flags any outbound HTTP client crate (reqwest, a hyper client, ureq) in a
   connector product outside anemnez-connector-host.
 
-## 6. Next
+## 6. Bindings, the id map, reach and decide
 
-id map (opaque id ↔ vendor key, on the replicated log, org-bound by type), bindings (`accounts.toml`,
-`schema = 1`), decide (caller, grant, binding, policy, method → Allow | Refuse(named)).
+Proposed in v0.6 for D's review, before code. Each is either a pure function or a fold, so none of them has a
+deadline. The host reads config and the log and hands values in.
+
+### 6a. Bindings (`accounts.toml`, `anemnez-config`, SHARED row 32)
+
+`schema = 1`. Each `[[binding]]` carries the shared keys below; an adapter's own keys sit in its own table.
+
+| Key | Meaning | At load |
+|---|---|---|
+| `id` | stable name: in audit records, refusals and the id map | unique, `[a-z0-9-]{1,40}`, refused by name otherwise |
+| `host` | the vendor's host (github: `github.com` or a GHES host; jira: the site) | must be one of the product's `[[egress]]` hosts |
+| `scope` | the owners (github) or projects (jira) it reaches, and no others | non-empty, case-folded, no wildcard |
+| `credential` | a `secret://<registry>/<name>` reference, plus the adapter's kind (app, token, basic) | the registry is read from the ref; a config that states another is refused (github INIT §3b) |
+| `edge` | `value` or `jwt` | a `work`-registry github binding with `value` is refused (N's must 1) |
+| `policy` | the org's rules as data: `title_pattern`, `merge = "person"`, `close = "auto" \| "confirm"` | a pattern is anchored and capped at 512 bytes at load |
+| `words` | **the vendor-bound text fields this binding allows** (D's [mirror-opts-in-to-words], m/65164) | default `[]`; only names from the adapter's closed list |
+
+- **`words` defaults to none.** For jira, the closed list is `outcome` and `why`. With `words = []`, the mirror says
+  `finished` or `returned` and nothing a lane wrote. A lane's words leave for a vendor only when a person lists the
+  field in that binding. The list's names are checked against the adapter's closed list, so a typo is refused at load,
+  never read as "none".
+- **Org-bound is never a key.** No binding key turns reach on or off (6c).
+- **Who counts as a person is never a key** (github INIT §3b, D m/9). A vendor user id becomes a person only by an Iris
+  `person_act` recorded in the chain. A binding may list ids for display only.
+- **One binding per target.** Two bindings whose scopes overlap on the same host are refused at load, by name. So the
+  decide step's "exactly one binding" can't be met by config ordering.
+
+### 6b. The id map (a fold over the registry's chain)
+
+Org-bound targets leave the host only as an opaque id (E m/63133). The map from `(host, vendor key)` to opaque id is
+records on the registry's replicated chain, the same log as the audit records (§1, rule 7). The fold is pure:
+`IdMap::fold(records) -> IdMap`.
+
+<!-- claim: an-id-maps-first-record-wins -->
+- **Minting.** A new id is 128 random bits from the host (`tracker:` or `forge:` plus base32). It is appended as
+  `Mapped { id, host, key, binding }`. **The first record for a `(host, key)` wins.** A later record for the same key is
+  folded as a duplicate: never a second id, and counted.
+- **An unanswered mapping append is settled by value** (rule 5), as the watch settles: the host reads the chain for
+  `(host, key)`.
+  - Our id there: landed.
+  - None: append again with the same id.
+  - Another id: adopt it. Another holder minted first, and first-wins makes theirs the id. Nothing is lost.
+  So two holders racing across a failover agree, and nothing needs a lock.
+- **A vendor key that moves** (a GitHub repo renamed, a Jira issue moved to another project) gets a `Moved { id, key }`
+  record. The id stays, so Ergon's `tracker:<id>` never changes.
+- **Reads.** `id_of(host, key)` and `key_of(id)` are served only by the owning extension on its host. The map never
+  appears in a fact, a post or an event body.
+
+### 6c. Reach (adopted: `hydramq_message::Reach`, MESSAGE.md §7)
+
+`reach_of(host, owner_or_project, swarm_orgs) -> Reach` is pure and denies by default.
+
+<!-- claim: reach-is-the-types-never-configs -->
+- It is `Swarm` only when the product's `[swarm] orgs` names that exact `host/owner` (github; when absent:
+  github.com/anemnez, github.com/prova-rs, github.com/archetect) or that site (jira: none named today).
+- Everything else is `OrgBound { org: Some(<binding id>) }`.
+- Every fact the extension emits is stamped with it (hydramq-message's `Stamp.reach`), so the router, `stoa::post` and
+  Ergon guard on one value.
+- An OrgBound fact carries only the opaque id and states (`approved`, `changes`, `stale`, `finished`). Its emitter is a
+  typed constructor that takes no free text, so the guard is a type, not a check someone remembers.
+
+### 6d. decide (a pure function)
+
+`decide(&Request) -> Decision`. A `Request` is `{ caller: Caller, method: Method, target: Target, grant: Consent,
+bindings: &Bindings, args: &Args }`. The host fills `grant` from anemnez-consent's answer for (caller, capability,
+target). **Iris never sees a token, and decide never calls consent.**
+
+The answer is `Allow { binding, reach, fields }`, where `fields` is the vendor-bound words this call may carry, or
+`Refuse(Vec<Unmet>)`. A refusal names **every** unmet precondition, each with its fix and whose it is (rule 15), never
+just the first.
+
+| Unmet | When | Fix, and whose |
+|---|---|---|
+| `NoGrant { capability, resource }` | consent answered Deny or no grant | `iris raise <capability> <resource>`; the person's |
+| `GrantAsks { card }` | consent answered Ask | the card raised; the person's |
+| `NoBinding { host, owner }` | no binding's scope holds the target | a person adds one in `accounts.toml` |
+| `CrossesRegistry { binding, caller_registry }` | the binding's registry isn't the caller's | none: refused by design (github INIT §3b) |
+| `NeedsVerified { binding }` | a write through a `work`-registry binding by a `claimed` caller | verified principals (I, M); until then refused |
+| `Policy { rule, fix }` | `title_pattern` unmatched; merge without a person's act | the rule says its fix |
+| `WordsNotAllowed { fields }` | the args carry a text field the binding's `words` doesn't list | the binding's owner lists it, or the caller drops it |
+| `PersonActOnly { method }` | merge, or a mapping of a person, not from a `person_act` | the person, at the card |
+
+<!-- claim: decide-never-allows-a-claimed-work-write -->
+<!-- claim: a-refusal-names-every-unmet-precondition -->
+<!-- claim: no-lane-words-leave-without-the-bindings-list -->
+Its invariants, held in rows and a walk over (caller strength, consent answer, bindings, method, args):
+- Allow names exactly one binding, and that binding's scope holds the target.
+- A write through a `work` binding is never allowed for a `claimed` caller.
+- `fields` is always a subset of the binding's `words`. A field outside it never reaches the call kernel, so the
+  mirror's comment is built from `fields` alone.
+- Refuse lists every unmet precondition: a request with two faults names both.
+- `reach` is always `reach_of`'s answer, never an argument.
+
+**Where it runs.** The API plane, after `caller::judge` and before the call kernel's `Start` (§1). The intent record
+(§1) carries the decision's binding, grant id and reach, so the audit chain shows why each write went out.
+
+## 7. Next
+
+The host crate: the egress client (§5), then the holder wiring (row 70, from `anemnez-swarm-client`, J's should), the
+recovered intent naming the outcome it closes (D's row), and Ladon's refusal names (N m/65265, `is_refusal`).
