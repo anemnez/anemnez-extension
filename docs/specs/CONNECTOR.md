@@ -359,8 +359,14 @@ records on the registry's replicated chain, the same log as the audit records (Â
 - Everything else is `OrgBound { org: Some(<binding id>) }`.
 - Every fact the extension emits is stamped with it (hydramq-message's `Stamp.reach`), so the router, `stoa::post` and
   Ergon guard on one value.
-- An OrgBound fact carries only the opaque id and states (`approved`, `changes`, `stale`, `finished`). Its emitter is a
-  typed constructor that takes no free text, so the guard is a type, not a check someone remembers.
+- **Two kinds of fact, two types.** A fact that may leave the host (`Swarm`, or `OrgBound` to its org's sinks)
+  carries only the opaque id and states (`approved`, `changes`, `stale`, `finished`). Its emitter is a typed
+  constructor that takes no free text, so the guard is a type, not a check someone remembers.
+- **Host-only facts** carry the vendor's words for an org-bound binding: a comment's body and login, a PR's address
+  (github INIT v0.7.2, One). They go only to a host-local stream that isn't replicated and is read only through the
+  extension's own API on that host, by cursor (rule 12). Horai on that host follows it. `Reach` has no host-only
+  variant today, so the stream's locality is what keeps the words on the host, not a stamp. A separate ask to G is
+  whether `Reach` should name it, and this adopts that variant if it comes.
 
 ### 6d. decide (a pure function)
 
