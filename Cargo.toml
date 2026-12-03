@@ -34,11 +34,11 @@ anemnez-sim = { version = "0.1.68", registry-index = "sparse+http://127.0.0.1:77
 # The one face for every product's events (fabric EVENTS.md §6a): the client reads it over Events/Call.
 # hydramq's leaves by version from Artichoke's index, as their layout, sim and clock are, so the gate proves the crates a
 # consumer resolves, one copy of each (E m/58653; ergon:M/extension-hydramq-by-version).
-hydramq-events = { version = "0.5.213", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
+hydramq-events = { version = "0.5.214", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 # A recipient's rise-only marks (CONTRACT.md §2a, the cursor face): hydramq-cursor's kernel, never a second one.
-hydramq-cursor = { version = "0.5.213", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
+hydramq-cursor = { version = "0.5.214", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 # The message codec, dev-only: a row builds a request of a kind hydramq-events can't name (ergon:M/events-carried-read).
-hydramq-message = { version = "0.5.213", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
+hydramq-message = { version = "0.5.214", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 tonic = "0.12"
 # A product's own HTTP routes on the API plane (ProductRoutes::http): tonic 0.12's own axum, so a Router converts.
 axum = { version = "0.7", default-features = false }
