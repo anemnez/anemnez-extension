@@ -79,7 +79,7 @@ fn refresh_starts_lead_before_expiry_and_the_old_token_stays_usable() {
     assert_eq!(t.state(), &State::Refreshing { expires: at(3600), deadline: at(3490) });
     assert_eq!(t.usable(at(3481)), Some(Some(at(3600))));
     let actions = t.step(at(3482), 0, Event::Minted { expires: Some(at(7200)) });
-    assert_eq!(actions, vec![Action::Drop], "the old token's bytes are forgotten");
+    assert_eq!(actions, vec![Action::Drop, Action::Keep], "the old token's bytes are forgotten, the new held");
     assert_eq!(t.state(), &State::Fresh { expires: Some(at(7200)) });
 }
 
@@ -238,4 +238,21 @@ fn a_vendors_status_says_refused_or_transient_by_value() {
     for transient in [408, 429, 500, 502, 503, 504] {
         assert_eq!(failure_of_status(transient), Some(MintFailure::Transient), "{transient}");
     }
+}
+
+/// D's should [held-only-if-the-machine-took-it] (m/67755): a Minted the machine takes says Keep; one it doesn't says
+/// nothing, so its bytes are never held. The path: the machine's own Minting deadline passes first (it waits on Backoff),
+/// and the mint, answered at the edge of its bound, lands after, in Waiting.
+#[test]
+fn only_a_mint_the_machine_takes_is_kept() {
+    let mut t = Token::new(policy()).expect("a policy");
+    assert_eq!(t.step(at(0), 0, Event::Need), vec![MINT]);
+    assert_eq!(t.step(at(1), 0, Event::Minted { expires: Some(at(3600)) }), vec![Action::Keep]);
+    let mut t = Token::new(policy()).expect("a policy");
+    t.step(at(0), 0, Event::Need);
+    t.step(at(10), 0, Event::Tick);
+    assert!(matches!(t.state(), State::Waiting { .. }), "{:?}", t.state());
+    let late = t.step(at(10), 0, Event::Minted { expires: Some(at(3600)) });
+    assert!(!late.contains(&Action::Keep), "a mint the machine didn't take is never held: {late:?}");
+    assert!(t.usable(at(10)).is_none(), "and nothing is usable");
 }
