@@ -1113,7 +1113,12 @@ would say the wrong cause (A m/33362); naming none still builds the plane with n
 descriptor the product serves, such as the SDK's replica `Open`, is named with `ApiFaces::product_callers_in`, judged
 against the descriptor that declares it (A m/33037), and either call order gives the same set; a method given two
 allow-lists, from two places, is refused when the faces are built (`product-callers-twice`), never the later one
-silently (D m/33063). Each `callers = PRODUCT` method no list names is said once at build,
+silently (D m/33063). A product that lends another one method lends it that method alone: `ApiFaces::confined(&[..])`
+names identifiers that, once proven (carried and house-signed, or this host's peer whose code was read), reach only
+the methods whose allow-lists name them, and every other path is refused `product-caller-confined` before any other
+rule, the log's events and Describe included (O m/67787, D's `one-verb-each`). Confinement binds a proven caller and is not a
+sandbox: a caller whose code doesn't read is never a product caller at all, so it is judged by its role's other rules,
+as any process of the same user is (E's nit). Each `callers = PRODUCT` method no list names is said once at build,
 a WARN by name, so the gap is seen before a caller meets it (D m/33036). A code identity never opens any other
 method: a carried write from an agent still needs its bound token (`carried-write-unbound`).
 

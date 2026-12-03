@@ -50,9 +50,9 @@ use anemnez_extension::options::Effect;
 use anemnez_extension::peer::{
     BOUND_DECIDED_NOT_A_METHOD, CARRIED_CLAIM_NOT_A_LANE, CARRIED_NO_PREFACE, CARRIED_WRITE_UNBOUND,
     CLAIMED_METHOD_NOT_A_READ_OR_WRITE, CLAIMED_WRITE_NOT_A_WRITE, DESCRIPTOR_UNCHECKED, FABRICD_READS_DESCRIBE_ONLY,
-    FAR_CALLER_NOT_HOUSE, HOUSE_READS_FACES_ONLY, NOT_JUDGED, PRODUCT_CALLER_NOT_ALLOWED, PRODUCT_CALLER_STAMPED,
-    PRODUCT_CALLER_UNPROVEN, PRODUCT_CALLER_UNTRUSTED, PRODUCT_CALLERS_NOT_A_PRODUCT_METHOD, PRODUCT_CALLERS_TWICE,
-    PRODUCT_CALLERS_UNNAMED, Role, STAMP_NOT_FROM_AGORA,
+    FAR_CALLER_NOT_HOUSE, HOUSE_READS_FACES_ONLY, NOT_JUDGED, PRODUCT_CALLER_CONFINED, PRODUCT_CALLER_NOT_ALLOWED,
+    PRODUCT_CALLER_STAMPED, PRODUCT_CALLER_UNPROVEN, PRODUCT_CALLER_UNTRUSTED, PRODUCT_CALLERS_NOT_A_PRODUCT_METHOD,
+    PRODUCT_CALLERS_TWICE, PRODUCT_CALLERS_UNNAMED, Role, STAMP_NOT_FROM_AGORA,
 };
 use anemnez_extension::teaching::{RetryClass, Teaching, Whose, status_details};
 use tonic::body::BoxBody;
@@ -90,11 +90,12 @@ pub enum PlaneRefusal {
     BoundDecidedNotAMethod,
     HouseReadsFacesOnly,
     FarCallerNotHouse,
+    ProductCallerConfined,
 }
 
 impl PlaneRefusal {
     /// Every refusal, in the one order [`PLANE_REFUSALS`] lists their names.
-    pub const ALL: [PlaneRefusal; 19] = [
+    pub const ALL: [PlaneRefusal; 20] = [
         PlaneRefusal::NotJudged,
         PlaneRefusal::FabricdReadsDescribeOnly,
         PlaneRefusal::StampNotFromAgora,
@@ -114,6 +115,7 @@ impl PlaneRefusal {
         PlaneRefusal::BoundDecidedNotAMethod,
         PlaneRefusal::HouseReadsFacesOnly,
         PlaneRefusal::FarCallerNotHouse,
+        PlaneRefusal::ProductCallerConfined,
     ];
 
     /// Its name on the wire, as every reader matches it.
@@ -139,6 +141,7 @@ impl PlaneRefusal {
             PlaneRefusal::BoundDecidedNotAMethod => BOUND_DECIDED_NOT_A_METHOD,
             PlaneRefusal::HouseReadsFacesOnly => HOUSE_READS_FACES_ONLY,
             PlaneRefusal::FarCallerNotHouse => FAR_CALLER_NOT_HOUSE,
+            PlaneRefusal::ProductCallerConfined => PRODUCT_CALLER_CONFINED,
         }
     }
 
@@ -203,6 +206,10 @@ impl PlaneRefusal {
                  through aegisd without a preface proving the house's team: call from a team-signed house build, or ask \
                  the product's owner to name the method in its far rule",
             ),
+            PlaneRefusal::ProductCallerConfined => Some(
+                "this product caller is confined to the methods its product names it on: it reaches no other path here, \
+                 the log's events and Describe included",
+            ),
         }
     }
 
@@ -228,7 +235,8 @@ impl PlaneRefusal {
             | PlaneRefusal::DescriptorUnchecked
             | PlaneRefusal::BoundDecidedNotAMethod
             | PlaneRefusal::HouseReadsFacesOnly
-            | PlaneRefusal::FarCallerNotHouse => Whose::Caller,
+            | PlaneRefusal::FarCallerNotHouse
+            | PlaneRefusal::ProductCallerConfined => Whose::Caller,
         }
     }
 
@@ -254,7 +262,8 @@ impl PlaneRefusal {
             | PlaneRefusal::DescriptorUnchecked
             | PlaneRefusal::BoundDecidedNotAMethod
             | PlaneRefusal::HouseReadsFacesOnly
-            | PlaneRefusal::FarCallerNotHouse => self.name(),
+            | PlaneRefusal::FarCallerNotHouse
+            | PlaneRefusal::ProductCallerConfined => self.name(),
         }
     }
 
@@ -492,6 +501,8 @@ fn checked(
 pub struct ProductCallers {
     methods: Arc<HashSet<String>>,
     allowed: Arc<std::collections::HashMap<String, Vec<String>>>,
+    /// Product callers, by signing identifier, that reach only the methods naming them ([`ProductCallers::confined`]).
+    confined: Arc<HashSet<String>>,
 }
 
 impl ProductCallers {
@@ -514,7 +525,41 @@ impl ProductCallers {
             }
             allowed.insert((*method).to_owned(), identifiers.iter().map(|i| (*i).to_owned()).collect());
         }
-        Ok(ProductCallers { methods: Arc::new(methods), allowed: Arc::new(allowed) })
+        Ok(ProductCallers { methods: Arc::new(methods), allowed: Arc::new(allowed), confined: Arc::default() })
+    }
+
+    /// The same, with each of `identifiers` confined (O m/67787, D's `one-verb-each`): a caller proven to be one of
+    /// them, carried with a preface proving the house's team or this host's peer whose code was read, reaches only the
+    /// methods whose allow-list names it, and every other path on the plane is refused
+    /// [`PRODUCT_CALLER_CONFINED`] before any service sees the call, the log's events and Describe included. So a
+    /// product that lets another call one method lends it that method alone, never its reads.
+    #[must_use]
+    pub fn confined(self, identifiers: &[&str]) -> ProductCallers {
+        let mut confined = (*self.confined).clone();
+        confined.extend(identifiers.iter().map(|i| (*i).to_owned()));
+        ProductCallers { confined: Arc::new(confined), ..self }
+    }
+
+    /// Whether a call to `path` from `judged` is within its confinement: always, for a caller not proven to be a
+    /// confined identifier; for one that is, only a method whose allow-list names it. Pure.
+    ///
+    /// # Errors
+    /// [`PRODUCT_CALLER_CONFINED`].
+    pub fn confines(&self, judged: &Judged, path: &str) -> Result<(), &'static str> {
+        if self.confined.is_empty() {
+            return Ok(());
+        }
+        let proven = if judged.role == Role::Carried { house_signed(judged) } else { local_signed(judged) };
+        let Ok(caller) = proven else { return Ok(()) };
+        let identifier = &caller.identity.identifier;
+        if !self.confined.contains(identifier) {
+            return Ok(());
+        }
+        if self.allowed(path).is_some_and(|names| names.contains(identifier)) {
+            Ok(())
+        } else {
+            Err(PlaneRefusal::ProductCallerConfined.name())
+        }
     }
 
     /// Whether `path` is one a product calls.
@@ -544,7 +589,9 @@ impl ProductCallers {
                 return Err((PlaneRefusal::ProductCallersTwice.name(), method.clone()));
             }
         }
-        Ok(ProductCallers { methods: Arc::new(methods), allowed: Arc::new(allowed) })
+        let mut confined = (*self.confined).clone();
+        confined.extend(other.confined.iter().cloned());
+        Ok(ProductCallers { methods: Arc::new(methods), allowed: Arc::new(allowed), confined: Arc::new(confined) })
     }
 
     /// The `callers = PRODUCT` methods no allow-list names, sorted: each refused at the call
@@ -857,8 +904,8 @@ pub fn said_on(name: &'static str, path: &str) -> String {
 
 /// Every name the API plane refuses with, at a call or when the plane is built: the one list [`said`] and [`taught`]
 /// answer for, held by a row that reads this file's own refusals, so a new name can't go untaught (D m/30986).
-pub const PLANE_REFUSALS: [&str; 19] = {
-    let mut names = [""; 19];
+pub const PLANE_REFUSALS: [&str; 20] = {
+    let mut names = [""; 20];
     let mut i = 0;
     while i < PlaneRefusal::ALL.len() {
         names[i] = PlaneRefusal::ALL[i].name();
@@ -1262,6 +1309,13 @@ where
         // The far rule first: a stranger from another host is answered before any service or other rule reads the call.
         if let Some(rule) = &self.far
             && let Err(name) = rule.admits(&request, self.clock.0.as_ref())
+        {
+            return Either::Left(std::future::ready(Ok(forbidden(request.headers(), name, request.uri().path()))));
+        }
+        // A confined product caller next: it reaches the methods naming it and nothing else, before any other rule
+        // could admit it as a read (O m/67787).
+        if let Some(judged) = request.extensions().get::<Judged>()
+            && let Err(name) = self.products.confines(judged, request.uri().path())
         {
             return Either::Left(std::future::ready(Ok(forbidden(request.headers(), name, request.uri().path()))));
         }

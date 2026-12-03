@@ -11,6 +11,11 @@ publish.workspace = true
 # so a `serve` feature one consumer turned on would put tokio and the clock into every other
 # consumer's kernel build. The kernel stays pure; this is the async layer above it.
 
+[features]
+# Judged::signed and Judged::carried_from, for a product's rows that walk its plane: never in a shipped build (E's nit
+# row-judgments-public). A product takes it in its dev-dependencies.
+test-support = []
+
 [dependencies]
 anemnez-extension.workspace = true
 anemnez-trust.workspace = true

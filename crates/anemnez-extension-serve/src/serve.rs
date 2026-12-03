@@ -175,6 +175,15 @@ impl ApiFaces {
         Ok(ApiFaces { products, ..self })
     }
 
+    /// The same, with each of `identifiers` confined to the product methods whose allow-lists name it: a caller proven to
+    /// be one reaches those methods alone, and every other path is refused `product-caller-confined`, the log's events
+    /// and Describe included (O m/67787; [`crate::plane::ProductCallers::confined`]).
+    #[must_use]
+    pub fn confined(self, identifiers: &[&str]) -> ApiFaces {
+        let products = self.products.clone().confined(identifiers);
+        ApiFaces { products, ..self }
+    }
+
     /// The same, with the API plane admitting carried calls with a claimed lane to `methods` (D m/28960), each a
     /// `write` in the descriptor this Describe serves, for a lane `is_lane` says is the product's own (D m/29077).
     ///

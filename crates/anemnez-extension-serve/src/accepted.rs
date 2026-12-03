@@ -36,6 +36,10 @@ pub struct Judged {
     pub carried: Option<Preface>,
 }
 
+/// The audit token [`Judged::signed`] and [`Judged::carried_from`] say: this user's, a fixed pid and version.
+#[cfg(any(test, feature = "test-support"))]
+const ROW_TOKEN: [u32; 8] = [501, 501, 20, 501, 20, 41, 100_001, 7];
+
 /// The whole audit token of a connection's peer, as its accept read it, once (the token, its code, the token
 /// again: D m/19411). It names the process as the OS knows it, so a product can hand it to another that judges a
 /// caller by it (Agora's WhoIs), never a second read of the socket. Only the accepting side makes one.
@@ -43,6 +47,30 @@ pub struct Judged {
 pub struct PeerToken(pub [u32; 8]);
 
 impl Judged {
+    /// A connection judged `role`, this host's peer signed by `team` as `identifier`, as an accept would judge it: for a
+    /// product's row that walks every path of its plane (O m/67787, D m/67766). Its token is a fixed one, never a
+    /// process's; a plane is only ever handed a real one by its accept.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn signed(role: Role, team: &str, identifier: &str) -> Judged {
+        let code = Ok(anemnez_extension::peer::Code { identifier: identifier.to_owned(), team: team.to_owned() });
+        Judged { peer: Peer::from_token(ROW_TOKEN, code), role, token: None, carried: None }
+    }
+
+    /// A call aegisd carried from `node`, its preface saying the far caller is signed by `team` as `identifier`
+    /// ([`Role::Carried`]), as an accept would judge it: for a product's row, as [`Judged::signed`] is. The peer is aegisd
+    /// itself, its own code unread here, as the carried rules never judge it by that.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn carried_from(node: &str, team: &str, identifier: &str) -> Judged {
+        let holder = anemnez_extension::carried::Holder { unique_id: 1, boot: "row".to_owned() };
+        let code =
+            anemnez_extension::carried::CodeIdentity { team: team.to_owned(), identifier: identifier.to_owned() };
+        let preface = Preface::new(node, Vec::new(), holder).with_code(code);
+        let peer = Peer::from_token(ROW_TOKEN, Err("aegisd, judged by its own plane".to_owned()));
+        Judged { peer, role: Role::Carried, token: None, carried: Some(preface) }
+    }
+
     /// The peer's whole audit token, when the accept handed it in: `None` for a connection built with
     /// [`Accepted::new`], which a caller that needs the token refuses by name, never falling back to a stamp.
     #[must_use]

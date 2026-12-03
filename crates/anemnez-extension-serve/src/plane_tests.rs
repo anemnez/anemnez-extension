@@ -21,9 +21,9 @@ use crate::plane::{
 use crate::serve_tests::{land_descriptor_as, land_descriptor_in, land_descriptor_with};
 
 const DESCRIBE: &str = "/anemnez.extension.v1.Describe/Get";
-const FUNCTIONAL: &str = "/minion.v1.Minion/AppsList";
+pub(crate) const FUNCTIONAL: &str = "/minion.v1.Minion/AppsList";
 
-fn judged(role: Role) -> Judged {
+pub(crate) fn judged(role: Role) -> Judged {
     let code = Ok(Code { identifier: "ai.anemnez.x".into(), team: "TEAM1".into() });
     Accepted::new((), Peer::from_token([501, 501, 20, 501, 20, 41, 100_001, 7], code), role).judged().clone()
 }
@@ -31,7 +31,7 @@ fn judged(role: Role) -> Judged {
 /// A service that answers OK and keeps what the plane put on the request as a `T`: `Some(Some(t))` when it ran with one,
 /// `Some(None)` when it ran without, `None` when the plane refused before it.
 #[derive(Clone)]
-struct Seen<T>(std::sync::Arc<std::sync::Mutex<Option<Option<T>>>>);
+pub(crate) struct Seen<T>(std::sync::Arc<std::sync::Mutex<Option<Option<T>>>>);
 
 impl<T> Default for Seen<T> {
     fn default() -> Self {
@@ -56,6 +56,34 @@ impl<T: Clone + Send + Sync + 'static> tower_service::Service<http::Request<toni
         *self.0.lock().expect("seen") = Some(request.extensions().get::<T>().cloned());
         std::future::ready(Ok(http::Response::new(tonic::body::empty_body())))
     }
+}
+
+/// A call to `path` from `judged`, carrying `stamp` when given, through a plane whose product callers are `products`:
+/// what it was refused with, if it was, and what a [`Seen`] service kept of the `T` the plane put on the request.
+pub(crate) async fn through<T: Clone + Send + Sync + 'static>(
+    products: crate::plane::ProductCallers,
+    judged: Judged,
+    path: &str,
+    stamp: Option<&[u8]>,
+) -> (Option<String>, Option<Option<T>>) {
+    use tower_layer::Layer as _;
+    use tower_service::Service as _;
+    let seen = Seen::<T>::default();
+    let mut service = ApiPlaneLayer::new(Reads::default()).products(products).layer(seen.clone());
+    let mut request = http::Request::builder()
+        .uri(path)
+        .header("content-type", "application/grpc")
+        .body(tonic::body::empty_body())
+        .expect("a request");
+    if let Some(stamp) = stamp {
+        let mut metadata = tonic::metadata::MetadataMap::new();
+        metadata.insert_bin(STAMP_METADATA_KEY, tonic::metadata::MetadataValue::from_bytes(stamp));
+        request.headers_mut().extend(metadata.into_headers());
+    }
+    request.extensions_mut().insert(judged);
+    let response = service.call(request).await.expect("answered");
+    let said = tonic::Status::from_header_map(response.headers()).map(|s| s.message().to_owned());
+    (said, seen.got())
 }
 
 /// A call on a connection not judged at accept is refused by name, whatever it asks and whoever it says it is.
@@ -182,14 +210,14 @@ fn every_plane_refusal_is_said_as_its_name_then_why() {
 const LAND: &str = "/h.v1.H/Land";
 
 /// A carried connection, with the preface aegisd says when it says one.
-fn carried(node: Option<&str>) -> Judged {
+pub(crate) fn carried(node: Option<&str>) -> Judged {
     let mut judged = judged(Role::Carried);
     judged.carried =
         node.map(|node| Preface::new(node, vec![1, 2, 3], Holder { unique_id: 7, boot: "1795300000.1".into() }));
     judged
 }
 
-fn stamp(lane: Option<&str>) -> Vec<u8> {
+pub(crate) fn stamp(lane: Option<&str>) -> Vec<u8> {
     Stamp::new(lane.map(str::to_owned), None, None).to_metadata()
 }
 
@@ -766,164 +794,6 @@ fn the_methods_products_call_are_read_from_the_descriptor() {
     assert!(!junk.lists(LAND));
 }
 
-/// End to end through the layer: a proven product's carried call reaches the handler with its ProductCaller; an
-/// unproven one is refused before it; a code identity never opens a method products don't call (an agent's write
-/// still needs its bound token); and a direct call carries no ProductCaller (its code is the local accept's).
-#[tokio::test]
-async fn the_layer_admits_a_proven_product_and_hands_its_caller_to_the_service() {
-    use crate::plane::{ProductCaller, ProductCallers};
-    use tower_layer::Layer as _;
-    use tower_service::Service as _;
-
-    let send = |judged: Judged, path: &'static str| {
-        let seen = Seen::<ProductCaller>::default();
-        let products = ProductCallers::of(&land_descriptor_with(pb::Effect::Write), &[(LAND, &["ai.anemnez.stoad"])])
-            .expect("Land is PRODUCT");
-        let mut service = ApiPlaneLayer::new(Reads::default()).products(products).layer(seen.clone());
-        let mut request = http::Request::builder()
-            .uri(path)
-            .header("content-type", "application/grpc")
-            .body(tonic::body::empty_body())
-            .expect("a request");
-        request.extensions_mut().insert(judged);
-        async move {
-            let response = service.call(request).await.expect("answered");
-            let said = tonic::Status::from_header_map(response.headers()).map(|s| s.message().to_owned());
-            (said, seen.got())
-        }
-    };
-    let (said, seen) = send(carried_signed(anemnez_trust::ANEMNEZ_TEAM, "ai.anemnez.stoad"), LAND).await;
-    assert_eq!(said, None, "served");
-    assert_eq!(seen.flatten().map(|c| c.node), Some("node-b".to_owned()), "its caller, on the request");
-
-    let (said, seen) = send(carried(Some("node-b")), LAND).await;
-    assert!(said.is_some_and(|m| m.starts_with("product-caller-unproven")), "refused before the handler");
-    assert!(seen.is_none(), "the handler never ran");
-
-    let (said, seen) = send(carried_signed(anemnez_trust::ANEMNEZ_TEAM, "ai.anemnez.ergon"), LAND).await;
-    assert!(said.is_some_and(|m| m.starts_with("product-caller-not-allowed")), "a house CLI, refused at the plane");
-    assert!(seen.is_none());
-
-    let (said, _) = send(carried_signed(anemnez_trust::ANEMNEZ_TEAM, "ai.anemnez.stoad"), FUNCTIONAL).await;
-    assert!(said.is_some_and(|m| m.starts_with(CARRIED_WRITE_UNBOUND)), "a code identity opens only PRODUCT methods");
-
-    // A local peer is judged as a carried one is (N m/41747 (3)): by its own accept's code identity, never a preface,
-    // where the method's product named its list (LAND's names stoad).
-    let (said, seen) = send(judged(Role::Other), LAND).await;
-    assert!(said.is_some_and(|m| m.starts_with("product-caller-untrusted")), "another team's local peer, refused");
-    assert!(seen.is_none(), "the handler never judges a caller itself");
-    let (said, seen) = send(local_signed(Role::Other, anemnez_trust::ANEMNEZ_TEAM, "ai.anemnez.stoad"), LAND).await;
-    assert_eq!(said, None, "a local proven product is served");
-    assert_eq!(seen.flatten().map(|c| c.node), Some(crate::plane::LOCAL_NODE.to_owned()), "its caller, named local");
-}
-
-/// Two steps (N m/41747 (3)): a `callers = PRODUCT` method whose product has named no list keeps today's local path, so
-/// no local caller in service (stoa's rooms, typhon's PRODUCT methods name none yet) is cut off when this lands. A
-/// carried call to it is still refused `product-callers-unnamed`, as before. Naming the list is the step that judges the
-/// local caller.
-#[tokio::test]
-async fn a_local_caller_to_a_method_with_no_list_keeps_todays_path() {
-    use crate::plane::{ProductCaller, ProductCallers};
-    use tower_layer::Layer as _;
-    use tower_service::Service as _;
-    let send = |judged: Judged| {
-        let seen = Seen::<ProductCaller>::default();
-        let unnamed = ProductCallers::of(&land_descriptor_with(pb::Effect::Write), &[]).expect("Land is PRODUCT");
-        let mut service = ApiPlaneLayer::new(Reads::default()).products(unnamed).layer(seen.clone());
-        let mut request = http::Request::builder()
-            .uri(LAND)
-            .header("content-type", "application/grpc")
-            .body(tonic::body::empty_body())
-            .expect("a request");
-        request.extensions_mut().insert(judged);
-        async move {
-            let response = service.call(request).await.expect("answered");
-            (tonic::Status::from_header_map(response.headers()).map(|s| s.message().to_owned()), seen.got())
-        }
-    };
-    let (said, seen) = send(judged(Role::Other)).await;
-    assert_eq!((said, seen), (None, Some(None)), "a local caller, unnamed method: today's path, no ProductCaller");
-    let (said, _) = send(carried_signed(anemnez_trust::ANEMNEZ_TEAM, "ai.anemnez.stoad")).await;
-    assert!(said.is_some_and(|m| m.starts_with("product-callers-unnamed")), "a carried one: refused, as before");
-}
-
-/// N m/43758: Agora relays agents' calls, so a stamped call from Agora to a `callers = PRODUCT` method is an agent's,
-/// never Agora's own, and is refused `product-caller-stamped` by name, even where the method's list names Agora's
-/// identifier: else any agent would reach it as Agora. Agora's own call, unstamped, is judged as a product caller.
-#[tokio::test]
-async fn a_stamped_agora_call_is_never_agoras_own() {
-    use crate::plane::{ProductCaller, ProductCallers};
-    use tower_layer::Layer as _;
-    use tower_service::Service as _;
-    let send = |lane: Option<&str>| {
-        let seen = Seen::<ProductCaller>::default();
-        let listed = ProductCallers::of(&land_descriptor_with(pb::Effect::Write), &[(LAND, &["ai.anemnez.agora"])])
-            .expect("Land is PRODUCT");
-        let mut service = ApiPlaneLayer::new(Reads::default()).products(listed).layer(seen.clone());
-        let mut request = http::Request::builder()
-            .uri(LAND)
-            .header("content-type", "application/grpc")
-            .body(tonic::body::empty_body())
-            .expect("a request");
-        if let Some(lane) = lane {
-            let mut metadata = tonic::metadata::MetadataMap::new();
-            metadata.insert_bin(STAMP_METADATA_KEY, tonic::metadata::MetadataValue::from_bytes(&stamp(Some(lane))));
-            request.headers_mut().extend(metadata.into_headers());
-        }
-        request.extensions_mut().insert(local_signed(Role::Agora, anemnez_trust::ANEMNEZ_TEAM, "ai.anemnez.agora"));
-        async move {
-            let response = service.call(request).await.expect("answered");
-            (tonic::Status::from_header_map(response.headers()).map(|s| s.message().to_owned()), seen.got())
-        }
-    };
-    let (said, seen) = send(None).await;
-    assert_eq!(said, None, "Agora's own delivery, unstamped: a product caller on the list");
-    assert_eq!(seen.flatten().map(|c| c.identity.identifier), Some("ai.anemnez.agora".to_owned()));
-    let (said, seen) = send(Some("K")).await;
-    assert!(said.is_some_and(|m| m.starts_with("product-caller-stamped")), "an agent's call through Agora, refused");
-    assert!(seen.is_none(), "never reaches the handler as Agora");
-}
-
-/// D m/59578: a presenter's relayed call is never its own, on any role. Stamped Agora is refused near and carried, and
-/// carried unstamped too until every relayed call is marked; its own near call, unstamped, is served. A product's stamp
-/// on its own call is its own: themisd stamps the Import it carries to another host's leader, and is served near and far.
-/// The list naming Agora never helps. Red with the stamp unread, with either role skipped, and with any stamp refused.
-#[test]
-fn a_presenters_relayed_call_is_never_its_own_and_a_products_stamp_is() {
-    use crate::plane::product_admits;
-    use anemnez_extension::peer::{PRODUCT_CALLER_NOT_ALLOWED, PRODUCT_CALLER_STAMPED, PRODUCT_CALLER_UNTRUSTED};
-    let house = anemnez_trust::ANEMNEZ_TEAM;
-    let listed = ["ai.anemnez.agora".to_owned(), "ai.anemnez.themisd".to_owned()];
-    let judge =
-        |judged: &Judged, stamped| product_admits(judged, stamped, Some(&listed)).map(|c| c.identity.identifier);
-    let agora = "ai.anemnez.agora";
-    for role in [Role::Agora, Role::Other] {
-        let near = local_signed(role, house, agora);
-        assert_eq!(judge(&near, true), Err(PRODUCT_CALLER_STAMPED), "{role:?}: relayed");
-        assert_eq!(judge(&near, false), Ok(agora.to_owned()), "{role:?}: its own");
-    }
-    let far = carried_signed(house, agora);
-    assert_eq!(judge(&far, true), Err(PRODUCT_CALLER_STAMPED), "carried, relayed");
-    assert_eq!(
-        judge(&far, false),
-        Err(PRODUCT_CALLER_STAMPED),
-        "carried, unmarked: a laneless agent's crosses unstamped"
-    );
-    let themisd = "ai.anemnez.themisd";
-    for stamped in [true, false] {
-        assert_eq!(judge(&carried_signed(house, themisd), stamped), Ok(themisd.to_owned()), "its own name, carried");
-        assert_eq!(judge(&local_signed(Role::Other, house, themisd), stamped), Ok(themisd.to_owned()), "and near");
-    }
-    assert_eq!(judge(&carried_signed("ABCDE12345", agora), true), Err(PRODUCT_CALLER_UNTRUSTED), "proven first");
-    assert_eq!(judge(&carried_signed(house, "ai.anemnez.x"), true), Err(PRODUCT_CALLER_NOT_ALLOWED), "not a presenter");
-}
-
-/// A peer on this host, judged at accept as `role`, signed by `team` as `identifier`.
-fn local_signed(role: Role, team: &str, identifier: &str) -> Judged {
-    let code = Ok(Code { identifier: identifier.into(), team: team.into() });
-    Accepted::new((), Peer::from_token([501, 501, 20, 501, 20, 41, 100_001, 7], code), role).judged().clone()
-}
-
 /// N m/41747 (3), rule 2: a `callers = PRODUCT` method judges this host's own peer as it judges a carried one, by the
 /// same rule and the same names: its code identity as its accept read it, the house's team, and its identifier on the
 /// method's list; Agora is judged alike (a delivery client calls a cursor face as a product). An unreadable code
@@ -938,15 +808,15 @@ fn a_local_product_caller_is_judged_as_a_carried_one() {
     let house = anemnez_trust::ANEMNEZ_TEAM;
     let horaid = ["ai.anemnez.horaid".to_owned(), "ai.anemnez.agora".to_owned()];
     let proven =
-        product_admits(&local_signed(Role::Other, house, "ai.anemnez.horaid"), false, Some(&horaid)).expect("listed");
+        product_admits(&Judged::signed(Role::Other, house, "ai.anemnez.horaid"), false, Some(&horaid)).expect("listed");
     let identity =
         anemnez_extension::carried::CodeIdentity { team: house.into(), identifier: "ai.anemnez.horaid".into() };
     assert_eq!(proven, ProductCaller { node: LOCAL_NODE.into(), identity });
     assert!(
-        product_admits(&local_signed(Role::Agora, house, "ai.anemnez.agora"), false, Some(&horaid)).is_ok(),
+        product_admits(&Judged::signed(Role::Agora, house, "ai.anemnez.agora"), false, Some(&horaid)).is_ok(),
         "Agora alike"
     );
-    let cli = local_signed(Role::Other, house, "ai.anemnez.ergon");
+    let cli = Judged::signed(Role::Other, house, "ai.anemnez.ergon");
     assert_eq!(
         product_admits(&cli, false, Some(&horaid)),
         Err(PRODUCT_CALLER_NOT_ALLOWED),
@@ -964,9 +834,9 @@ fn a_local_product_caller_is_judged_as_a_carried_one() {
         Err(PRODUCT_CALLER_UNPROVEN),
         "its code unreadable at accept"
     );
-    let other = local_signed(Role::Other, "ABCDE12345", "ai.anemnez.horaid");
+    let other = Judged::signed(Role::Other, "ABCDE12345", "ai.anemnez.horaid");
     assert_eq!(product_admits(&other, false, Some(&horaid)), Err(PRODUCT_CALLER_UNTRUSTED), "another team");
-    let listless = product_admits(&local_signed(Role::Other, house, "ai.anemnez.horaid"), false, None);
+    let listless = product_admits(&Judged::signed(Role::Other, house, "ai.anemnez.horaid"), false, None);
     assert_eq!(listless, Err(PRODUCT_CALLERS_UNNAMED), "no list fails closed");
 }
 
