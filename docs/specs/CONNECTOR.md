@@ -350,11 +350,11 @@ records on the registry's replicated chain, the same log as the audit records (ย
 - **Two kinds of fact, two types.** A fact that may leave the host (`Swarm`, or `OrgBound` to its org's sinks)
   carries only the opaque id and states (`approved`, `changes`, `stale`, `finished`). Its emitter is a typed
   constructor that takes no free text, so the guard is a type, not a check someone remembers.
-- **Host-only facts** carry the vendor's words for an org-bound binding: a comment's body and login, a PR's address
-  (github INIT v0.7.2, One). They go only to a host-local stream that isn't replicated and is read only through the
-  extension's own API on that host, by cursor (rule 12). Horai on that host follows it. `Reach` has no host-only
-  variant today, so the stream's locality is what keeps the words on the host, not a stamp. A separate ask to G is
-  whether `Reach` should name it, and this adopts that variant if it comes.
+- **A vendor's words are never in a fact** (EVENTS_STANDARD ยง2.4; G direct m/18). A comment's body, a login, a
+  PR's address: a fact carries a reference to them, served by the extension under the reader's grants. For an
+  org-bound binding they live in the extension's **host-local store**, which isn't replicated and is read only
+  through its API on that host, by cursor (rule 12). The store's placement is the guard. No `Reach` variant is needed,
+  G rules, and the store is not a declared events kind.
 
 ### 6d. decide (a pure function)
 
