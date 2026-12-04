@@ -343,7 +343,6 @@ the framing crate dials nothing.
 
 <!-- claim: one-stream-open-and-bounded-by-progress -->
 <!-- claim: every-envelope-acked-once-after-it-is-kept -->
-<!-- claim: a-redelivered-event-is-acked-never-delivered-twice -->
 **The machine** (`anemnez_connector::stream`, a kernel; rule 1). One per bot (one socket holder per bot is the host's,
 `anemnez-swarm-client`'s Holder, D's must [one-socket-holder]).
 
@@ -351,41 +350,65 @@ the framing crate dials nothing.
 `apps.connections.open`, an ordinary call through the request face; each URL is single-use), `Opening { deadline }`
 (the face is opening the URL), `Open { silent_at }`, `Refused { why }` (said, and never retried until `Cleared`).
 
-**Events:** `Tick`, `Asked { attempt, url }` / `AskFailed { attempt, why, failure }`, `Opened { attempt }` /
-`OpenFailed { attempt, why }`, `Progress` (a frame or a ping), `Envelope { id, event: Option<id> }` (a frame that
-asks for an ack, with the vendor's event id if it has one), `Kept { envelope }` / `KeepFailed { envelope, why }`
-(the host's append of the event to its local inbox log), `Retiring` (the vendor says this socket will close soon:
-Slack's `disconnect` with `refresh_requested` or `warning`), `Closed { why }`, `Cleared`, `Stop`.
+**Events:** `Tick`, `Asked { attempt, url }` / `AskFailed { attempt, why, failure }`, `Opened { socket }` /
+`OpenFailed { socket, why }` (a socket is named by the attempt that opened it), `Progress { socket }` (a frame or a
+ping), `Envelope { socket, id, key }` (a frame that asks for an ack, and the key it is kept by: see [no-id-is-named]),
+`Kept { socket, envelope, held }` / `KeepFailed { socket, envelope, why }` (the host's append to its durable inbox
+log; `held` is `New` or `AlreadyHeld`), `Retiring { socket }` (the vendor says this socket will close soon: Slack's
+`disconnect` with `refresh_requested` or `warning`), `Closed { socket, why }`, `Cleared`, `Stop`.
 
-**Actions:** `Ask { bound, attempt }`, `Open { url, bound, attempt }`, `Keep { envelope, event }` (append, then
-answer `Kept`), `Ack { envelope }`, `Close`, `Say { why }`.
+**Actions:** `Ask { bound, attempt }`, `Open { url, bound, socket }`, `Keep { socket, envelope, key }` (append by
+key, then answer `Kept`), `Ack { socket, envelope }`, `Close { socket }`, `Say { why }`.
 
 **Transitions.**
 - `Idle` at `next` → `Asking`; `Asked` → `Opening`; `Opened` → `Open { silent_at: now + silence }`. Every answer
   names its attempt and only the attempt in flight's is taken (the same rule as the token machine's, §3), so a late
   URL never opens a second socket.
-- `AskFailed`, `OpenFailed`, either deadline, `Closed`, or `silent_at` passing → `Close` (when one is open) and
+- `AskFailed`, `OpenFailed`, either deadline, `Closed` of the open socket, or `silent_at` passing → `Close` (when one is open) and
   `Idle` on Backoff (SHARED row 4), never a tight loop. A refusal by name (a revoked app token, a 401 or 403 to the
   ask) → `Refused`, said; a host off the list is a refusal too, since asking again hands back the same host.
 - `Progress` while `Open` moves `silent_at` on. `silence` is policy, above the vendor's ping interval (Slack's is
   documented as under a minute; the default is 2 minutes).
-- `Envelope` while `Open` → `Keep` unless its event id was seen; `Kept` → `Ack`. A seen event id → `Ack` at once,
-  never `Keep` again (Slack redelivers what wasn't acked in time). `KeepFailed` → no ack: the vendor redelivers it,
-  and the seen set doesn't hold it, so the redelivery is kept then.
+<!-- claim: the-inbox-is-the-dedupe -->
+- **[the-inbox-is-the-dedupe]** (D's must, m/70390). "Never delivered twice" is carried by the durable inbox log, not
+  memory: `Keep` is idempotent by key, so an append of a key already in the log answers `Kept { held: AlreadyHeld }`
+  and writes nothing. `Envelope` → `Keep`; `Kept` (either `held`) → `Ack`. The seen set is only a cache that saves
+  the append: a key in it → `Ack` at once. After a restart it is empty, and a redelivery is caught by the log. A
+  row: a restart between `Kept` and `Ack`, then the redelivery, leaves one entry. `KeepFailed` → no ack: the vendor
+  redelivers it.
+<!-- claim: an-ack-goes-on-its-socket -->
+- **[an-ack-goes-on-its-socket]** (D's must). Every envelope, keep and ack names the socket it came on, and an ack
+  goes on that socket or nowhere: an envelope kept after its socket closed (during a handover, or a drop) is not
+  acked, and that is said; the vendor redelivers it on the open socket, where the log answers `AlreadyHeld`.
+<!-- claim: no-id-is-named -->
+- **[no-id-is-named]** (D's must). The key: the Events API's `event_id` when the payload has one (Slack keeps it
+  across retries, which also carry `retry_attempt`). S1 subscribes only to `app_mention` and `message.im`, both
+  Events API payloads, so every envelope S1 expects has one. An envelope without one (an interactive or slash payload,
+  which S1 doesn't subscribe to) is kept by its `envelope_id` and said as at-least-once: whether Slack keeps an
+  `envelope_id` across redeliveries is to be read from Slack's docs before S1's code, and until then the inbox's
+  reader is idempotent by the payload's own ids.
 - `Retiring` → `Asking` for a new URL while this socket is still open; on the new one's `Opened`, the old is
-  `Close`d. The two overlap only through that handover, so no event is lost to a gap; one socket answers for the bot
+  `Close`d. An answer naming a socket that isn't open or retiring is out of turn.
+- **[cleared-by-what]** (D's should). `Refused` is never a dead end: `Cleared` comes from the bot's or app's token
+  changing in Ladon (a new version of either reference, read at the next ask) or a person's act
+  (`<product> clear <binding>`), and `Refused` says both fixes with its cause. The two overlap only through that handover, so no event is lost to a gap; one socket answers for the bot
   at any moment after it.
+- **Hosts by name, never by pattern:** this replaces SLACK.md §4's "by pattern" (D, m/70390); the plan takes this
+  wording when it moves to slack-extension's INIT.
+- **The framing crate** is pinned under the egress rows with `default-features = false` and no TLS or connector
+  feature, so a later feature can't bring its own dialler in; a standards row flags any such feature.
 
 **Deadlines:** the ask's and the open's bounds (each inside the caller's, inner shorter), `silent_at`, the Backoff
 wait. **Invariants (`check()`):** at most one socket open, but for the handover; every envelope acked at most once,
-and only after its event was kept or seen; no event id delivered twice within the seen set; `Refused` asks nothing
-until `Cleared`. The seen set is bounded (`policy.seen`, the newest event ids, default 10 000), so a redelivery older
-than that is kept again: said in the spec, not hidden, and the inbox reader drops it by id.
+on its own socket, and only after it was kept (new or already held) or found in the seen set; `Refused` asks nothing
+until `Cleared`. The seen set is a bounded cache (`policy.seen`, the newest keys, default 10 000); dedupe is the
+log's.
 
 **Proofs:** a row per transition; an exhaustive walk of event orders to a depth checking `check()`, with each guard
 mutated red; the face's rows on the `Dial` seam (SimNet), never a vendor and never a port: a listed `wss` host opens,
 an unlisted one and a 3xx are refused before any frame, a silent peer is closed by the machine's bound, an oversize
-frame closes the stream said.
+frame closes the stream said; the restart row for [the-inbox-is-the-dedupe] and a handover row for
+[an-ack-goes-on-its-socket].
 
 ## 6. Bindings, the id map, reach and decide
 
