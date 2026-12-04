@@ -329,7 +329,7 @@ deadline. The host reads config and the log and hands values in.
 | `scope` | the owners (github) or projects (jira) it reaches, and no others | non-empty, case-folded, no wildcard |
 | `credential` | a `secret://<registry>/<name>` reference, plus the adapter's kind (app, token, basic) | the registry is read from the ref; a config that states another is refused (github INIT §3b) |
 | `edge` | `value` or `jwt` | a `work`-registry github binding with `value` is refused (N's must 1) |
-| `policy` | the org's rules as data: `title_pattern`, `merge = "person"`, `close = "auto" \| "confirm"` | a pattern is anchored and capped at 512 bytes at load |
+| `policy` | the org's rules as data: `title_pattern`, `merge = "person"`, `close = "auto" \| "confirm"` | a pattern is anchored at the start and capped at 512 bytes at load. It rules how a title begins (a ticket key, `^[A-Z]+-[0-9]+ `); one that also ends with `$` rules the whole title (D's nit [title-anchored-both-ends], m/69556) |
 | `words` | **the vendor-bound text fields this binding allows** (D's [mirror-opts-in-to-words], m/65164) | default `[]`; only names from the adapter's closed list |
 
 - **`words` defaults to none.** For jira, the closed list is `outcome` and `why`. With `words = []`, the mirror says

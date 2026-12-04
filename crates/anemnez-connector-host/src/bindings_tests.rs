@@ -154,3 +154,12 @@ fn every_refusal_names_itself_first_and_says_a_fix() {
     assert!(e.says().starts_with("binding-host-not-in-egress: "), "{}", e.says());
     assert!(e.says().contains("manifest change"), "{}", e.says());
 }
+
+#[test]
+fn a_title_rule_says_how_a_title_begins_and_one_ending_in_dollar_says_the_whole_title() {
+    let prefix = load(ONE, &GITHUB, EGRESS).expect("loads");
+    assert!(prefix.titles["personal"].is_match("ABC-12 anything after"), "a beginning admits any rest");
+    let whole = load(&ONE.replace("^[A-Z]+-[0-9]+ ", "^[A-Z]+-[0-9]+ [a-z ]+$"), &GITHUB, EGRESS).expect("loads");
+    assert!(whole.titles["personal"].is_match("ABC-12 a title"));
+    assert!(!whole.titles["personal"].is_match("ABC-12 a title!"), "a whole-title rule refuses any other end");
+}

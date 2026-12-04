@@ -336,7 +336,9 @@ fn registry_of(reference: &str) -> Result<String, String> {
     Ok(registry.to_owned())
 }
 
-/// A title rule: anchored at the start, at most [`PATTERN_MAX`] bytes, compiled under a size limit.
+/// A title rule: anchored at the start, at most [`PATTERN_MAX`] bytes, compiled under a size limit. It rules how a
+/// title begins (CONNECTOR.md §6a): a pattern that also ends with `$` rules the whole title, and one that doesn't admits
+/// any title with that beginning.
 fn anchored(pattern: &str) -> Result<regex::Regex, String> {
     if pattern.len() > PATTERN_MAX {
         return Err(format!("is {} bytes, past {PATTERN_MAX}", pattern.len()));

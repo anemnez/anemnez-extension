@@ -417,6 +417,7 @@ spoken_for("tls-is-the-host (credentials stay with their origin)", "tests::a_red
 spoken_for("bindings-load-whole-under-their-schema", "bindings::tests::a_file_for_a_newer_schema_is_refused_by_name")
 spoken_for("bindings-load-whole-under-their-schema (unknown keys)", "bindings::tests::an_unknown_key_is_said_and_closes_the_binding_it_is_in")
 spoken_for("bindings-load-whole-under-their-schema (adapter table)", "bindings::tests::an_adapters_own_table_is_its_own_never_unknown")
+spoken_for("bindings-load-whole-under-their-schema (title rules)", "bindings::tests::a_title_rule_says_how_a_title_begins_and_one_ending_in_dollar_says_the_whole_title")
 spoken_for("bindings-load-whole-under-their-schema (each fault)", "bindings::tests::each_malformed_binding_is_refused_by_name")
 spoken_for("bindings-load-whole-under-their-schema (work edge)", "bindings::tests::a_work_binding_with_a_value_edge_is_refused_for_github_and_allowed_where_the_adapter_allows")
 
