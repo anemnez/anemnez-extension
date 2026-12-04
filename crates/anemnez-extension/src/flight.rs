@@ -23,6 +23,7 @@ pub struct FlightId(u64);
 
 /// What a lookup is to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Step<I> {
     /// Ask, as this flight, and settle it with the answer.
     Fly(FlightId),
@@ -82,14 +83,16 @@ impl<K: Eq + Hash + Clone, I: Ord + Copy> Flights<K, I> {
         Some(asked)
     }
 
-    /// End every flight past its deadline at `now`; each one's waiters answer by their own rule.
+    /// End every flight past its deadline at `now`, in a stated order (by deadline, then id), so a host that acts on
+    /// each replays the same for the same inputs (E's nit, m/72769); each one's waiters answer by their own rule.
     pub fn expire(&mut self, now: I) -> Vec<(K, FlightId)> {
-        let gone: Vec<(K, FlightId)> =
-            self.live.iter().filter(|(_, l)| now >= l.by).map(|(k, l)| (k.clone(), l.flight)).collect();
-        for (key, _) in &gone {
+        let mut gone: Vec<(I, FlightId, K)> =
+            self.live.iter().filter(|(_, l)| now >= l.by).map(|(k, l)| (l.by, l.flight, k.clone())).collect();
+        gone.sort_by_key(|(by, flight, _)| (*by, *flight));
+        for (_, _, key) in &gone {
             self.live.remove(key);
         }
-        gone
+        gone.into_iter().map(|(_, flight, key)| (key, flight)).collect()
     }
 
     /// The earliest flight deadline: the host's one timer.
