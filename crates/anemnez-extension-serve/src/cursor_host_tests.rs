@@ -17,6 +17,9 @@ use super::{CommitFailed, Committing, CursorFace, CursorItems, CursorMarks, Skip
 use crate::cursor_face::{self, Commit, Mark, Pos};
 use crate::pb;
 
+/// How long a row waits, in real time, on a call to park or answer: a guard against a hang, never a product timer.
+const PARK: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// A product whose events' subject is `<recipient>/<n>`, and whose kind `bad` is one it can't read as an item.
 struct ByPrefix;
 
@@ -415,20 +418,12 @@ async fn a_port_that_never_answers_is_unclear_within_its_bound() {
     let mut handed = commit("h", 1, None);
     handed.mark = pb::CursorMark::Handed as i32;
     let call = tokio::spawn(async move { face.commit_for(&carried("H", ()), &handed).await });
-    // Let the call reach its wait, then move the clock by exactly the bound: it must answer then, never later.
-    for _ in 0..8 {
-        tokio::task::yield_now().await;
-    }
+    // Wait on the state, never a count of turns (K m/72149): the call's one bound is armed, then the clock moves by
+    // exactly that bound, and the call must answer with no more time passing on its clock. Its join needs no clock of
+    // its own: a call that never answers is ended by the suite's hang guard (.prova/nextest.toml slow-timeout).
+    assert!(manual.until_waiting(1, PARK).await, "the commit's bound is armed");
     manual.advance(super::COMMIT_WITHIN).await;
-    let mut answered = None;
-    for _ in 0..64 {
-        tokio::task::yield_now().await;
-        if call.is_finished() {
-            answered = Some(call.await.expect("joins"));
-            break;
-        }
-    }
-    let status = answered.expect("answered within its bound").expect_err("unclear");
+    let status = call.await.expect("joins").expect_err("unclear");
     assert!(status.message().contains("no answer within"), "{}", status.message());
     assert!(status.message().contains("asking again is safe"), "{}", status.message());
 }
