@@ -15,16 +15,16 @@ use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs
 use super::*;
 
 /// The vendor's name on the simulated network.
-const NAME: &str = "api.vendor.test";
+pub(crate) const NAME: &str = "api.vendor.test";
 
 /// A CA, and a leaf it signed for `names`.
-struct Pki {
-    root: CertificateDer<'static>,
-    leaf: CertificateDer<'static>,
-    key: PrivateKeyDer<'static>,
+pub(crate) struct Pki {
+    pub(crate) root: CertificateDer<'static>,
+    pub(crate) leaf: CertificateDer<'static>,
+    pub(crate) key: PrivateKeyDer<'static>,
 }
 
-fn pki(names: &[&str]) -> Pki {
+pub(crate) fn pki(names: &[&str]) -> Pki {
     let ca_key = KeyPair::generate().expect("a CA key");
     let mut ca_params = CertificateParams::new(Vec::<String>::new()).expect("CA params");
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -40,20 +40,20 @@ fn pki(names: &[&str]) -> Pki {
     }
 }
 
-fn roots(of: &Pki) -> RootCertStore {
+pub(crate) fn roots(of: &Pki) -> RootCertStore {
     let mut store = RootCertStore::empty();
     store.add(of.root.clone()).expect("the CA as a root");
     store
 }
 
 /// A dial onto SimNet that records every `host:port` it was asked for.
-struct SimDial {
+pub(crate) struct SimDial {
     host: SimHost,
     dialled: Mutex<Vec<String>>,
 }
 
 impl SimDial {
-    fn dialled(&self) -> Vec<String> {
+    pub(crate) fn dialled(&self) -> Vec<String> {
         self.dialled.lock().map(|d| d.clone()).unwrap_or_default()
     }
 }
@@ -74,34 +74,27 @@ impl Dial for SimDial {
 type Answerer = fn(&str) -> String;
 
 /// What a row's server saw: the connections it accepted and each request's head.
-struct Served {
-    accepted: Arc<AtomicUsize>,
+pub(crate) struct Served {
+    pub(crate) accepted: Arc<AtomicUsize>,
     heads: Arc<Mutex<Vec<String>>>,
     /// Rung each time a request's head has been read: the request was written, whatever comes after.
-    read: Arc<tokio::sync::Notify>,
+    pub(crate) read: Arc<tokio::sync::Notify>,
 }
 
 impl Served {
-    fn heads(&self) -> Vec<String> {
+    pub(crate) fn heads(&self) -> Vec<String> {
         self.heads.lock().map(|h| h.clone()).unwrap_or_default()
     }
 }
 
 /// A TLS server at `NAME:port` on `net`, answering every request with `answer(path)`.
-fn serve(net: &SimNet, port: u16, pki: &Pki, answer: Answerer) -> Served {
+pub(crate) fn serve(net: &SimNet, port: u16, pki: &Pki, answer: Answerer) -> Served {
     serve_at(net, NAME, port, pki, answer)
 }
 
 /// A TLS server at `host:port` on `net`, answering every request with `answer(path)`.
 fn serve_at(net: &SimNet, host: &str, port: u16, pki: &Pki, answer: Answerer) -> Served {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = ServerConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .expect("protocol versions")
-        .with_no_client_auth()
-        .with_single_cert(vec![pki.leaf.clone()], pki.key.clone_key())
-        .expect("a server config");
-    let acceptor = TlsAcceptor::from(Arc::new(config));
+    let acceptor = acceptor(pki);
     let server = net.host(&format!("{host}-{port}"), "vendor");
     let mut listener = server.listen(&format!("{host}:{port}")).expect("a listener");
     let accepted = Arc::new(AtomicUsize::new(0));
@@ -148,27 +141,39 @@ fn serve_at(net: &SimNet, host: &str, port: u16, pki: &Pki, answer: Answerer) ->
     Served { accepted, heads, read }
 }
 
-fn ok(body: &str) -> String {
+/// A TLS acceptor presenting `pki`'s leaf.
+pub(crate) fn acceptor(pki: &Pki) -> TlsAcceptor {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
+        .with_no_client_auth()
+        .with_single_cert(vec![pki.leaf.clone()], pki.key.clone_key())
+        .expect("a server config");
+    TlsAcceptor::from(Arc::new(config))
+}
+
+pub(crate) fn ok(body: &str) -> String {
     format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
 }
 
-fn redirect(to: &str) -> String {
+pub(crate) fn redirect(to: &str) -> String {
     format!("HTTP/1.1 302 Found\r\nlocation: {to}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
 }
 
 /// A world: the network, a ManualClock, and a client on `listed` ports trusting `trust`.
-struct World {
-    net: SimNet,
-    clock: ManualClock,
-    dial: Arc<SimDial>,
-    client: Client,
+pub(crate) struct World {
+    pub(crate) net: SimNet,
+    pub(crate) clock: ManualClock,
+    pub(crate) dial: Arc<SimDial>,
+    pub(crate) client: Client,
 }
 
-fn world(listed: &[u16], trust: &Pki) -> World {
+pub(crate) fn world(listed: &[u16], trust: &Pki) -> World {
     world_on(&listed.iter().map(|port| (NAME, *port)).collect::<Vec<_>>(), trust)
 }
 
-fn world_on(listed: &[(&str, u16)], trust: &Pki) -> World {
+pub(crate) fn world_on(listed: &[(&str, u16)], trust: &Pki) -> World {
     let net = SimNet::new();
     let clock = ManualClock::new();
     let dial = Arc::new(SimDial { host: net.host("connector", "connector"), dialled: Mutex::new(Vec::new()) });
