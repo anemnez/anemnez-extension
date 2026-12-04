@@ -9,6 +9,8 @@
 //!   and counted ([`IdMap::duplicates`]).
 //! - **Nested bounds** (rule 4): each append and read gets [`inner`] of what remains of the mint's bound, so the
 //!   host's answer comes first. A second caller for a key in flight waits on the first only to its **own** bound.
+//! - **One mint per key** is the shared one-flight kernel's (SHARED.md row 72): a cancelled mint's flight ends at its
+//!   deadline, so no guard frees it.
 //! - The pure decision is `settle`'s; this only loops, on Backoff, inside the bound.
 
 use std::collections::HashMap;
@@ -17,6 +19,7 @@ use std::time::Duration;
 
 use anemnez_clock::{Backoff, Clock, Mono};
 use anemnez_connector::idmap::{IdMap, Record, Settled};
+use anemnez_extension::flight::{FlightId, Flights, Step};
 use tokio::sync::watch;
 
 use crate::host::Draws;
@@ -98,15 +101,19 @@ struct Inner {
     state: Mutex<State>,
 }
 
-#[derive(Default)]
 struct State {
     map: IdMap,
     /// The seq the fold is current to.
     tail: u64,
     deposed: bool,
-    in_flight: HashMap<(String, String), watch::Receiver<Option<Minted>>>,
+    /// One mint per key: the shared one-flight kernel (SHARED.md row 72), and each flight's answer channel by its id.
+    flights: Flights<(String, String), Mono>,
+    answers: HashMap<FlightId, watch::Sender<Option<Minted>>>,
     draws: Draws,
 }
+
+/// Mints in flight at once; past it a mint answers `NotYet` at once, never queued.
+pub const MINTS_AT_MOST: usize = 64;
 
 impl IdMaps {
     /// The host resumed from the chain's id-map records read so far, each with its seq, and the tail they were read
@@ -121,7 +128,14 @@ impl IdMaps {
         tail: u64,
     ) -> IdMaps {
         let map = IdMap::fold(records.iter().map(|(_, r)| r));
-        let state = State { map, tail, ..State::default() };
+        let state = State {
+            map,
+            tail,
+            deposed: false,
+            flights: Flights::new(MINTS_AT_MOST),
+            answers: HashMap::new(),
+            draws: Draws::default(),
+        };
         IdMaps { inner: Arc::new(Inner { chain, clock, policy, draw, state: Mutex::new(state) }) }
     }
 
@@ -146,12 +160,15 @@ impl IdMaps {
         (state.tail, state.map.duplicates())
     }
 
-    /// The key's id, minted if it has none, within `bound`.
+    /// The key's id, minted if it has none, within `bound`. One flight per key (SHARED.md row 72): a second caller
+    /// joins it, to the earlier of its own bound and the flight's; a flight whose caller was cancelled ends at its
+    /// deadline, and a joiner then looks up again inside its own bound.
     pub async fn mint(&self, host: &str, key: &str, binding: &str, bound: Duration) -> Minted {
         let deadline = self.inner.clock.now_mono() + bound;
         let at = (host.to_owned(), key.to_owned());
         loop {
-            let mine = {
+            let now = self.inner.clock.now_mono();
+            let step = {
                 let mut state = self.state();
                 if let Some(id) = state.map.id_of(host, key) {
                     return Minted::Id(id.to_owned());
@@ -159,32 +176,41 @@ impl IdMaps {
                 if state.deposed {
                     return deposed();
                 }
-                // A flight whose sender is gone ended without freeing its key: take it over, never spin on it.
-                let live = state.in_flight.get(&at).filter(|theirs| theirs.has_changed().is_ok()).cloned();
-                if let Some(theirs) = live {
-                    Err(theirs)
-                } else {
-                    let (tx, rx) = watch::channel(None);
-                    state.in_flight.insert(at.clone(), rx);
-                    Ok(tx)
+                for (_, gone) in state.flights.expire(now) {
+                    state.answers.remove(&gone);
+                }
+                match state.flights.lookup(&at, now, deadline) {
+                    Step::Fly(flight) => {
+                        state.answers.insert(flight, watch::channel(None).0);
+                        Ok(flight)
+                    }
+                    Step::Join { flight, by } => Err((state.answers.get(&flight).map(watch::Sender::subscribe), by)),
+                    Step::Full => return not_yet("too many mints in flight"),
                 }
             };
-            match mine {
-                Err(mut theirs) => {
-                    match self.inner.clock.timeout_at(deadline, theirs.wait_for(Option::is_some)).await {
-                        Ok(Ok(answer)) => return answer.clone().unwrap_or_else(|| not_yet("no answer")),
-                        // The flight was cancelled and freed its key: start this caller's own.
-                        Ok(Err(_)) => {}
-                        Err(_) => return not_yet("the bound passed while another caller's mint was in flight"),
-                    }
-                }
-                Ok(tx) => {
-                    // Freed on completion or cancel (D's [a-cancelled-mint-frees-its-key], M's
-                    // [a-dropped-mint-frees-its-key], m/72707, m/72705).
-                    let _flight = Flight { maps: self, at: &at };
+            match step {
+                Ok(flight) => {
                     let answer = self.run(host, key, binding, deadline).await;
-                    tx.send_replace(Some(answer.clone()));
+                    let mut state = self.state();
+                    let taken = state.flights.settle(&at, flight).is_some();
+                    if let Some(tx) = state.answers.remove(&flight)
+                        && taken
+                    {
+                        tx.send_replace(Some(answer.clone()));
+                    }
                     return answer;
+                }
+                Err((None, _)) => return not_yet("a flight in the air had no answer channel"),
+                Err((Some(mut theirs), by)) => {
+                    let waited = self.inner.clock.timeout_at(deadline.min(by), theirs.wait_for(Option::is_some)).await;
+                    match waited {
+                        Ok(Ok(answer)) => return answer.clone().unwrap_or_else(|| not_yet("no answer")),
+                        // The flight ended without an answer, or reached its deadline: look up again, inside our bound.
+                        Ok(Err(_)) | Err(_) if self.inner.clock.now_mono() < deadline => {}
+                        Ok(Err(_)) | Err(_) => {
+                            return not_yet("the bound passed while another caller's mint was in flight");
+                        }
+                    }
                 }
             }
         }
@@ -262,18 +288,6 @@ impl IdMaps {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.inner.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-/// A flight's hold on its key, freed when it ends however it ends.
-struct Flight<'a> {
-    maps: &'a IdMaps,
-    at: &'a (String, String),
-}
-
-impl Drop for Flight<'_> {
-    fn drop(&mut self) {
-        self.maps.state().in_flight.remove(self.at);
     }
 }
 

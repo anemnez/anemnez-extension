@@ -462,7 +462,7 @@ spoken_for("the-first-mapped-wins-by-value", "idmap_host::tests::two_hosts_with_
 spoken_for("the-first-mapped-wins-by-value", "idmap_host::tests::an_unclear_append_that_landed_is_ours")
 spoken_for("appends-carry-the-holders-fence", "idmap_host::tests::a_stale_holders_append_is_refused_before_it_learns_it_lost")
 spoken_for("the-first-mapped-wins-by-value", "idmap_host::tests::a_short_page_never_skips_another_hosts_mapped")
-spoken_for("a-mint-never-gives-a-key-two-ids", "idmap_host::tests::a_cancelled_mint_frees_its_key")
+spoken_for("a-mint-never-gives-a-key-two-ids", "idmap_host::tests::a_cancelled_mint_frees_its_key_at_its_deadline")
 spoken_for("a-watch-host-says-a-fact-only-once-it-is-on-the-chain", "watch_host::tests::a_fact_reaches_the_product_only_once_it_is_on_the_chain")
 spoken_for("a-watch-host-says-a-fact-only-once-it-is-on-the-chain", "watch_host::tests::an_unclear_append_that_landed_is_handed_on_once")
 spoken_for("appends-carry-the-holders-fence", "watch_host::tests::a_deposed_holder_stops_and_hands_on_nothing")
