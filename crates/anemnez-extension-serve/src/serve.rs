@@ -99,6 +99,14 @@ impl ApiFaces {
         crate::plane::Reads::of(self.describe.descriptor())
     }
 
+    /// Whether these faces' Events is the product's own hydramq-events log ([`EventsFace::Log`](crate::log_events::EventsFace)),
+    /// which serves `Events/Call` and `Events/Watch`, rather than a retiring Journal, which refuses both by name: what the
+    /// SDK's drain layer checks its log reads against before it serves (D m/71230).
+    #[must_use]
+    pub fn events_is_log(&self) -> bool {
+        matches!(self.events, crate::log_events::EventsFace::Log(_))
+    }
+
     /// The three faces [`serve`] puts beside the product's calls. `events` is the product's Journal (an
     /// `EventsService`, retiring) or its own log (a `LogEvents`), as an [`EventsFace`].
     ///

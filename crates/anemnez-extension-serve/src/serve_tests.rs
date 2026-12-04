@@ -14,7 +14,7 @@ const ORIGIN: &str = "a1b2c3d4.boot1";
 /// The real-time bound on waiting for a spawned reader to park on the clock.
 const PARK: Duration = Duration::from_secs(30);
 
-fn journal(kept: usize) -> (Journal, ManualClock) {
+pub(crate) fn journal(kept: usize) -> (Journal, ManualClock) {
     let manual = ManualClock::new();
     (Journal::new(ORIGIN, kept, manual.clock()), manual)
 }

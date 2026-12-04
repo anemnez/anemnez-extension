@@ -1009,3 +1009,22 @@ fn taught_busy(status: &tonic::Status) {
         other => panic!("a busy refusal carries its teaching: {other:?} in {status:?}"),
     }
 }
+
+/// D m/71230: faces over the product's own log say so, and faces over a Journal (which refuses Call and Watch) don't, so
+/// the SDK's drain layer can check its log reads before it serves.
+#[test]
+fn faces_say_whether_their_events_is_a_log() {
+    use crate::serve_tests::journal;
+    let f = fixture();
+    let (log_journal, _manual) = journal(4);
+    let logged = crate::ApiFaces::new(
+        crate::Describe::new(Vec::new()),
+        crate::Board::new(log_journal),
+        f.face(Authorize::allow_all()),
+    );
+    assert!(logged.events_is_log(), "the product's own log");
+    let (journal, manual) = journal(4);
+    let events = crate::journal::EventsService::new(journal.clone(), crate::principal_tests::verifier(&manual, false));
+    let journaled = crate::ApiFaces::new(crate::Describe::new(Vec::new()), crate::Board::new(journal), events);
+    assert!(!journaled.events_is_log(), "a Journal refuses Call and Watch");
+}
