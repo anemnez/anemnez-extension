@@ -94,7 +94,7 @@ pub struct Sayings {
 }
 
 impl Sayings {
-    fn push(&mut self, why: String) {
+    pub(crate) fn push(&mut self, why: String) {
         if self.newest.len() == SAID_KEPT {
             self.newest.pop_front();
         }
