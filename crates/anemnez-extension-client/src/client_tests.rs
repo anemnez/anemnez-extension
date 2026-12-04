@@ -69,10 +69,11 @@ fn the_encoded_bytes_are_the_requests_own_encoding() {
 /// the `max` the tool once declared and EventsRequest never had (args-mismatch for every call that passed it).
 #[test]
 fn every_argument_the_events_tool_declares_encodes_against_the_contracts_request() {
-    use anemnez_extension::descriptor::{check_descriptor, service_of};
+    use anemnez_extension::descriptor::{check_descriptor, own_of};
     use anemnez_extension::mcp::{EVENTS_PATH, EVENTS_TOOL, flatten, resolve};
     let fds = Variant::Good.file_descriptor_set();
-    let tools = flatten(&service_of(fds).expect("declared"), &check_descriptor(fds).expect("admitted")).expect("flat");
+    let tools = flatten(&own_of(fds).map(|s| s.options).expect("declared"), &check_descriptor(fds).expect("admitted"))
+        .expect("flat");
     let events = resolve(&tools, EVENTS_TOOL).expect("the fixture keeps events, so it has the events tool");
     let properties = events.input_schema["properties"].as_object().expect("an object schema");
     let contract =

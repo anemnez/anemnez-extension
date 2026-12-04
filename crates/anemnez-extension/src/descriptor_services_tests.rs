@@ -1,0 +1,98 @@
+//! One product, one `Describe`, several contracts (CONTRACT.md `#one-describe-serves-several-contracts`, D's ruling
+//! 2026-12-04): every service that declares itself is read, the product's own marked, and what a shared contract
+//! may not carry is refused by name.
+
+use super::tests::{herald as own_instance, services};
+use super::*;
+use crate::options::CursorScope;
+
+/// The product's own herald, its cursors resuming at any instance: a scope the shared contract must take from it.
+fn herald() -> wire::ServiceOptions {
+    wire::ServiceOptions { cursor_scope: 1, ..own_instance() }
+}
+
+/// forge.v1, a contract written to be served by many products: shared, and stating none of the product's own options.
+fn forge() -> wire::ServiceOptions {
+    wire::ServiceOptions {
+        contract: "forge".into(),
+        version: "1.0.0".into(),
+        shared: true,
+        ..wire::ServiceOptions::default()
+    }
+}
+
+/// [no-reader-takes-the-first]: every service that declares itself is read, in descriptor order, and the own one is
+/// found by its mark, never by its place. A shared contract takes the product's cursor scope.
+#[test]
+fn a_product_serves_its_own_contract_and_a_shared_one() {
+    for order in [
+        [("Discovery", Some(forge())), ("Herald", Some(herald()))],
+        [("Herald", Some(herald())), ("Discovery", Some(forge()))],
+    ] {
+        let entries: Vec<(&str, Option<&wire::ServiceOptions>)> = order.iter().map(|(n, o)| (*n, o.as_ref())).collect();
+        let fds = services(&entries);
+        let served = services_of(&fds).expect("both are served");
+        let contracts: Vec<(&str, bool)> =
+            served.iter().map(|s| (s.options.contract.as_str(), s.options.shared)).collect();
+        assert_eq!(contracts.len(), 2, "{contracts:?}");
+        assert!(contracts.contains(&("herald", false)) && contracts.contains(&("forge", true)), "{contracts:?}");
+        let own = own_of(&fds).expect("the own one");
+        assert_eq!((own.service.as_str(), own.options.contract.as_str()), ("herald.v2.Herald", "herald"));
+        let shared = served.iter().find(|s| s.options.shared).expect("the shared one");
+        assert_eq!(shared.service, "herald.v2.Discovery");
+        assert_eq!(shared.options.cursor_scope, CursorScope::Swarm, "the product's own scope");
+        assert!(check_descriptor(&fds).is_ok(), "a product with two contracts is admitted");
+    }
+}
+
+/// M's should, rule 15: a shared contract stating any option that is the product's own is refused by name for each,
+/// never silently not read.
+#[test]
+fn a_shared_service_carrying_an_own_option_is_refused_by_name() {
+    let carrying =
+        wire::ServiceOptions { guidance: "Forge.".into(), cursor_scope: 1, parts_depth: 1, events_kept: 8, ..forge() };
+    let refused =
+        services_of(&services(&[("Herald", Some(&herald())), ("Discovery", Some(&carrying))])).expect_err("refused");
+    let named: Vec<String> = refused.iter().map(ToString::to_string).collect();
+    for option in ["guidance", "cursor_scope", "parts_depth", "events_kept"] {
+        assert!(
+            refused.contains(&DescriptorRefusal::SharedCarriesOwnOption("herald.v2.Discovery".into(), option)),
+            "{option}: {named:?}"
+        );
+    }
+    assert!(named[0].starts_with("herald.v2.Discovery: shared-carries-own-option: "), "{named:?}");
+}
+
+/// Exactly one own service: every service shared is own-missing, two own ones are own-twice (both named), and two
+/// naming one contract are contract-twice. check_descriptor says each, so a build refuses what a bridge would.
+#[test]
+fn a_product_has_exactly_one_own_service_and_no_contract_twice() {
+    let only_shared = services(&[("Discovery", Some(&forge()))]);
+    assert_eq!(services_of(&only_shared).expect_err("refused"), vec![DescriptorRefusal::OwnMissing]);
+    let mut other = herald();
+    other.contract = "other".into();
+    let two_own = services(&[("Herald", Some(&herald())), ("Other", Some(&other))]);
+    let own_twice = DescriptorRefusal::OwnTwice("herald.v2.Herald".into(), "herald.v2.Other".into());
+    assert_eq!(services_of(&two_own).expect_err("refused"), vec![own_twice.clone()]);
+    let mut forge_again = forge();
+    forge_again.version = "1.1.0".into();
+    let twice = services(&[("Herald", Some(&herald())), ("Discovery", Some(&forge())), ("Again", Some(&forge_again))]);
+    let contract_twice =
+        DescriptorRefusal::ContractTwice("forge".into(), "herald.v2.Discovery".into(), "herald.v2.Again".into());
+    assert_eq!(services_of(&twice).expect_err("refused"), vec![contract_twice.clone()]);
+    assert_eq!(check_descriptor(&only_shared).expect_err("refused"), vec![DescriptorRefusal::OwnMissing]);
+    assert_eq!(check_descriptor(&two_own).expect_err("refused"), vec![own_twice]);
+    assert_eq!(check_descriptor(&twice).expect_err("refused"), vec![contract_twice]);
+}
+
+/// The relaxed check never newly refuses a descriptor that serves one contract or none: what its reader refused
+/// before (service-options-missing), only its reader says.
+#[test]
+fn check_descriptor_says_only_the_several_contract_refusals() {
+    assert!(check_descriptor(&services(&[("Herald", None)])).is_ok(), "no service declared: its reader says so");
+    assert_eq!(
+        services_of(&services(&[("Herald", None)])).expect_err("refused"),
+        vec![DescriptorRefusal::ServiceOptionsMissing]
+    );
+    assert!(check_descriptor(&services(&[("Admin", None), ("Herald", Some(&herald()))])).is_ok());
+}

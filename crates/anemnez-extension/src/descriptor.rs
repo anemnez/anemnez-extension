@@ -178,8 +178,18 @@ pub enum DescriptorRefusal {
     BoundHoldsNoAsk(String, u32),
     /// No service in the descriptor carries `anemnez_service`: it says nothing of what it serves.
     ServiceOptionsMissing,
-    /// Two services carry `anemnez_service` (both named): a descriptor serves one contract.
+    /// Two services carry `anemnez_service` (both named). No longer said: a descriptor serves several contracts, one
+    /// own (CONTRACT.md `#one-describe-serves-several-contracts`); two own services are [`Self::OwnTwice`].
     ServiceOptionsTwice(String, String),
+    /// Two services name one contract (the contract, and both services).
+    ContractTwice(String, String, String),
+    /// Services declare themselves, but every one is `shared`: none is the product's own, which names its namespace.
+    OwnMissing,
+    /// Two services are the product's own, not `shared` (both named): a product has one namespace.
+    OwnTwice(String, String),
+    /// A `shared` service states an option only the product's own carries (the service, and the option):
+    /// `guidance`, `cursor_scope`, `parts_depth` or `events_kept` are the product's, never a shared contract's.
+    SharedCarriesOwnOption(String, &'static str),
     /// The service's `anemnez_service` is not a valid `ServiceOptions` (the service named).
     ServiceOptionsMalformed(String),
     /// The service names no contract (the service named).
@@ -264,6 +274,10 @@ impl DescriptorRefusal {
             Self::BoundHoldsNoAsk(..) => "bound-holds-no-ask",
             Self::ServiceOptionsMissing => "service-options-missing",
             Self::ServiceOptionsTwice(..) => "service-options-twice",
+            Self::ContractTwice(..) => "contract-twice",
+            Self::OwnMissing => "own-missing",
+            Self::OwnTwice(..) => "own-twice",
+            Self::SharedCarriesOwnOption(..) => "shared-carries-own-option",
             Self::ServiceOptionsMalformed(_) => "service-options-malformed",
             Self::ContractMissing(_) => "contract-missing",
             Self::VersionMissing(_) => "version-missing",
@@ -294,45 +308,75 @@ impl DescriptorRefusal {
     }
 }
 
-impl std::fmt::Display for DescriptorRefusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Malformed(why) => write!(f, "malformed descriptor: {why}"),
-            Self::RouteKey(path, why) => write!(f, "{path}: {why}"),
-            Self::RouteUnnamed(path, part) => write!(f, "{path}: the route's {part} is empty"),
-            Self::ExampleMismatch(path, why) => write!(f, "{path}: example-mismatch: {why}"),
-            Self::AskBoundOverCap(path, secs) => write!(
-                f,
+impl DescriptorRefusal {
+    /// The words of the several-contracts refusals (CONTRACT.md `#one-describe-serves-several-contracts`) and of a
+    /// method's bounds, or None for any other.
+    fn said_apart(&self) -> Option<String> {
+        Some(match self {
+            Self::OwnMissing => "own-missing: every service that declares itself is shared; one must be the product's \
+                 own, naming its namespace and carrying its guidance"
+                .to_owned(),
+            Self::ContractTwice(contract, first, second) => {
+                format!("contract-twice: {first} and {second} both serve {contract:?}")
+            }
+            Self::SharedCarriesOwnOption(service, option) => format!(
+                "{service}: shared-carries-own-option: a shared contract states {option}, which is the product's own; \
+                 state it on the product's own service"
+            ),
+            Self::AskBoundOverCap(path, secs) => format!(
                 "{path}: ask-bound-over-cap: ask_within_secs {secs} is past the cap of {}",
                 crate::options::ASK_WITHIN_CAP_SECS
             ),
             Self::BoundZero(path) => {
-                write!(f, "{path}: bound-zero: bound_secs 0 bounds no work; leave it absent, or state the bound")
+                format!("{path}: bound-zero: bound_secs 0 bounds no work; leave it absent, or state the bound")
             }
-            Self::BoundOverCap(path, secs) => write!(
-                f,
+            Self::BoundOverCap(path, secs) => format!(
                 "{path}: bound-over-cap: bound_secs {secs} is past the cap of {} (a job's {} less its {} margin)",
                 crate::options::BOUND_CAP_SECS,
                 crate::options::JOB_AT_MOST_SECS,
                 crate::options::JOB_MARGIN_SECS
             ),
-            Self::AskPastBound(path, ask, bound) => write!(
-                f,
+            Self::AskPastBound(path, ask, bound) => format!(
                 "{path}: ask-past-bound: ask_within_secs {ask} doesn't end {}s inside bound_secs {bound}; an Ask is \
                  held inside the method's work, so its bound must be the shorter",
                 crate::options::ASK_MARGIN_SECS
             ),
-            Self::BoundHoldsNoAsk(path, bound) => write!(
-                f,
+            Self::BoundHoldsNoAsk(path, bound) => format!(
                 "{path}: bound-holds-no-ask: bound_secs {bound} leaves no Ask {}s inside it; state ask_within_secs 0 \
                  if the method never asks, or a longer bound",
                 crate::options::ASK_MARGIN_SECS
             ),
-            Self::ServiceOptionsMissing => f.write_str(self.name()),
+            _ => return None,
+        })
+    }
+}
+
+impl std::fmt::Display for DescriptorRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(said) = self.said_apart() {
+            return f.write_str(&said);
+        }
+        match self {
+            Self::Malformed(why) => write!(f, "malformed descriptor: {why}"),
+            Self::RouteKey(path, why) => write!(f, "{path}: {why}"),
+            Self::RouteUnnamed(path, part) => write!(f, "{path}: the route's {part} is empty"),
+            Self::ExampleMismatch(path, why) => write!(f, "{path}: example-mismatch: {why}"),
+            // The several-contracts and bound refusals are said by said_apart, above.
+            Self::AskBoundOverCap(..)
+            | Self::BoundZero(_)
+            | Self::BoundOverCap(..)
+            | Self::AskPastBound(..)
+            | Self::BoundHoldsNoAsk(..)
+            | Self::ServiceOptionsMissing
+            | Self::OwnMissing
+            | Self::ContractTwice(..)
+            | Self::SharedCarriesOwnOption(..) => f.write_str(self.name()),
             Self::MediaUnknown(path, media) => {
                 write!(f, "{path}: media-unknown: {media:?} is not one of image/png, image/jpeg")
             }
-            Self::ServiceOptionsTwice(first, second) | Self::OrientTwice(first, second) => {
+            Self::ServiceOptionsTwice(first, second)
+            | Self::OwnTwice(first, second)
+            | Self::OrientTwice(first, second) => {
                 write!(f, "{}: {first} and {second}", self.name())
             }
             Self::GuidanceTooLong(service, chars) => write!(
@@ -469,7 +513,7 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
         }
     };
     for (file, raw_file) in set.file.iter().zip(raw_files) {
-        for (service, raw_service) in services_of(file, raw_file).map_err(|r| vec![r])? {
+        for (service, raw_service) in file_services(file, raw_file).map_err(|r| vec![r])? {
             let raw_methods =
                 repeated(raw_service, 2).ok().filter(|raw| raw.len() == service.method.len()).ok_or_else(|| {
                     vec![DescriptorRefusal::Malformed(format!(
@@ -524,7 +568,27 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
             }
         }
     }
+    refused.extend(several_contracts_refused(file_descriptor_set));
     if refused.is_empty() { Ok(methods) } else { Err(refused) }
+}
+
+/// A product's several contracts, checked at build too, so a build refuses what a bridge would (CONTRACT.md
+/// `#one-describe-serves-several-contracts`). Only those: a descriptor that declares no service, or one that says too
+/// little of its own, is refused by its reader as before, never newly here.
+fn several_contracts_refused(file_descriptor_set: &[u8]) -> Vec<DescriptorRefusal> {
+    let Err(found) = services_of(file_descriptor_set) else { return Vec::new() };
+    found
+        .into_iter()
+        .filter(|r| {
+            matches!(
+                r,
+                DescriptorRefusal::ContractTwice(..)
+                    | DescriptorRefusal::OwnMissing
+                    | DescriptorRefusal::OwnTwice(..)
+                    | DescriptorRefusal::SharedCarriesOwnOption(..)
+            )
+        })
+        .collect()
 }
 
 fn dot(package: &str) -> &'static str {
@@ -785,58 +849,140 @@ fn find_message<'a>(set: &'a FileDescriptorSet, type_name: &str) -> Option<&'a D
     })
 }
 
-/// What the descriptor's one service declares of itself (`anemnez_service`): the contract it serves
-/// and its version, read without a manifest. Every bridge reads it alike (Substrate's mount,
-/// Agora's MCP face), so it lives beside [`check_descriptor`].
+/// One service that declares itself (`anemnez_service`): its full name (`pkg.Service`) and what it declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Served {
+    /// The service's full name, `pkg.Service`: what a method's path carries (`/pkg.Service/Op`).
+    pub service: String,
+    /// What it declares. A shared service's `cursor_scope` is the product's own (it states none), and its guidance,
+    /// `parts_depth` and `events_kept` are empty: they are the own service's.
+    pub options: crate::options::ServiceOptions,
+}
+
+/// Every service the descriptor serves that declares itself, in descriptor order: the product's own (`shared`
+/// false) and each shared contract it serves beside it (CONTRACT.md `#one-describe-serves-several-contracts`). Every
+/// bridge reads it alike, so none keeps "the first" (`no-reader-takes-the-first`): [`own_of`] answers the own one by
+/// its mark.
 ///
 /// # Errors
-/// [`DescriptorRefusal::Malformed`] for bytes that are not a `FileDescriptorSet`;
-/// `service-options-missing` when no service carries the option, `service-options-twice` when two
-/// do, and `service-options-malformed`, `contract-missing`, `version-missing` or
-/// `cursor-scope-missing` for one that says too little.
-pub fn service_of(file_descriptor_set: &[u8]) -> Result<crate::options::ServiceOptions, DescriptorRefusal> {
-    let set =
-        FileDescriptorSet::decode(file_descriptor_set).map_err(|e| DescriptorRefusal::Malformed(e.to_string()))?;
-    let raw_files = repeated(file_descriptor_set, 1).map_err(|why| DescriptorRefusal::Malformed(why.into()))?;
+/// Every refusal found: `malformed`; `service-options-missing` when none declares itself; per service,
+/// `service-options-malformed`, `contract-missing`, `version-missing`, the own one's `cursor-scope-missing`,
+/// `guidance-too-long` or `guidance-summary-too-long`, and a shared one's `shared-carries-own-option`; across them,
+/// `contract-twice`, `own-missing` and `own-twice`.
+pub fn services_of(file_descriptor_set: &[u8]) -> Result<Vec<Served>, Vec<DescriptorRefusal>> {
+    let set = FileDescriptorSet::decode(file_descriptor_set)
+        .map_err(|e| vec![DescriptorRefusal::Malformed(e.to_string())])?;
+    let raw_files = repeated(file_descriptor_set, 1).map_err(|why| vec![DescriptorRefusal::Malformed(why.into())])?;
     if raw_files.len() != set.file.len() {
-        return Err(files_mismatch(set.file.len(), raw_files.len()));
+        return Err(vec![files_mismatch(set.file.len(), raw_files.len())]);
     }
-    let mut found: Option<(String, Vec<u8>)> = None;
+    let mut served = Vec::new();
+    let mut refused = Vec::new();
     for (file, raw_file) in set.file.iter().zip(raw_files) {
-        for (service, raw_service) in services_of(file, raw_file)? {
+        for (service, raw_service) in file_services(file, raw_file).map_err(|r| vec![r])? {
             let name = format!("{}{}{}", file.package(), dot(file.package()), service.name());
-            let Some(bytes) = extension(raw_service, 3, SERVICE_OPTIONS_FIELD)
-                .map_err(|_| DescriptorRefusal::ServiceOptionsMalformed(name.clone()))?
-            else {
-                continue;
-            };
-            if let Some((first, _)) = &found {
-                return Err(DescriptorRefusal::ServiceOptionsTwice(first.clone(), name));
+            match extension(raw_service, 3, SERVICE_OPTIONS_FIELD) {
+                Ok(None) => {}
+                Ok(Some(bytes)) => match declared(&name, &bytes) {
+                    Ok(options) => served.push(Served { service: name, options }),
+                    Err(mut found) => refused.append(&mut found),
+                },
+                Err(_) => refused.push(DescriptorRefusal::ServiceOptionsMalformed(name)),
             }
-            found = Some((name, bytes));
         }
     }
-    let (name, bytes) = found.ok_or(DescriptorRefusal::ServiceOptionsMissing)?;
-    let raw = wire::ServiceOptions::decode(bytes.as_slice())
-        .map_err(|_| DescriptorRefusal::ServiceOptionsMalformed(name.clone()))?;
+    for (i, later) in served.iter().enumerate() {
+        if let Some(first) = served[..i].iter().find(|s| s.options.contract == later.options.contract) {
+            refused.push(DescriptorRefusal::ContractTwice(
+                later.options.contract.clone(),
+                first.service.clone(),
+                later.service.clone(),
+            ));
+        }
+    }
+    let own: Vec<&Served> = served.iter().filter(|s| !s.options.shared).collect();
+    match own.as_slice() {
+        [] if served.is_empty() && refused.is_empty() => refused.push(DescriptorRefusal::ServiceOptionsMissing),
+        [] if !served.is_empty() => refused.push(DescriptorRefusal::OwnMissing),
+        [first, second, ..] => refused.push(DescriptorRefusal::OwnTwice(first.service.clone(), second.service.clone())),
+        _ => {}
+    }
+    if !refused.is_empty() {
+        return Err(refused);
+    }
+    let scope = own.first().map(|o| o.options.cursor_scope);
+    if let Some(scope) = scope {
+        for shared in served.iter_mut().filter(|s| s.options.shared) {
+            shared.options.cursor_scope = scope;
+        }
+    }
+    Ok(served)
+}
+
+/// The product's own service: the one [`services_of`] marks not `shared`, which names its namespace and carries
+/// its guidance, cursor scope and events.
+///
+/// # Errors
+/// The first of [`services_of`]'s refusals.
+pub fn own_of(file_descriptor_set: &[u8]) -> Result<Served, DescriptorRefusal> {
+    let served = services_of(file_descriptor_set).map_err(|mut r| r.remove(0))?;
+    served.into_iter().find(|s| !s.options.shared).ok_or(DescriptorRefusal::OwnMissing)
+}
+
+/// What the product's own service declares of itself: [`own_of`]'s options. A reader that needs every contract
+/// reads [`services_of`]; one that needs the product's namespace, guidance or cursor scope reads [`own_of`].
+///
+/// # Errors
+/// As [`own_of`].
+#[deprecated(note = "read own_of for the product's own service, or services_of for every contract it serves")]
+pub fn service_of(file_descriptor_set: &[u8]) -> Result<crate::options::ServiceOptions, DescriptorRefusal> {
+    own_of(file_descriptor_set).map(|s| s.options)
+}
+
+/// One service's `anemnez_service`, read and checked: an own service as before, a shared one refused for any option
+/// that is the product's own.
+fn declared(name: &str, bytes: &[u8]) -> Result<crate::options::ServiceOptions, Vec<DescriptorRefusal>> {
+    let raw = wire::ServiceOptions::decode(bytes)
+        .map_err(|_| vec![DescriptorRefusal::ServiceOptionsMalformed(name.to_owned())])?;
+    let mut refused = Vec::new();
     if raw.contract.is_empty() {
-        return Err(DescriptorRefusal::ContractMissing(name));
+        refused.push(DescriptorRefusal::ContractMissing(name.to_owned()));
     }
     if raw.version.is_empty() {
-        return Err(DescriptorRefusal::VersionMissing(name));
+        refused.push(DescriptorRefusal::VersionMissing(name.to_owned()));
     }
-    let cursor_scope = match raw.cursor_scope {
-        1 => crate::options::CursorScope::Swarm,
-        2 => crate::options::CursorScope::Instance,
-        _ => return Err(DescriptorRefusal::CursorScopeMissing(name)),
+    if raw.shared {
+        let own = [
+            ("guidance", !raw.guidance.is_empty()),
+            ("cursor_scope", raw.cursor_scope != 0),
+            ("parts_depth", raw.parts_depth != 0),
+            ("events_kept", raw.events_kept != 0),
+        ];
+        for (option, stated) in own {
+            if stated {
+                refused.push(DescriptorRefusal::SharedCarriesOwnOption(name.to_owned(), option));
+            }
+        }
+    }
+    let cursor_scope = match (raw.cursor_scope, raw.shared) {
+        (1, _) => crate::options::CursorScope::Swarm,
+        (2, _) | (_, true) => crate::options::CursorScope::Instance,
+        _ => {
+            refused.push(DescriptorRefusal::CursorScopeMissing(name.to_owned()));
+            crate::options::CursorScope::Instance
+        }
     };
     let chars = raw.guidance.chars().count();
     if chars > crate::options::GUIDANCE_MAX_CHARS {
-        return Err(DescriptorRefusal::GuidanceTooLong(name, chars));
+        refused.push(DescriptorRefusal::GuidanceTooLong(name.to_owned(), chars));
     }
     let summary = raw.guidance.lines().next().unwrap_or_default().chars().count();
     if summary > crate::options::GUIDANCE_SUMMARY_MAX_CHARS {
-        return Err(DescriptorRefusal::GuidanceSummaryTooLong(name, summary));
+        refused.push(DescriptorRefusal::GuidanceSummaryTooLong(name.to_owned(), summary));
+    }
+    if !refused.is_empty() {
+        return Err(refused);
     }
     Ok(crate::options::ServiceOptions {
         contract: raw.contract,
@@ -845,6 +991,7 @@ pub fn service_of(file_descriptor_set: &[u8]) -> Result<crate::options::ServiceO
         parts_depth: raw.parts_depth,
         events_kept: raw.events_kept,
         guidance: raw.guidance,
+        shared: raw.shared,
     })
 }
 
@@ -855,7 +1002,7 @@ fn files_mismatch(decoded: usize, raw: usize) -> DescriptorRefusal {
 /// A file's services, each with its raw bytes, or `malformed` naming the file when the raw list
 /// can't be read or doesn't match the decoded one (D: never a silent truncation that would answer a
 /// broken descriptor as service-options-missing).
-fn services_of<'a>(
+fn file_services<'a>(
     file: &'a FileDescriptorProto,
     raw_file: &'a [u8],
 ) -> Result<Vec<(&'a prost_types::ServiceDescriptorProto, &'a [u8])>, DescriptorRefusal> {
@@ -1070,9 +1217,15 @@ mod wire {
         pub events_kept: u32,
         #[prost(string, tag = "6")]
         pub guidance: String,
+        #[prost(bool, tag = "7")]
+        pub shared: bool,
     }
 }
 
 #[cfg(test)]
 #[path = "descriptor_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "descriptor_services_tests.rs"]
+mod services_tests;
