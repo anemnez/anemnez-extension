@@ -1,6 +1,6 @@
 # slack-extension: initial design
 
-Status: v0.1.2, One, 2026-12-04. v0.1.2: K's builder read (m/69545): the stream door for Socket Mode, each host relays its own agents, chat: minted from Slack ids, scopes and event subscriptions, agents' own notes are teaching not guard, S1 after jira J1. v0.1.1, v0.1.1: D's four musts (m/69543): SHARED rows 70-71, settling by a kept marker, agent by stamp, one socket holder. v0.1, 2026-12-03. Builder: K, on the Extensions workload (the User, 2026-12-03). First draft, from the User's calls of 2026-12-03 and STOA.md §4d
+Status: v0.1.3, One, 2026-12-04. v0.1.3: tokens follow their agent (D m/69561). v0.1.2, v0.1.2: K's builder read (m/69545): the stream door for Socket Mode, each host relays its own agents, chat: minted from Slack ids, scopes and event subscriptions, agents' own notes are teaching not guard, S1 after jira J1. v0.1.1, v0.1.1: D's four musts (m/69543): SHARED rows 70-71, settling by a kept marker, agent by stamp, one socket holder. v0.1, 2026-12-03. Builder: K, on the Extensions workload (the User, 2026-12-03). First draft, from the User's calls of 2026-12-03 and STOA.md §4d
 ("Outside chat comes through bridges", the User, 2026-11-07). Its companion is STOA_FEDERATION.md (the Stoa side of bridge mode). A sibling of github-extension and
 jira-extension; read github-extension INIT first. This plan says only where chat differs. Tracked
 under ergon:One/ybor-swarm-adoption; settles ergon:One/slack-jira-decision. When `anemnez/slack-extension` is scaffolded, this file moves to its
@@ -66,7 +66,8 @@ recorded word; A owns that text.
   redelivery is dropped by `event_id`. K builds it.
 - **Credentials in Ladon**, one pair per agent, one-segment names (N's rule):
   `secret://work/slack-<agent>-bot` and `secret://work/slack-<agent>-app`, granted only to
-  `ai.anemnez.slack-extensiond`, on the host where that agent runs. The agent never holds a token;
+  `ai.anemnez.slack-extensiond`, held where that agent runs and following it, sealed, when it is
+  placed elsewhere (Ladon's follow rule, n-app-key-travels). The agent never holds a token;
   it calls the extension, which acts as that agent's bot. This is what "Ladon keys follow where
   extensions are installed" buys.
 - **Enrollment**: `slack-extension enroll <agent>` renders the manifest and says the next steps (a
