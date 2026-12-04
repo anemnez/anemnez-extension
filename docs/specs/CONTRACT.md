@@ -57,10 +57,17 @@ change every bridge's read for no gain.
   sets `shared: true` on its service in its own proto (forge.v1 does), so no product sets it by hand. Exactly one
   service is the product's own (`own-missing`, `own-twice`). The own service names the product's namespace (Agora's
   tool prefix, Substrate's mount) and carries `guidance`, `cursor_scope`, `parts_depth` and `events_kept`; the
-  events, health and orient are the product's, never a shared contract's. A shared service's `cursor_scope` and
-  event fields are not read. A shared contract never names a namespace, so two products serving `forge` never
-  collide. Its methods flatten into the serving product's namespace, each tool named `<contract>_<op>`
-  (`github_extension__forge_repos`), so no two contracts' ops collide and a caller sees which contract it is calling.
+  events, health and orient are the product's, never a shared contract's. A shared service that carries any of the
+  own's options (`guidance`, `cursor_scope`, `parts_depth`, `events_kept`) is refused by name,
+  `shared-carries-own-option`, never silently ignored (M's should, rule 15). A shared contract never names a
+  namespace, so two products serving `forge` never collide. Its methods flatten into the serving product's
+  namespace, each tool named `<contract>_<op>` (`github_extension__forge_repos`), so a caller sees which contract
+  it is calling.
+<!-- claim: a-flattened-name-is-checked -->
+- **[a-flattened-name-is-checked]** (D's must; M's should). `<contract>_<op>` can still meet an own op of the same
+  flattened name (an own `ForgeRepos` and forge's `Repos` are both `forge_repos`), and one would shadow the other at
+  Agora. `check_descriptor` refuses it by name, `flattened-name-twice`, naming both methods, so no two tools in one
+  product share a name, by construction and at build, never in a bridge.
 <!-- claim: no-reader-takes-the-first -->
 - **[no-reader-takes-the-first]** (D's must). `service_of` becomes `services_of`, which answers every service with
   its options, the own one marked; `own_of` answers the own one, by that mark. No reader keeps "the first", which
@@ -72,7 +79,8 @@ change every bridge's read for no gain.
     own one;
   - Minion `product.rs` and Iris `planes_tests.rs` (their manifest-agrees-with-descriptor rows): every service, each
     contract in the manifest;
-  - this crate's own rows (descriptor, client, fixture, serve) and Substrate's `cos-protocol-api` descriptor test.
+  - this crate's own rows (descriptor, client, fixture, serve) and Substrate's `cos-protocol-api` descriptor test;
+  - fabricd: M's census reads its main and says whether it reads a descriptor; if it does, it joins the floor below.
 <!-- claim: per-method-identity -->
 - **[per-method-identity]** (D's must). A method's options (`effect`, `route`, `callers` and every other) are its own,
   read from its own service, and admission and metrics key on its full path, which carries its service
@@ -82,8 +90,10 @@ change every bridge's read for no gain.
 - **[discovery-by-contract]** (D's must). The manifest names every contract the descriptor serves, own and shared
   (`"contracts": { "github_extension": "1.0.0", "forge": "1.0.0" }`), and a row holds the two in agreement. Fabric's
   instance record already carries its build's contracts, so a caller picks instances by contract without asking each
-  one. Horai finds a forge as an instance serving `forge` in a range it requires, never by github-extension's name,
-  so a second forge (GitLab) is a second product serving `forge` and never a change to Horai.
+  one. Horai finds a forge as an instance serving `forge` in a range it requires, never by github-extension's name.
+  With more than one forge placed, it picks the one for a repo by a read on the shared contract's own `Discovery`
+  (which hosts and orgs each serves), never by product name (D's should). So a second forge (GitLab) is a second
+  product serving `forge`, never a change to Horai.
 <!-- claim: readers-before-a-second-contract -->
 - **[readers-before-a-second-contract]** (D's must; rule 8). Today's `check_descriptor` refuses two services, so an old
   Agora, Substrate or fabricd meeting a two-contract `Describe` refuses the whole product, not just the second
