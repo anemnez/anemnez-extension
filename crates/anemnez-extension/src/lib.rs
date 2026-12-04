@@ -19,6 +19,7 @@ pub mod descriptor;
 pub mod egress;
 pub mod exposure;
 pub mod filled;
+pub mod flight;
 pub mod frame;
 pub mod health;
 pub mod label;

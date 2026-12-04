@@ -636,7 +636,7 @@ spoken_for("the-first-mapped-wins-by-value", "idmap_host::tests::two_hosts_with_
 spoken_for("the-first-mapped-wins-by-value", "idmap_host::tests::an_unclear_append_that_landed_is_ours")
 spoken_for("appends-carry-the-holders-fence", "idmap_host::tests::a_stale_holders_append_is_refused_before_it_learns_it_lost")
 spoken_for("the-first-mapped-wins-by-value", "idmap_host::tests::a_short_page_never_skips_another_hosts_mapped")
-spoken_for("a-mint-never-gives-a-key-two-ids", "idmap_host::tests::a_cancelled_mint_frees_its_key")
+spoken_for("a-mint-never-gives-a-key-two-ids", "idmap_host::tests::a_cancelled_mint_frees_its_key_at_its_deadline")
 spoken_for("an-id-is-unknown-only-once-the-chain-is-read", "idmap_host::tests::another_hosts_id_resolves_through_a_stale_fold")
 spoken_for("an-id-is-unknown-only-once-the-chain-is-read", "idmap_host::tests::an_unminted_id_is_unknown_only_once_the_chain_is_read_whole")
 -- The chat send loop (CONNECTOR.md §1b, ergon:T/chat-send-loop): one claim, its rows.
