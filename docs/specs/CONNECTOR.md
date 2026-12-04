@@ -317,6 +317,76 @@ declaration, enforced in this one client, not an OS sandbox. So this client is t
 - **[one-client]:** a standards row (E) flags any outbound HTTP client crate (reqwest, a hyper client, ureq) in a
   connector product outside anemnez-connector-host.
 
+### 5a. The stream face, and the stream machine (Socket Mode; SLACK.md §4, K's must m/69545)
+
+A vendor that pushes events over a long-lived socket (Slack's Socket Mode first) needs a door that holds one open,
+and a machine that decides when to open, reconnect, ack and deliver. Neither is a second HTTP client: the face is
+this client's, on the same list, `Dial` seam and TLS; the machine is a kernel in `anemnez_connector::stream`.
+
+**The face** (`Client::stream`, anemnez-connector-host). A WebSocket (RFC 6455) client handshake, framed by
+`tokio-tungstenite` over this client's own dialled TLS stream, so admission, dialling and TLS stay this crate's and
+the framing crate dials nothing.
+<!-- claim: a-stream-opens-only-to-a-listed-host -->
+- **[a-stream-opens-only-to-a-listed-host]:** `wss` only, its host and port admitted against `[[egress]]` exactly as a
+  request's are, before the dial. A list names hosts exactly, never by pattern: Slack's Socket Mode hosts
+  (`wss-primary.slack.com`, `wss-backup.slack.com`) are listed one by one, and a URL the vendor hands back for any
+  other host is refused by name with the fix (list it, a manifest change for review). The handshake follows no
+  redirect: a 3xx is refused.
+- **Bounded opening:** the dial, TLS and the handshake answer within the caller's bound on the injected clock, or the
+  open is `NotOpened { why }` (never written) or `Unclear { why }` (the upgrade went out, no answer).
+- **What it carries:** text frames in and out, each at most `max_frame` bytes (past it, the stream is closed and said:
+  `TooLarge`); pings answered by the face itself, and every frame or ping in counted as progress; a close from either
+  side said as `Closed { why }`. The face holds no bound of its own past opening: the machine's silence bound ends a
+  quiet stream (rule 4, a stream bounded by progress), and dropping the stream closes it.
+- **Credentials stay with their origin:** the handshake carries only the headers the caller marks, to that host only;
+  a Socket Mode URL carries its own single-use ticket and needs none.
+
+<!-- claim: one-stream-open-and-bounded-by-progress -->
+<!-- claim: every-envelope-acked-once-after-it-is-kept -->
+<!-- claim: a-redelivered-event-is-acked-never-delivered-twice -->
+**The machine** (`anemnez_connector::stream`, a kernel; rule 1). One per bot (one socket holder per bot is the host's,
+`anemnez-swarm-client`'s Holder, D's must [one-socket-holder]).
+
+**States:** `Idle { next }`, `Asking { deadline }` (the vendor is asked for a stream URL: Slack's
+`apps.connections.open`, an ordinary call through the request face; each URL is single-use), `Opening { deadline }`
+(the face is opening the URL), `Open { silent_at }`, `Refused { why }` (said, and never retried until `Cleared`).
+
+**Events:** `Tick`, `Asked { attempt, url }` / `AskFailed { attempt, why, failure }`, `Opened { attempt }` /
+`OpenFailed { attempt, why }`, `Progress` (a frame or a ping), `Envelope { id, event: Option<id> }` (a frame that
+asks for an ack, with the vendor's event id if it has one), `Kept { envelope }` / `KeepFailed { envelope, why }`
+(the host's append of the event to its local inbox log), `Retiring` (the vendor says this socket will close soon:
+Slack's `disconnect` with `refresh_requested` or `warning`), `Closed { why }`, `Cleared`, `Stop`.
+
+**Actions:** `Ask { bound, attempt }`, `Open { url, bound, attempt }`, `Keep { envelope, event }` (append, then
+answer `Kept`), `Ack { envelope }`, `Close`, `Say { why }`.
+
+**Transitions.**
+- `Idle` at `next` → `Asking`; `Asked` → `Opening`; `Opened` → `Open { silent_at: now + silence }`. Every answer
+  names its attempt and only the attempt in flight's is taken (the same rule as the token machine's, §3), so a late
+  URL never opens a second socket.
+- `AskFailed`, `OpenFailed`, either deadline, `Closed`, or `silent_at` passing → `Close` (when one is open) and
+  `Idle` on Backoff (SHARED row 4), never a tight loop. A refusal by name (a revoked app token, a 401 or 403 to the
+  ask) → `Refused`, said; a host off the list is a refusal too, since asking again hands back the same host.
+- `Progress` while `Open` moves `silent_at` on. `silence` is policy, above the vendor's ping interval (Slack's is
+  documented as under a minute; the default is 2 minutes).
+- `Envelope` while `Open` → `Keep` unless its event id was seen; `Kept` → `Ack`. A seen event id → `Ack` at once,
+  never `Keep` again (Slack redelivers what wasn't acked in time). `KeepFailed` → no ack: the vendor redelivers it,
+  and the seen set doesn't hold it, so the redelivery is kept then.
+- `Retiring` → `Asking` for a new URL while this socket is still open; on the new one's `Opened`, the old is
+  `Close`d. The two overlap only through that handover, so no event is lost to a gap; one socket answers for the bot
+  at any moment after it.
+
+**Deadlines:** the ask's and the open's bounds (each inside the caller's, inner shorter), `silent_at`, the Backoff
+wait. **Invariants (`check()`):** at most one socket open, but for the handover; every envelope acked at most once,
+and only after its event was kept or seen; no event id delivered twice within the seen set; `Refused` asks nothing
+until `Cleared`. The seen set is bounded (`policy.seen`, the newest event ids, default 10 000), so a redelivery older
+than that is kept again: said in the spec, not hidden, and the inbox reader drops it by id.
+
+**Proofs:** a row per transition; an exhaustive walk of event orders to a depth checking `check()`, with each guard
+mutated red; the face's rows on the `Dial` seam (SimNet), never a vendor and never a port: a listed `wss` host opens,
+an unlisted one and a 3xx are refused before any frame, a silent peer is closed by the machine's bound, an oversize
+frame closes the stream said.
+
 ## 6. Bindings, the id map, reach and decide
 
 Proposed in v0.6 for D's review, before code. Each is either a pure function or a fold, so none of them has a
@@ -449,5 +519,5 @@ Its invariants, held in rows and a walk over (caller strength, consent answer, b
 
 ## 7. Next
 
-The host crate: the egress client (§5), then the holder wiring (row 70, from `anemnez-swarm-client`, J's should), the
+The stream face and machine (§5a), for slack-extension S1: the machine first, then the face. The host crate: the egress client (§5), then the holder wiring (row 70, from `anemnez-swarm-client`, J's should), the
 recovered intent naming the outcome it closes (D's row), and Ladon's refusal names (N m/65265, `is_refusal`).
