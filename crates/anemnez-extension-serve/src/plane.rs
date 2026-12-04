@@ -711,13 +711,39 @@ pub fn house_reads(path: &str) -> bool {
 /// read: a compressed or short body, more than one frame, a message that isn't a `CallRequest`, or bytes that aren't
 /// a request. Fail closed.
 pub fn carried_call_admits(body: &[u8]) -> Result<(), &'static str> {
-    use prost::Message as _;
-    let kind = crate::digest::one_frame(body)
-        .and_then(|message| crate::pb::CallRequest::decode(message).ok())
-        .and_then(|call| hydramq_events::wire::request_kind(&call.request).ok());
-    match kind {
+    match call_kind(body) {
         Some(RequestKind::Read | RequestKind::Latest) => Ok(()),
         _ => Err(PlaneRefusal::CarriedWriteUnbound.name()),
+    }
+}
+
+/// The kind an `Events/Call` request asks, from its whole gRPC body (one uncompressed frame of a `CallRequest`): the
+/// one reader, so the plane's carried rule and the SDK's drain layer judge a call alike (rule 2). `None` when it can't
+/// be read: more or fewer than one frame, compressed, not a `CallRequest`, or a kind this wire doesn't know. A reader
+/// treats `None` as a write.
+#[must_use]
+pub fn call_kind(body: &[u8]) -> Option<RequestKind> {
+    use prost::Message as _;
+    crate::digest::one_frame(body)
+        .and_then(|message| crate::pb::CallRequest::decode(message).ok())
+        .and_then(|call| hydramq_events::wire::request_kind(&call.request).ok())
+}
+
+/// An `Events/Call` request's body read whole, at most `MAX_REQUEST` and within `BODY_WITHIN` on `clock` (the one
+/// buffer, `crate::digest`), its kind read by [`call_kind`], and the same bytes as a body again to hand on: for a layer
+/// outside this crate that judges a call by its kind (the SDK's drain layer, R m/71219, D m/71230).
+///
+/// # Errors
+/// `request-too-large` past `MAX_REQUEST`; `request-unread` for a body not whole within `BODY_WITHIN`, or that failed
+/// as it was read: the same call, later.
+pub async fn read_call(
+    body: tonic::body::BoxBody,
+    clock: &anemnez_clock::Clock,
+) -> Result<(Option<RequestKind>, tonic::body::BoxBody), &'static str> {
+    match buffered(body, &BodyClock(Some(clock.clone()))).await {
+        Ok(bytes) => Ok((call_kind(&bytes), replay(bytes))),
+        Err(Unbuffered::TooLarge) => Err(crate::digest::REQUEST_TOO_LARGE),
+        Err(Unbuffered::Unreadable | Unbuffered::Unread) => Err(crate::digest::REQUEST_UNREAD),
     }
 }
 

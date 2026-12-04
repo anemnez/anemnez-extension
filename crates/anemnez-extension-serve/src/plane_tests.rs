@@ -944,6 +944,34 @@ fn request_of_kind(kind: &'static str) -> Vec<u8> {
     hydramq_message::encode_message_canonical(&m).expect("encodes")
 }
 
+/// R m/71219, D m/71230: the one kind reader is public, so the SDK's drain layer judges an Events/Call as the plane does.
+/// It names a read, a latest and a watch, and reads nothing it can't (None, a write to every reader). `read_call` hands
+/// on the same bytes it read, and refuses a body past `MAX_REQUEST` by name.
+#[tokio::test]
+async fn an_events_calls_kind_is_read_by_the_one_reader_and_its_body_handed_on_whole() {
+    use crate::plane::{call_kind, read_call};
+    use http_body_util::BodyExt as _;
+    use hydramq_events::Position;
+    use hydramq_events::wire::{RequestKind, latest_request, read_request, watch_request};
+    let at = Position { log: "horaid@studio".into(), offset: 0 };
+    let read = call_body(read_request(&at, 10, std::time::Duration::ZERO).expect("asks"));
+    let watch = call_body(watch_request(&at, 10, std::time::Duration::from_secs(5)).expect("asks"));
+    assert_eq!(call_kind(&read), Some(RequestKind::Read));
+    assert_eq!(call_kind(&call_body(latest_request("train/").expect("asks"))), Some(RequestKind::Latest));
+    assert_eq!(call_kind(&watch), Some(RequestKind::Watch));
+    assert_eq!(call_kind(&call_body(request_of_kind("hydramq.events.commit"))), None, "a kind this wire doesn't know");
+    assert_eq!(call_kind(b"not a frame"), None);
+
+    let clock = anemnez_clock::ManualClock::new().clock();
+    let body = tonic::body::boxed(http_body_util::Full::new(bytes::Bytes::from(watch.clone())).map_err(|n| match n {}));
+    let (kind, again) = read_call(body, &clock).await.expect("read whole");
+    assert_eq!(kind, Some(RequestKind::Watch));
+    assert_eq!(again.collect().await.expect("replayed").to_bytes(), watch, "the same bytes, handed on");
+    let large = vec![0_u8; crate::digest::MAX_REQUEST + 1];
+    let body = tonic::body::boxed(http_body_util::Full::new(bytes::Bytes::from(large)).map_err(|n| match n {}));
+    assert_eq!(read_call(body, &clock).await.err(), Some(crate::digest::REQUEST_TOO_LARGE));
+}
+
 /// The kinds hydramq-events' own reader names a read reach; every other kind, and anything it can't read, is
 /// carried-write-unbound, fail closed: a watch through Call, a commit or ack a later build may add, an empty request,
 /// bytes that aren't a request, a compressed frame, two frames, a short body, a message that isn't a CallRequest.
