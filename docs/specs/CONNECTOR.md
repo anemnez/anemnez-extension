@@ -1,6 +1,7 @@
 # CONNECTOR: what an extension that speaks to an outside service shares
 
-Status: v0.6, K, 2026-12-03. v0.6 adds §6: bindings (with D's [mirror-opts-in-to-words]), the id map, reach
+Status: v0.7, K, 2026-12-04. v0.7 adds the hosts of watch (§4) and the id map (§6b), shared by github-extension and
+jira-extension, for review (D, M) before code. v0.6 adds §6: bindings (with D's [mirror-opts-in-to-words]), the id map, reach
 (adopting hydramq-message's `Reach`) and decide, for review before code. v0.5 takes D's changes on 3a312f88 (m/65191): the watch's unanswered append
 settles by reading the chain; GitHub's wall-time expiry enters as Host once; a failing watch is said. v0.4 adds §3 token, §4 watch and §5 the host's egress client (D m/65073), for
 review before their kernels. §1–§2 approved by D (m/65027); their kernels in `crates/anemnez-connector`. v0.3 takes D's changes on 137bc4db5937 (m/65006): five musts
@@ -293,6 +294,29 @@ case, `3600 / period × (repos + 2 × watched open PRs)` asks an hour with every
 rate machine's `live_limit()`. Past it, `Watch` is refused with the budget, the cost and the fix: a longer
 period or fewer PRs. With no live limit known yet, the first ask is made and admission decided on its answer.
 
+<!-- claim: a-watch-host-says-a-fact-only-once-it-is-on-the-chain -->
+**The host** (`anemnez_connector_host::watch_host::WatchHost`, v0.7): one watch machine run for one subscription,
+shaped as the stream host is (§5a): one action per task, its answer back as an event, the one deadline re-armed at an
+absolute instant (`host.rs`). Three seams, each a trait the product implements:
+- **`Poll`** (the vendor): `ask(mark, bound) -> Asked`, where `mark` is the opaque bytes the last record carried (an
+  ETag and a cursor for GitHub; a cursor for Jira). `Asked` is `Answered { changed, poll_interval, record }` (`record`
+  is the facts and the next mark, encoded by the vendor, opaque to the host), `Throttled(Signal)`, `Failed { why }` or
+  `Gone { why }`. The vendor reads its own statuses; the host never reads a status code.
+- **`Registry`** (the registry's chain, on hydramq-log, rule 7): `append(record_id, bytes, bound) -> Appended`
+  (`Recorded`, `Refused { why }` or `Unclear`) and `tail(record_id, bound) -> Chain` (§4's `Ours`, `Absent`, `Theirs`,
+  `Unclear`). The same trait serves the id map's host below.
+- **`Gates`** (the binding's rate machine, row 71, one per installation or site and shared by its watches):
+  `gate(now) -> Gate` before each ask and `answered(now, signal)` after. A watch never keeps its own rate.
+
+A record is appended before anything is said of it: the host hands the product a record only from `Recorded`, or a
+`ChainRead` that found `Ours` (rules 5 and 8). The vendor's ask is timed out at `inner` of the ask's bound and an
+append or a tail read at `inner` of theirs, so the host's answer always comes before the kernel's own deadline (rule 4,
+inner shorter). `Said` reaches Health and the binding's status through a `watch::Receiver`, as `Tokens::seen` does.
+Resume is the caller's: it reads the watch's last record from the chain and starts the host with its number and mark.
+The one holder per binding is the caller's too: the host runs under `anemnez-swarm-client`'s Holder and never checks
+it. A product's second kind of ask (Jira's sweep of standing tickets, JIRA_EXTENSION §4) is a second `WatchHost` with
+its own `Poll` and period, never a fork of this one.
+
 ## 5. The host's egress client (anemnez-connector-host; D m/65073)
 
 `[[egress]]` (EXTENSION_FORM §2: exact lowercase host, port defaulting to 443, a `why`) is a signed
@@ -498,6 +522,16 @@ records on the registry's replicated chain, the same log as the audit records (�
   record. The id stays, so Ergon's `tracker:<id>` never changes.
 - **Reads.** `id_of(host, key)` and `key_of(id)` are served only by the owning extension on its host. The map never
   appears in a fact, a post or an event body.
+
+<!-- claim: a-mint-never-gives-a-key-two-ids -->
+**The host** (`anemnez_connector_host::idmap_host::IdMaps`, v0.7): the fold, kept current from the chain records the
+caller feeds it (`apply`), and `mint(host, key, binding, bound) -> Minted`. It answers at once from the fold when the
+key has an id. Otherwise it draws the 128 bits from the product's injected random source, appends `Mapped` through
+`Registry` (§4's host), and on `Unclear` reads the chain and steps by `IdMap::settle`: `Ours` is the id, `Absent`
+appends again with the same id, `Theirs` adopts the other id. The pure decision is `settle`'s; the host only loops, on
+Backoff, inside `bound`. `Minted` is `Id(String)` or `NotYet { why }` when the bound passes, and a caller never sends a
+write that names an id until it has one (an intent names its id). One mint per `(host, key)` is in flight at a time: a
+second caller for the same key waits on the first's answer, so one host never draws two ids for one key.
 
 ### 6c. Reach (adopted: `hydramq_message::Reach`, MESSAGE.md §7)
 
