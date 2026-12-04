@@ -25,7 +25,7 @@ fn ld(field: u32, bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-fn method(name: &str, input: &str, output: &str, options: Option<&wire::MethodOptions>) -> Vec<u8> {
+pub(super) fn method(name: &str, input: &str, output: &str, options: Option<&wire::MethodOptions>) -> Vec<u8> {
     let mut bytes = MethodDescriptorProto {
         name: Some(name.into()),
         input_type: Some(input.into()),
@@ -78,10 +78,15 @@ fn a_map_field_is_known_by_its_entrys_map_entry() {
 }
 
 fn set(methods: Vec<Vec<u8>>) -> Vec<u8> {
-    let mut service = ServiceDescriptorProto { name: Some("Herald".into()), ..Default::default() }.encode_to_vec();
-    for m in methods {
-        service.extend(ld(2, &m));
-    }
+    served_set(vec![("Herald", None, methods)])
+}
+
+/// A service's name, its `anemnez_service` when given, and its methods.
+pub(super) type ServiceEntry<'a> = (&'a str, Option<&'a wire::ServiceOptions>, Vec<Vec<u8>>);
+
+/// One file of the herald messages with one service per entry: its name, its `anemnez_service` when given, and its
+/// methods.
+pub(super) fn served_set(entries: Vec<ServiceEntry<'_>>) -> Vec<u8> {
     let mut file = FileDescriptorProto {
         name: Some("herald.proto".into()),
         package: Some("herald.v2".into()),
@@ -97,7 +102,16 @@ fn set(methods: Vec<Vec<u8>>) -> Vec<u8> {
         ..Default::default()
     }
     .encode_to_vec();
-    file.extend(ld(6, &service));
+    for (name, options, methods) in entries {
+        let mut service = ServiceDescriptorProto { name: Some(name.into()), ..Default::default() }.encode_to_vec();
+        for m in methods {
+            service.extend(ld(2, &m));
+        }
+        if let Some(o) = options {
+            service.extend(ld(3, &ld(SERVICE_OPTIONS_FIELD, &o.encode_to_vec())));
+        }
+        file.extend(ld(6, &service));
+    }
     ld(1, &file)
 }
 
@@ -219,7 +233,7 @@ fn service_of_refuses_by_name() {
     assert_eq!(name(own_of(b"not a descriptor").map(|s| s.options)), "malformed");
 }
 
-fn good() -> wire::MethodOptions {
+pub(super) fn good() -> wire::MethodOptions {
     wire::MethodOptions {
         description: "Land a train on its repo's main.".into(),
         result: Some(wire::Result { shape: Some(wire::Shape::One(wire::Empty {})) }),

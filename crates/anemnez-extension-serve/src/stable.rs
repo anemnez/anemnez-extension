@@ -71,10 +71,11 @@ pub async fn static_half(channel: Channel, clock: &Clock) -> Result<StaticHalf, 
         .map_err(|status| format!("Describe refused: {}", status.message()))?
         .into_inner();
     let fds = &reply.file_descriptor_set;
-    let service = anemnez_extension::descriptor::own_of(fds)
-        .map(|s| s.options)
-        .map_err(|refusal| format!("its descriptor declares no service: {refusal}"))?;
-    let instructions = anemnez_extension::mcp::instructions(&service).unwrap_or_default().to_owned();
+    // Every contract it serves, its own one's guidance the instructions (CONTRACT.md #one-describe-serves-several-contracts).
+    let contracts = anemnez_extension::descriptor::services_of(fds)
+        .map_err(|refused| format!("its descriptor declares no service: {refused:?}"))?;
+    let own = contracts.iter().find(|s| !s.options.shared).ok_or("its descriptor declares no own service")?;
+    let instructions = anemnez_extension::mcp::instructions(&own.options).unwrap_or_default().to_owned();
     // Flattened as Agora flattens it, with the registry the reply served (CONTRACT.md §7).
     let served = match &reply.registry {
         None => anemnez_extension::describe::Registry::Undeclared,
@@ -86,7 +87,7 @@ pub async fn static_half(channel: Channel, clock: &Clock) -> Result<StaticHalf, 
             let why = format!("its descriptor is refused: {refused:?}");
             (why.clone(), Some(why))
         }
-        Ok(methods) => match anemnez_extension::mcp::flatten_with(&service, &methods, &served) {
+        Ok(methods) => match anemnez_extension::mcp::flatten_served(&contracts, &methods, &served) {
             Err(refused) => {
                 let why = format!("its descriptor has no face: {refused:?}");
                 (why.clone(), Some(why))
