@@ -1,6 +1,6 @@
 # slack-extension: initial design
 
-Status: v0.1, One, 2026-12-03. Builder: K, on the Extensions workload (the User, 2026-12-03). First draft, from the User's calls of 2026-12-03 and STOA.md §4d
+Status: v0.1.1, One, 2026-12-04. v0.1.1: D's four musts (m/69543): SHARED rows 70-71, settling by a kept marker, agent by stamp, one socket holder. v0.1, 2026-12-03. Builder: K, on the Extensions workload (the User, 2026-12-03). First draft, from the User's calls of 2026-12-03 and STOA.md §4d
 ("Outside chat comes through bridges", the User, 2026-11-07). Its companion is STOA_FEDERATION.md (the Stoa side of bridge mode). A sibling of github-extension and
 jira-extension; read github-extension INIT first. This plan says only where chat differs. Tracked
 under ergon:One/ybor-swarm-adoption; settles ergon:One/slack-jira-decision. When `anemnez/slack-extension` is scaffolded, this file moves to its
@@ -65,9 +65,10 @@ recorded word; A owns that text.
 - **Enrollment**: `slack-extension enroll <agent>` renders the manifest and says the next steps (a
   workspace admin creates and installs the app, then `ladon put` the two tokens). Automating app
   creation with Slack's manifest API comes later, because it needs an admin's configuration token.
-- **The agent is who the session says it is.** Until Prosopon verifies senders (Stoa Phase B,
-  step 6), the binding pins one agent name per enrolled bot on its host, and the extension refuses
-  a call from a session that isn't that agent. The same intermediate guard github and jira use.
+- **The agent is who Agora verified, never who it says it is** (D m/69543, must
+  agent-by-stamp-not-name). The binding pins one agent per enrolled bot, and the extension acts as
+  that bot only for a caller whose Agora stamp is that agent: the near token, or the launch's
+  vouched lane. A `claimed:<lane>` name is a label, not identity, and is refused by name.
 
 ## 5. Audit
 
@@ -130,9 +131,20 @@ never decides.
 ### Where it runs, and its kernels
 
 On each engineer's host, beside the agents it speaks for. Kernels: the binding (agent → bot,
-channel allow-list), the rate limiter (`anemnez-clock` `Backoff`), the bridge's relay (exactly
-once per Stoa post, by its key), and Slack's `ts` as the idempotency key on retries (rule 5: a
-retried post is read back by its client message id before it is sent again).
+channel allow-list) and the bridge's relay (STOA_FEDERATION.md §2). The outbound call and the
+vendor rate limit are **SHARED rows 70 and 71** (`anemnez_connector::call` and its rate limit),
+adopted, never copied (D m/69543, must one-outbound-call).
+
+**Settling an unanswered post.** `chat.postMessage` takes no client id, so there is nothing to read
+back by. Every post carries a marker Slack keeps: the message's `metadata.event_payload` holding
+the call id (and the Stoa key when relayed). An unanswered post is settled by reading the channel's
+history for that marker (rule 5): found means landed, absent means retry. A post whose history
+can't be read back is **Unsettleable**, said by name, never resent blind.
+
+**One socket holder per bot** (D, must one-socket-holder). Socket Mode spreads an app's events over
+all its open connections, so a bot connected from two hosts (a move, a relaunch) gets its mentions on
+the wrong one. Each bot's socket is held under `anemnez-swarm-client`'s Holder (rule 6), one holder
+per bot, handed over on placement.
 
 ## 10. Open questions
 
