@@ -9,3 +9,9 @@ steward = "M"
 [[paths]]
 glob = "**"
 reviewers = ["D", "E"]
+
+# The forge-neutral contract (anemnez.forge.v1, docs/specs/FORGE.md; M on m/69554): its contract seats are D and E, and
+# M reads it as steward. Its readers are github-extension and gitlab-extension (serving) and Horai (calling).
+[[paths]]
+glob = "crates/anemnez-forge/**"
+reviewers = ["D", "E", "M"]

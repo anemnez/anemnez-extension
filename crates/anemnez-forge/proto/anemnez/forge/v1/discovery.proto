@@ -1,0 +1,140 @@
+// anemnez.forge.v1.Discovery: which accounts the caller acts through, which orgs each sees, and the repos in each, from
+// any forge (github-extension today, gitlab-extension later). Its readers, Horai first, never learn which forge
+// answered (github-extension INIT.md §2b).
+//
+// A listing says every row it read and everything that kept it from being whole: a row it couldn't read is said with
+// why, and a listing cut short says where. Repo answers every match, never the first.
+syntax = "proto3";
+
+package anemnez.forge.v1;
+
+import "anemnez/extension/v1/options.proto";
+
+service Discovery {
+  option (anemnez.extension.v1.anemnez_service) = {
+    contract: "forge"
+    version: "1.0.0"
+    cursor_scope: INSTANCE
+    guidance: "Which forge accounts you act through, the orgs each sees and their repos, from any forge.\nStart with Accounts; Repo finds a repo by name and answers every match, so pick by url when there are several."
+  };
+
+  rpc Accounts(AccountsRequest) returns (AccountsReply) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "The accounts you act through: each binding you hold a grant through, its forge host and kind."
+      result: { bound: 64 } effect: READ presence: FULL permission: ALLOW callers: AGENT
+    };
+  }
+  rpc Orgs(OrgsRequest) returns (OrgsReply) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "The orgs and users an account can see, a page at a time: pass the reply's next as cursor until it is empty."
+      result: { cursor: {} } effect: READ presence: FULL permission: ALLOW callers: AGENT
+      examples: { args_json: '{"account": "personal", "cursor": ""}' caption: "The first page" }
+    };
+  }
+  rpc Repos(ReposRequest) returns (ReposReply) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "The repos in an org an account sees, a page at a time: pass the reply's next as cursor until it is empty."
+      result: { cursor: {} } effect: READ presence: FULL permission: ALLOW callers: AGENT
+      examples: { args_json: '{"account": "personal", "owner": "anemnez", "cursor": ""}' caption: "The first page" }
+    };
+  }
+  rpc Repo(RepoRequest) returns (RepoReply) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "Every repo named name across the accounts you act through (or the owner given), never the first: a fork or the same name in two orgs is each said."
+      result: { bound: 64 } effect: READ presence: FULL permission: ALLOW callers: AGENT
+      examples: { args_json: '{"name": "horai"}' caption: "Every repo named horai" }
+    };
+  }
+}
+
+// Who an account or owner is on its forge.
+enum OwnerKind {
+  OWNER_KIND_UNSPECIFIED = 0;
+  ORGANIZATION = 1;
+  USER = 2;
+}
+
+// Who may see a repo.
+enum Visibility {
+  VISIBILITY_UNSPECIFIED = 0;
+  PUBLIC = 1;
+  PRIVATE = 2;
+  // Visible to the forge's own members (GitHub Enterprise, GitLab).
+  INTERNAL = 3;
+}
+
+// A binding the caller acts through.
+message Account {
+  // The binding's id, as its product's bindings file names it.
+  string id = 1;
+  // The forge host it dials: github.com, a GHES host, a GitLab host.
+  string host = 2;
+}
+
+// An org or user an account sees.
+message Owner {
+  string login = 1;
+  OwnerKind kind = 2;
+}
+
+message Repo {
+  // The account it was seen through.
+  string account = 1;
+  string host = 2;
+  string owner = 3;
+  string name = 4;
+  string default_branch = 5;
+  string ssh_url = 6;
+  string https_url = 7;
+  Visibility visibility = 8;
+  // Archived: Horai refuses a new home of it by name.
+  bool archived = 9;
+}
+
+// A row the forge listed but this product couldn't read, and why: said, never dropped.
+message Unread {
+  string why = 1;
+}
+
+message AccountsRequest {}
+message AccountsReply {
+  repeated Account accounts = 1;
+}
+
+message OrgsRequest {
+  string account = 1;
+  string cursor = 2;
+}
+message OrgsReply {
+  repeated Owner owners = 1;
+  repeated Unread unread = 2;
+  // Everything that kept this page from being whole (empty: whole).
+  repeated string said = 3;
+  // The next page's cursor, empty when the listing is over.
+  string next = 4;
+}
+
+message ReposRequest {
+  string account = 1;
+  string owner = 2;
+  string cursor = 3;
+}
+message ReposReply {
+  repeated Repo repos = 1;
+  repeated Unread unread = 2;
+  repeated string said = 3;
+  string next = 4;
+}
+
+message RepoRequest {
+  string name = 1;
+  // Only this owner's, when given.
+  string owner = 2;
+}
+message RepoReply {
+  // Every match, in account then owner order.
+  repeated Repo matches = 1;
+  // Everything that kept the search from being whole: an account unread, a listing cut short. A match may be missing
+  // only where this says so.
+  repeated string said = 2;
+}
