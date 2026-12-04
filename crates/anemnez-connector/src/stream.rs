@@ -13,6 +13,16 @@ use std::time::Duration;
 
 use anemnez_clock::{Backoff, Host};
 
+/// Slack's Socket Mode ack window: an envelope not acked within it is retried (Slack's Socket Mode docs). The outer
+/// bound every keep sits inside (D's should [the-bound-is-inside-the-vendors], m/72049).
+pub const SLACK_ACK_WINDOW: Duration = Duration::from_secs(3);
+
+/// Slack's keep bound: the append and its ack inside the ack window, with room for the ack's own write.
+pub const SLACK_KEEP_BOUND: Duration = Duration::from_secs(2);
+
+const _: () =
+    assert!(SLACK_KEEP_BOUND.as_millis() < SLACK_ACK_WINDOW.as_millis(), "a keep outlives Slack's ack window");
+
 /// How a bot's stream is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamPolicy {
@@ -23,7 +33,8 @@ pub struct StreamPolicy {
     /// A stream with no frame or ping in for this long is closed: above the vendor's ping interval.
     pub silence: Duration,
     /// One append to the inbox log: past it, the entry is dropped and said, never acked, and the vendor redelivers
-    /// (D's should [keep-is-bounded], m/71651).
+    /// (D's should [keep-is-bounded], m/71651). Under the vendor's own ack window, held there by a const assert per
+    /// vendor, so the kernel drops before the vendor has given up on the ack.
     pub keep_bound: Duration,
     pub backoff: Backoff,
     /// The most keys the seen cache holds, the newest kept.
@@ -38,7 +49,7 @@ impl StreamPolicy {
             ask_bound: Duration::from_secs(20),
             open_bound: Duration::from_secs(20),
             silence: Duration::from_secs(120),
-            keep_bound: Duration::from_secs(10),
+            keep_bound: SLACK_KEEP_BOUND,
             backoff: Backoff {
                 initial: Duration::from_secs(1),
                 factor: 2,

@@ -360,6 +360,9 @@ log; `held` is `New` or `AlreadyHeld`), `Retiring { socket }` (the vendor says t
 **Actions:** `Ask { bound, attempt }`, `Open { url, bound, socket }`, `Keep { socket, envelope, key, bound }` (append
 by key, then answer `Kept`; an append unanswered past `policy.keep_bound` is dropped and said, never acked, and the
 vendor redelivers it: D's should [keep-is-bounded], m/71651), `Ack { socket, envelope }`, `Close { socket }`, `Say { why }`.
+`keep_bound` sits inside the vendor's own ack window, the outer bound: Slack's is 3 s, so its keep is 2 s, held by a
+const assert per vendor's policy, and the host times its append out by the `bound` Keep carries, so no append outlives
+the kernel's drop (D's should [the-bound-is-inside-the-vendors], m/72049).
 
 **Transitions.**
 - `Idle` at `next` → `Asking`; `Asked` → `Opening`; `Opened` → `Open { silent_at: now + silence }`. Every answer
