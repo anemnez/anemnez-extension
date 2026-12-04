@@ -440,3 +440,14 @@ spoken_for("decide-never-allows-a-claimed-work-write (an unchecked title is refu
 
 -- The forge-neutral contract (FORGE.md): forge.v1 passes extension.v1's descriptor check.
 spoken_for("every-forge-method-passes-the-descriptor-check", "tests::every_forge_method_passes_the_extension_contracts_descriptor_check")
+
+-- The stream machine (CONNECTOR.md §5a): anemnez_connector::stream, its rows and its walk.
+spoken_for("one-stream-open-and-bounded-by-progress", "stream::tests::a_stream_asks_then_opens_then_is_steady_until_its_silence")
+spoken_for("one-stream-open-and-bounded-by-progress", "stream::tests::only_the_ask_in_flight_opens_a_socket")
+spoken_for("one-stream-open-and-bounded-by-progress", "stream::tests::a_retiring_socket_stays_in_use_until_its_successor_opens")
+spoken_for("every-envelope-acked-once-after-it-is-kept", "stream::tests::an_envelope_is_kept_then_acked_on_its_socket")
+spoken_for("every-envelope-acked-once-after-it-is-kept", "stream::tests::a_failed_append_is_not_acked")
+spoken_for("every-envelope-acked-once-after-it-is-kept", "stream::tests::every_order_of_events_keeps_the_invariants_and_acks_only_what_was_kept")
+spoken_for("the-inbox-is-the-dedupe", "stream::tests::the_inbox_is_the_dedupe_and_the_seen_set_only_saves_an_append")
+spoken_for("the-inbox-is-the-dedupe", "stream::tests::the_seen_cache_holds_only_the_newest_keys")
+spoken_for("an-ack-goes-on-its-socket", "stream::tests::an_ack_goes_on_its_socket_or_nowhere")

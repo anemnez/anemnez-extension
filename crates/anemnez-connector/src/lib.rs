@@ -7,5 +7,7 @@ pub mod call;
 pub mod decide;
 pub mod idmap;
 pub mod rate;
+/// One long-lived vendor socket per bot: ask, open, keep, ack, close (CONNECTOR.md §5a).
+pub mod stream;
 pub mod token;
 pub mod watch;

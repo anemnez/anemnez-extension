@@ -398,6 +398,11 @@ key, then answer `Kept`), `Ack { socket, envelope }`, `Close { socket }`, `Say {
 - **The framing crate** is pinned under the egress rows with `default-features = false` and no TLS or connector
   feature, so a later feature can't bring its own dialler in; a standards row flags any such feature.
 
+**In code** (`Stream`): the phase toward a socket (`Idle`, `Asking`, `Opening`, `Steady`, `Refused`, `Stopped`) and
+the socket in use (`live`, with its `silent_at`) are held apart, so a handover is `Asking` or `Opening` with the
+retiring socket still live, and `Steady` is `Open`. `Stop` closes every socket and asks nothing more. An `Opened`
+for an open the machine gave up on is closed, never used; a repeat for the socket in use changes nothing.
+
 **Deadlines:** the ask's and the open's bounds (each inside the caller's, inner shorter), `silent_at`, the Backoff
 wait. **Invariants (`check()`):** at most one socket open, but for the handover; every envelope acked at most once,
 on its own socket, and only after it was kept (new or already held) or found in the seen set; `Refused` asks nothing
