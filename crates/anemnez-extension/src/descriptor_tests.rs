@@ -102,7 +102,7 @@ fn set(methods: Vec<Vec<u8>>) -> Vec<u8> {
 }
 
 /// One file with one service per entry: its name and, when given, its `anemnez_service`.
-fn services(entries: &[(&str, Option<&wire::ServiceOptions>)]) -> Vec<u8> {
+pub(super) fn services(entries: &[(&str, Option<&wire::ServiceOptions>)]) -> Vec<u8> {
     let mut file = FileDescriptorProto {
         name: Some("herald.proto".into()),
         package: Some("herald.v2".into()),
@@ -119,7 +119,7 @@ fn services(entries: &[(&str, Option<&wire::ServiceOptions>)]) -> Vec<u8> {
     ld(1, &file)
 }
 
-fn herald() -> wire::ServiceOptions {
+pub(super) fn herald() -> wire::ServiceOptions {
     wire::ServiceOptions {
         contract: "herald".into(),
         version: "2.3.0".into(),
@@ -127,14 +127,16 @@ fn herald() -> wire::ServiceOptions {
         parts_depth: 1,
         events_kept: 64,
         guidance: String::new(),
+        shared: false,
     }
 }
 
 /// A bridge reads what a descriptor's one service declares of itself, with no manifest.
 #[test]
 fn service_of_reads_the_one_service_that_declares_itself() {
-    let options =
-        service_of(&services(&[("Admin", None), ("Herald", Some(&herald()))])).expect("one service declares itself");
+    let options = own_of(&services(&[("Admin", None), ("Herald", Some(&herald()))]))
+        .map(|s| s.options)
+        .expect("one service declares itself");
     assert_eq!(options.contract, "herald");
     assert_eq!(options.version, "2.3.0");
     assert_eq!(options.cursor_scope, crate::options::CursorScope::Instance);
@@ -153,7 +155,7 @@ fn a_service_list_that_does_not_match_is_malformed() {
     };
     // The raw file carries one service where two were decoded: truncated.
     let raw = ld(6, &service("Herald").encode_to_vec());
-    let refused = services_of(&file, &raw).expect_err("refused");
+    let refused = file_services(&file, &raw).expect_err("refused");
     assert_eq!(refused.name(), "malformed");
     assert!(refused.to_string().contains("herald.proto"), "{refused}");
 }
@@ -175,7 +177,7 @@ fn an_unreadable_service_option_is_malformed_not_missing() {
     service.extend(ld(3, &varint));
     file.extend(ld(6, &service));
     assert_eq!(
-        service_of(&ld(1, &file)).expect_err("refused"),
+        own_of(&ld(1, &file)).map(|s| s.options).expect_err("refused"),
         DescriptorRefusal::ServiceOptionsMalformed("herald.v2.Herald".into())
     );
 }
@@ -193,25 +195,28 @@ fn an_unreadable_method_option_is_malformed_not_unoffered() {
     assert_eq!(refused, vec![DescriptorRefusal::OptionsMalformed("/herald.v2.Herald/Land".into())]);
 }
 
-/// Every refusal names what is wrong: none declares, two declare, or one says too little.
+/// Every refusal names what is wrong: none declares, two name one contract, or one says too little.
 #[test]
 fn service_of_refuses_by_name() {
     let name = |r: Result<crate::options::ServiceOptions, DescriptorRefusal>| r.expect_err("refused").name();
-    assert_eq!(name(service_of(&services(&[("Herald", None)]))), "service-options-missing");
+    assert_eq!(name(own_of(&services(&[("Herald", None)])).map(|s| s.options)), "service-options-missing");
     assert_eq!(
-        service_of(&services(&[("Herald", Some(&herald())), ("Other", Some(&herald()))])).expect_err("refused"),
-        DescriptorRefusal::ServiceOptionsTwice("herald.v2.Herald".into(), "herald.v2.Other".into())
+        own_of(&services(&[("Herald", Some(&herald())), ("Other", Some(&herald()))]))
+            .map(|s| s.options)
+            .expect_err("refused"),
+        DescriptorRefusal::ContractTwice("herald".into(), "herald.v2.Herald".into(), "herald.v2.Other".into()),
+        "two name one contract"
     );
     let mut nameless = herald();
     nameless.contract.clear();
-    assert_eq!(name(service_of(&services(&[("Herald", Some(&nameless))]))), "contract-missing");
+    assert_eq!(name(own_of(&services(&[("Herald", Some(&nameless))])).map(|s| s.options)), "contract-missing");
     let mut unversioned = herald();
     unversioned.version.clear();
-    assert_eq!(name(service_of(&services(&[("Herald", Some(&unversioned))]))), "version-missing");
+    assert_eq!(name(own_of(&services(&[("Herald", Some(&unversioned))])).map(|s| s.options)), "version-missing");
     let mut scopeless = herald();
     scopeless.cursor_scope = 0;
-    assert_eq!(name(service_of(&services(&[("Herald", Some(&scopeless))]))), "cursor-scope-missing");
-    assert_eq!(name(service_of(b"not a descriptor")), "malformed");
+    assert_eq!(name(own_of(&services(&[("Herald", Some(&scopeless))])).map(|s| s.options)), "cursor-scope-missing");
+    assert_eq!(name(own_of(b"not a descriptor").map(|s| s.options)), "malformed");
 }
 
 fn good() -> wire::MethodOptions {
@@ -254,32 +259,32 @@ fn orient() -> wire::MethodOptions {
 fn guidance_is_read_with_its_summary_and_refused_past_its_bounds() {
     let mut said = herald();
     said.guidance = "Herald lands trains and releases them.\nAsk `herald waits <repo>` what a train lacks.".into();
-    let read = service_of(&services(&[("Herald", Some(&said))])).expect("admitted");
+    let read = own_of(&services(&[("Herald", Some(&said))])).map(|s| s.options).expect("admitted");
     assert_eq!(read.guidance, said.guidance);
     assert_eq!(read.summary(), "Herald lands trains and releases them.");
-    assert_eq!(service_of(&services(&[("Herald", Some(&herald()))])).expect("none yet").summary(), "");
+    assert_eq!(own_of(&services(&[("Herald", Some(&herald()))])).map(|s| s.options).expect("none yet").summary(), "");
 
     let summary = "s".repeat(crate::options::GUIDANCE_SUMMARY_MAX_CHARS);
     let body = "b".repeat(crate::options::GUIDANCE_MAX_CHARS - summary.len() - 1);
     let mut full = herald();
     full.guidance = format!("{summary}\n{body}");
     assert_eq!(full.guidance.chars().count(), crate::options::GUIDANCE_MAX_CHARS);
-    service_of(&services(&[("Herald", Some(&full))])).expect("both bounds, exactly");
+    own_of(&services(&[("Herald", Some(&full))])).map(|s| s.options).expect("both bounds, exactly");
 
     let mut long = herald();
     long.guidance = format!("{summary}\n{body}b");
-    let refused = service_of(&services(&[("Herald", Some(&long))])).expect_err("one past");
+    let refused = own_of(&services(&[("Herald", Some(&long))])).map(|s| s.options).expect_err("one past");
     assert_eq!(refused, DescriptorRefusal::GuidanceTooLong("herald.v2.Herald".into(), 1_201));
     assert!(refused.to_string().contains("1201 characters, past 1200"), "{refused}");
 
     let mut headed = herald();
     headed.guidance = format!("{summary}s\nthe rest");
-    let refused = service_of(&services(&[("Herald", Some(&headed))])).expect_err("a summary one past");
+    let refused = own_of(&services(&[("Herald", Some(&headed))])).map(|s| s.options).expect_err("a summary one past");
     assert_eq!(refused, DescriptorRefusal::GuidanceSummaryTooLong("herald.v2.Herald".into(), 161));
     // Characters, never bytes: a multi-byte summary at the bound is admitted.
     let mut wide = herald();
     wide.guidance = "é".repeat(crate::options::GUIDANCE_SUMMARY_MAX_CHARS);
-    service_of(&services(&[("Herald", Some(&wide))])).expect("160 characters, 320 bytes");
+    own_of(&services(&[("Herald", Some(&wide))])).map(|s| s.options).expect("160 characters, 320 bytes");
 }
 
 /// orient-is-one-bounded-read: one orient is admitted and read as such; a second, a write, one taking input,
@@ -911,6 +916,7 @@ mod registry {
             parts_depth: 1,
             events_kept: 0,
             guidance: String::new(),
+            shared: false,
         };
         let fds = causing(&["train.landed"]);
         let served = Registry::Declared(

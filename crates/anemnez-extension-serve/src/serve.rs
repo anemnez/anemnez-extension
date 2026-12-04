@@ -54,7 +54,8 @@ pub(crate) fn replica_scope(describe: &Describe, events: &EventsFace) -> Result<
     if replicas.is_empty() {
         return Ok(());
     }
-    let declared = anemnez_extension::descriptor::service_of(describe.descriptor()).map(|o| o.cursor_scope);
+    let declared =
+        anemnez_extension::descriptor::own_of(describe.descriptor()).map(|s| s.options).map(|o| o.cursor_scope);
     match declared {
         Ok(anemnez_extension::options::CursorScope::Swarm) => Ok(()),
         other => Err(format!(

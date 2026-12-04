@@ -106,7 +106,7 @@ pub enum CursorScope {
 
 /// What a product's service declares of itself (`anemnez_service`): the contract it serves and its
 /// version, where its cursors mean something, how deep its health parts nest, and how many events
-/// it keeps. A bridge reads it with [`crate::descriptor::service_of`]: the contract is the
+/// it keeps. A bridge reads it with [`crate::descriptor::services_of`] (every contract) or [`crate::descriptor::own_of`]: the contract is the
 /// namespace agents see, and the version is what a caller's required range is checked against.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -125,6 +125,11 @@ pub struct ServiceOptions {
     /// `#guidance-is-a-service-option`): byte-stable per build, naming no state. Empty says nothing yet.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub guidance: String,
+    /// A contract written to be served by many products (forge.v1), beside the product's own: it names no
+    /// namespace and carries none of the product's own options (CONTRACT.md `#one-describe-serves-several-contracts`).
+    /// False, the default, is the product's own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
 }
 
 /// The most characters a product's guidance may hold (`guidance-too-long`).

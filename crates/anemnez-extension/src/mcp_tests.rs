@@ -22,6 +22,7 @@ fn service(events_kept: u32) -> ServiceOptions {
         parts_depth: 1,
         events_kept,
         guidance: String::new(),
+        shared: false,
     }
 }
 

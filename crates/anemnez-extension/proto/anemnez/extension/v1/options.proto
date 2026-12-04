@@ -195,6 +195,11 @@ message ServiceOptions {
   // the Minimal line. At most 1,200 characters, its first line at most 160; refused otherwise, by name
   // (guidance-too-long, guidance-summary-too-long). Empty says nothing yet (readers first).
   string guidance = 6;
+  // A contract written to be served by many products (forge.v1 sets it in its own proto), beside the product's own:
+  // it names no namespace, and states none of guidance, cursor_scope, parts_depth or events_kept, which are the
+  // product's own (shared-carries-own-option). Exactly one service is the product's own (own-missing, own-twice),
+  // and no two name one contract (contract-twice). Absent reads as false: one-contract descriptors are unchanged.
+  bool shared = 7;
 }
 
 enum CursorScope {
