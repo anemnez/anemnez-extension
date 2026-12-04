@@ -31,4 +31,9 @@ URL. Each listing returns every row it read, plus everything that kept it from b
 
 Every repo carries `archived`, so a reader can refuse a new home of an archived repo by name.
 
+**Who calls it** (D's should [the-first-reader-is-admitted], m/71258). Every method is `callers: AGENT`: Horai reaches
+Discovery through the agent's own call (`horai home` run in the lane's session, under that agent's identity), never
+as horaid. A product caller (horaid asking on its own, for a sweep) is a change to this contract: `PRODUCT` with Horai
+named on the allow-list and confined (`ApiFaces::confined`), reviewed by these seats.
+
 PullRequests, Reviews, Checks and Statuses follow as their own reviewed changes, each against this check.

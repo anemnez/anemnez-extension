@@ -99,6 +99,9 @@ message Unread {
 message AccountsRequest {}
 message AccountsReply {
   repeated Account accounts = 1;
+  // Everything that kept this listing from being whole: a binding unread, or the bound reached (E's should
+  // [accounts-says-its-cut], m/71259). Empty: whole.
+  repeated string said = 2;
 }
 
 message OrgsRequest {
