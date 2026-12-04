@@ -324,7 +324,7 @@ async fn a_hung_append_fails_inside_the_keep_bound_and_is_never_acked() {
     })
     .await;
     b.clock.advance(inner(policy().keep_bound)).await;
-    until_seen(&b.clock, &b.host, "the failed keep said", |s| (!s.said.is_empty()).then(|| s.said.clone())).await;
+    until_seen(&b.clock, &b.host, "the failed keep said", |s| (s.said.total > 0).then(|| s.said.clone())).await;
     let socket = say(&b.clock, socket, "env e3 k3 next").await;
     let (_socket, heard) = hear(&b.clock, socket).await;
     assert_eq!(heard.as_deref(), Some("ack e3"), "no ack for the hung one came first");
@@ -413,4 +413,29 @@ async fn a_frame_in_keeps_the_socket_alive() {
     let (_socket, heard) = hear(&b.clock, socket).await;
     assert_eq!(heard.as_deref(), Some("ack e4"), "the first socket is still the one in use");
     assert_eq!(*b.vendor.asks.borrow(), 1, "nothing asked again");
+}
+
+/// A Keep with no body held fails by name and never reaches the inbox: nothing is appended by the key, so a
+/// redelivery is kept afresh rather than acked as AlreadyHeld over an empty body.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_keep_with_no_body_fails_by_name_and_never_appends() {
+    let clock = ManualClock::new();
+    let inbox = Memory::default();
+    let event = append(&inbox, &clock.clock(), 1, "e1".into(), "k1", None, SEC * 2).await;
+    assert_eq!(event, Event::KeepFailed { socket: 1, envelope: "e1".into(), why: "no body held for this keep".into() });
+    assert!(inbox.appends.borrow().is_empty(), "the inbox was never called");
+    assert!(inbox.held.lock().expect("the log").is_empty());
+}
+
+/// What the host publishes of its sayings is bounded: the newest SAID_KEPT, and a count of all of them.
+#[test]
+fn the_sayings_kept_are_the_newest_and_bounded() {
+    let mut said = Sayings::default();
+    for n in 0..(SAID_KEPT + 36) {
+        said.push(format!("say {n}"));
+    }
+    assert_eq!(said.newest.len(), SAID_KEPT);
+    assert_eq!(said.total, (SAID_KEPT + 36) as u64);
+    assert_eq!(said.newest.back().map(String::as_str), Some(format!("say {}", SAID_KEPT + 35).as_str()));
+    assert_eq!(said.newest.front().map(String::as_str), Some("say 36"));
 }

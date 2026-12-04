@@ -81,6 +81,28 @@ pub fn inner(outer: Duration) -> Duration {
     outer.saturating_sub(outer / 4)
 }
 
+/// How many of the machine's sayings the host keeps to publish, the newest (D's must [what-is-said-is-bounded]).
+pub const SAID_KEPT: usize = 64;
+
+/// The newest [`SAID_KEPT`] sayings, and how many there have been.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sayings {
+    /// The newest, oldest first.
+    pub newest: std::collections::VecDeque<String>,
+    /// Every saying since the host started.
+    pub total: u64,
+}
+
+impl Sayings {
+    fn push(&mut self, why: String) {
+        if self.newest.len() == SAID_KEPT {
+            self.newest.pop_front();
+        }
+        self.newest.push_back(why);
+        self.total += 1;
+    }
+}
+
 /// What the host held after its last step.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Seen {
@@ -88,8 +110,8 @@ pub struct Seen {
     pub live: Option<Live>,
     /// The sockets whose tasks are running, by number.
     pub open: Vec<u64>,
-    /// Everything the machine said, in order.
-    pub said: Vec<String>,
+    /// What the machine said: the newest, and a count.
+    pub said: Sayings,
 }
 
 /// A running host. Dropping it stops the bot's stream as [`StreamHost::stop`] does.
@@ -109,7 +131,8 @@ impl StreamHost {
         clock: Clock,
     ) -> StreamHost {
         let machine = Machine::new(policy, clock.now_host());
-        let first = Seen { phase: machine.phase().clone(), live: machine.live(), open: Vec::new(), said: Vec::new() };
+        let first =
+            Seen { phase: machine.phase().clone(), live: machine.live(), open: Vec::new(), said: Sayings::default() };
         let (seen_tx, seen) = watch::channel(first);
         let (tx, rx) = mpsc::unbounded_channel();
         let io = Io { vendor, inbox, client, clock, tx: tx.clone() };
@@ -173,7 +196,7 @@ impl Drop for Socket {
 /// The host loop: one event at a time into the machine, each action started, the deadline re-armed.
 async fn run(mut machine: Machine, io: Io, mut rx: mpsc::UnboundedReceiver<In>, seen: watch::Sender<Seen>) {
     let mut sockets: BTreeMap<u64, Socket> = BTreeMap::new();
-    let mut said: Vec<String> = Vec::new();
+    let mut said = Sayings::default();
     let mut draws = crate::host::Draws::default();
     loop {
         let wake = crate::host::wake_at(&io.clock, machine.deadline());
@@ -202,7 +225,7 @@ async fn run(mut machine: Machine, io: Io, mut rx: mpsc::UnboundedReceiver<In>, 
                 Action::Ask { bound, attempt } => ask(&io, bound, attempt),
                 Action::Open { url, bound, socket } => open(&io, url, bound, socket),
                 Action::Keep { socket, envelope, key, bound } => {
-                    keep(&io, socket, envelope, key, body.take().unwrap_or_default(), bound);
+                    keep(&io, socket, envelope, key, body.take(), bound);
                 }
                 Action::Ack { socket, envelope } => {
                     if let Some(open) = sockets.get(&socket) {
@@ -266,17 +289,35 @@ fn open(io: &Io, url: String, bound: Duration, socket: u64) {
     });
 }
 
-fn keep(io: &Io, socket: u64, envelope: String, key: String, body: String, bound: Duration) {
+fn keep(io: &Io, socket: u64, envelope: String, key: String, body: Option<String>, bound: Duration) {
     let io = io.clone();
     tokio::spawn(async move {
-        let within = inner(bound);
-        let event = match io.clock.timeout(within, io.inbox.keep(&key, &body)).await {
-            Ok(Ok(held)) => Event::Kept { socket, envelope, held },
-            Ok(Err(why)) => Event::KeepFailed { socket, envelope, why },
-            Err(_) => Event::KeepFailed { socket, envelope, why: format!("the append passed {within:?}") },
-        };
+        let event = append(io.inbox.as_ref(), &io.clock, socket, envelope, &key, body, bound).await;
         let _ = io.tx.send(In::Event(event));
     });
+}
+
+/// One append and its answer, within [`inner`] of the keep's bound. A Keep with no body held fails by name and never
+/// reaches the inbox: an empty body appended by the real key would make every redelivery AlreadyHeld, acked, and the
+/// event gone for good (D's must [a-missing-body-is-never-appended]).
+async fn append(
+    inbox: &dyn Inbox,
+    clock: &Clock,
+    socket: u64,
+    envelope: String,
+    key: &str,
+    body: Option<String>,
+    bound: Duration,
+) -> Event {
+    let Some(body) = body else {
+        return Event::KeepFailed { socket, envelope, why: "no body held for this keep".into() };
+    };
+    let within = inner(bound);
+    match clock.timeout(within, inbox.keep(key, &body)).await {
+        Ok(Ok(held)) => Event::Kept { socket, envelope, held },
+        Ok(Err(why)) => Event::KeepFailed { socket, envelope, why },
+        Err(_) => Event::KeepFailed { socket, envelope, why: format!("the append passed {within:?}") },
+    }
 }
 
 /// One socket's task: every frame in said to the loop (progress first, then what the vendor reads it as), and every
