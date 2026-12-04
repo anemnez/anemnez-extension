@@ -302,9 +302,10 @@ absolute instant (`host.rs`). Three seams, each a trait the product implements:
   ETag and a cursor for GitHub; a cursor for Jira). `Asked` is `Answered { changed, poll_interval, record }` (`record`
   is the facts and the next mark, encoded by the vendor, opaque to the host), `Throttled(Signal)`, `Failed { why }` or
   `Gone { why }`. The vendor reads its own statuses; the host never reads a status code.
-- **`Registry`** (the registry's chain, on hydramq-log, rule 7): `append(record_id, bytes, bound) -> Appended`
-  (`Recorded`, `Refused { why }` or `Unclear`) and `tail(record_id, bound) -> Chain` (§4's `Ours`, `Absent`, `Theirs`,
-  `Unclear`). The same trait serves the id map's host below.
+- **`Registry`** (the registry's chain, on hydramq-log, rule 7):
+  `append(record_id, bytes, at, fence, bound) -> Appended` and `tail(record_id, bound) -> Chain` (§4's `Ours`,
+  `Absent`, `Theirs`, `Unclear`). `Appended` is `Recorded { seq }`, `Refused(Moved { tail })`, `Refused(Fenced)`,
+  `Refused(Other { why })` or `Unclear`. The same trait serves the id map's host below.
 - **`Gates`** (the binding's rate machine, row 71, one per installation or site and shared by its watches):
   `gate(now) -> Gate` before each ask and `answered(now, signal)` after. A watch never keeps its own rate.
 
@@ -313,8 +314,18 @@ A record is appended before anything is said of it: the host hands the product a
 append or a tail read at `inner` of theirs, so the host's answer always comes before the kernel's own deadline (rule 4,
 inner shorter). `Said` reaches Health and the binding's status through a `watch::Receiver`, as `Tokens::seen` does.
 Resume is the caller's: it reads the watch's last record from the chain and starts the host with its number and mark.
-The one holder per binding is the caller's too: the host runs under `anemnez-swarm-client`'s Holder and never checks
-it. A product's second kind of ask (Jira's sweep of standing tickets, JIRA_EXTENSION §4) is a second `WatchHost` with
+
+<!-- claim: appends-carry-the-holders-fence -->
+**Every append is conditional, and the chain judges it** (D's must [appends-carry-the-holders-fence] and M's
+[a-mint-is-conditional-on-what-it-read], m/72673 and m/72674). An append carries `at`, the chain's tail seq the host
+last read, and `fence`, the Holder's term (`anemnez-swarm-client`, rule 6). The chain appends only when its tail is
+still `at` and no record with a newer fence is on it. So a deposed holder's append is `Refused(Fenced)` however late it
+arrives, and the host stops, said by name; it never relies on noticing its own deposition first. A tail that moved
+is `Refused(Moved { tail })`: the host reads to the tail, applies what it finds, and decides again from there (the
+watch: §4's `RecordRefused`, read by value; the id map: below). The host also stops when the Holder says the lease
+is lost, but correctness never rests on that: the chain's refusal is the guard. Rows: a stale holder's append is
+refused after the new holder's first record, and refused even when it arrives before the stale holder learns it
+lost. A product's second kind of ask (Jira's sweep of standing tickets, JIRA_EXTENSION §4) is a second `WatchHost` with
 its own `Poll` and period, never a fork of this one.
 
 ## 5. The host's egress client (anemnez-connector-host; D m/65073)
@@ -524,14 +535,25 @@ records on the registry's replicated chain, the same log as the audit records (�
   appears in a fact, a post or an event body.
 
 <!-- claim: a-mint-never-gives-a-key-two-ids -->
+<!-- claim: the-first-mapped-wins-by-value -->
 **The host** (`anemnez_connector_host::idmap_host::IdMaps`, v0.7): the fold, kept current from the chain records the
 caller feeds it (`apply`), and `mint(host, key, binding, bound) -> Minted`. It answers at once from the fold when the
-key has an id. Otherwise it draws the 128 bits from the product's injected random source, appends `Mapped` through
-`Registry` (§4's host), and on `Unclear` reads the chain and steps by `IdMap::settle`: `Ours` is the id, `Absent`
-appends again with the same id, `Theirs` adopts the other id. The pure decision is `settle`'s; the host only loops, on
-Backoff, inside `bound`. `Minted` is `Id(String)` or `NotYet { why }` when the bound passes, and a caller never sends a
-write that names an id until it has one (an intent names its id). One mint per `(host, key)` is in flight at a time: a
-second caller for the same key waits on the first's answer, so one host never draws two ids for one key.
+key has an id. Otherwise it draws the 128 bits from the product's injected random source and appends `Mapped`
+through `Registry` (§4's host), conditional on the tail seq its fold was current to. Then it steps by value:
+- `Recorded`: the id is ours, and no other `Mapped` for the key can be before it, since the tail hadn't moved.
+- `Refused(Moved)`: another record landed first. Read to the tail, apply, and step by `IdMap::settle`: `Theirs`
+  adopts the other id, and `Absent` appends again, the same id, at the new tail.
+- `Unclear`: read the chain the same way. `Ours` is the id.
+- `Refused(Fenced)`: deposed, `NotYet`, and the host stops.
+
+The pure decision is `settle`'s; the host only loops, on Backoff, inside `bound`. **The fold's rule is the second
+wall:** the first `Mapped` for a key on the chain is its id, and a later one is folded away, counted and said. So
+even a chain written by a broken host never gives a key two ids, and settle's `Theirs` is always the first. A caller
+never sends a write that names an id until `mint` answers `Id` (an intent names its id). One mint per `(host, key)`
+is in flight in one process; a second caller for the same key waits on the first's answer only until its **own**
+bound, then answers `NotYet` (M's should [the-second-caller-has-its-own-bound], rule 4). Rows: two hosts with a
+stale fold race a mint for one key, and both answer the first `Mapped`'s id; a walk interleaves two mints'
+appends, reads and refusals, and holds that every answered id is the chain's first for the key.
 
 ### 6c. Reach (adopted: `hydramq_message::Reach`, MESSAGE.md §7)
 
