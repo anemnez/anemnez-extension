@@ -41,7 +41,9 @@ use url::{Host, Url};
 pub use anemnez_extension::egress::Egress;
 
 pub mod bindings;
+mod host;
 pub mod stream;
+pub mod stream_host;
 pub mod token;
 
 pub use stream::{Frame, Opening, Stream, StreamRequest};
