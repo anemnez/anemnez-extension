@@ -42,6 +42,7 @@ pub use anemnez_extension::egress::Egress;
 
 pub mod bindings;
 mod host;
+pub mod idmap_host;
 pub mod stream;
 pub mod stream_host;
 pub mod token;

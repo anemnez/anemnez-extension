@@ -456,3 +456,8 @@ spoken_for("every-envelope-acked-once-after-it-is-kept", "stream_host::tests::a_
 spoken_for("every-envelope-acked-once-after-it-is-kept", "stream::tests::an_append_unanswered_past_its_bound_is_dropped_said_once_and_never_acked")
 spoken_for("a-stream-opens-only-to-a-listed-host", "stream::tests::a_stream_off_the_list_or_not_wss_is_refused_before_any_dial")
 spoken_for("a-stream-opens-only-to-a-listed-host", "stream::tests::a_redirect_to_the_upgrade_is_refused_never_followed")
+spoken_for("a-mint-never-gives-a-key-two-ids", "idmap_host::tests::racing_mints_answer_only_the_chains_first_mapped")
+spoken_for("a-mint-never-gives-a-key-two-ids", "idmap_host::tests::a_new_key_is_minted_once_and_answered_from_the_fold")
+spoken_for("the-first-mapped-wins-by-value", "idmap_host::tests::two_hosts_with_a_stale_fold_answer_the_first_mapped")
+spoken_for("the-first-mapped-wins-by-value", "idmap_host::tests::an_unclear_append_that_landed_is_ours")
+spoken_for("appends-carry-the-holders-fence", "idmap_host::tests::a_stale_holders_append_is_refused_before_it_learns_it_lost")

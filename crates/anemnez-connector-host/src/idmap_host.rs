@@ -1,0 +1,292 @@
+//! The id map's host (CONNECTOR.md §6b, v0.7; D m/72686, M m/72684): the fold kept current, and a mint that never
+//! gives a key two ids.
+//!
+//! - **Every append is conditional, and the chain judges it.** `Mapped` goes at the tail seq this host's fold is
+//!   current to, under the Holder's fence. A tail that moved is `Moved`: read to the tail, apply, and settle by value
+//!   ([`IdMap::settle`]): `Theirs` adopts, `Absent` appends again, the same id, at the new tail. A newer fence on the
+//!   chain is `Fenced`: this holder is deposed, answers `NotYet`, and mints no more.
+//! - **The fold is the second wall:** the first `Mapped` for a key on the chain is its id; a later one is folded away
+//!   and counted ([`IdMap::duplicates`]).
+//! - **Nested bounds** (rule 4): each append and read gets [`inner`] of what remains of the mint's bound, so the
+//!   host's answer comes first. A second caller for a key in flight waits on the first only to its **own** bound.
+//! - The pure decision is `settle`'s; this only loops, on Backoff, inside the bound.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use anemnez_clock::{Backoff, Clock, Mono};
+use anemnez_connector::idmap::{IdMap, Record, Settled};
+use tokio::sync::watch;
+
+use crate::host::Draws;
+use crate::stream_host::{Answer, inner};
+
+/// The chain's answer to one conditional append.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Appended {
+    /// Appended as record `seq`, one past the tail it was conditional on.
+    Recorded { seq: u64 },
+    /// The tail wasn't `at`: another record landed first.
+    Moved { tail: u64 },
+    /// A record with a newer fence is on the chain: this holder is deposed.
+    Fenced,
+    /// Refused for another reason, by name.
+    Refused { why: String },
+    /// No plain answer: a timeout, a lost connection. It may have landed.
+    Unclear,
+}
+
+/// The chain's answer to a read of the records after a seq.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Since {
+    /// The id-map records after `from`, each with its seq, and the chain's tail when read.
+    Read {
+        records: Vec<(u64, Record)>,
+        tail: u64,
+    },
+    Unclear,
+}
+
+/// The registry's chain, as the id map's host sees it: Registry's id-map face (§4's host), typed, since the map reads
+/// records rather than a tail by record id. Records number from 1; the tail is the last record's seq, 0 when empty.
+pub trait MapChain: Send + Sync + 'static {
+    /// Append `record` only if the tail is still `at` and no newer fence than `fence` is on the chain.
+    fn append<'a>(&'a self, record: &'a Record, at: u64, fence: u64, bound: Duration) -> Answer<'a, Appended>;
+    /// The id-map records after seq `from`.
+    fn since(&self, from: u64, bound: Duration) -> Answer<'_, Since>;
+}
+
+/// A mint's answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Minted {
+    /// The key's id: the chain's first `Mapped` for it.
+    Id(String),
+    /// No id within the bound, or this holder is deposed; said by name. A write that would name the id waits.
+    NotYet { why: String },
+}
+
+/// How the host mints.
+#[derive(Clone)]
+pub struct MintPolicy {
+    /// The id's prefix, with its colon: `tracker:` or `forge:`.
+    pub prefix: String,
+    /// The Holder's term, carried by every append.
+    pub fence: u64,
+    /// The wait after a read that didn't answer.
+    pub backoff: Backoff,
+}
+
+/// 128 random bits for a new id: the product's injected source, so a proof draws what it chooses.
+pub type Draw = Arc<dyn Fn() -> [u8; 16] + Send + Sync>;
+
+/// The id map's host: one per binding's chain, under the binding's Holder.
+#[derive(Clone)]
+pub struct IdMaps {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    chain: Arc<dyn MapChain>,
+    clock: Clock,
+    policy: MintPolicy,
+    draw: Draw,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    map: IdMap,
+    /// The seq the fold is current to.
+    tail: u64,
+    deposed: bool,
+    in_flight: HashMap<(String, String), watch::Receiver<Option<Minted>>>,
+    draws: Draws,
+}
+
+impl IdMaps {
+    /// The host resumed from the chain's id-map records read so far, each with its seq, and the tail they were read
+    /// to.
+    #[must_use]
+    pub fn new(
+        chain: Arc<dyn MapChain>,
+        clock: Clock,
+        policy: MintPolicy,
+        draw: Draw,
+        records: &[(u64, Record)],
+        tail: u64,
+    ) -> IdMaps {
+        let map = IdMap::fold(records.iter().map(|(_, r)| r));
+        let state = State { map, tail, ..State::default() };
+        IdMaps { inner: Arc::new(Inner { chain, clock, policy, draw, state: Mutex::new(state) }) }
+    }
+
+    /// Apply a record the caller read from the chain. Only the next seq applies; an older one is already in, and a
+    /// gap is read by the next mint that needs it. Returns whether it applied.
+    pub fn apply(&self, seq: u64, record: &Record) -> bool {
+        let mut state = self.state();
+        if seq != state.tail + 1 {
+            return false;
+        }
+        state.map.apply(record);
+        state.tail = seq;
+        true
+    }
+
+    /// The key's id, if the fold holds one.
+    #[must_use]
+    pub fn id_of(&self, host: &str, key: &str) -> Option<String> {
+        self.state().map.id_of(host, key).map(str::to_owned)
+    }
+
+    /// The seq the fold is current to, and how many duplicates it has folded away.
+    #[must_use]
+    pub fn tail(&self) -> (u64, u64) {
+        let state = self.state();
+        (state.tail, state.map.duplicates())
+    }
+
+    /// The key's id, minted if it has none, within `bound`.
+    pub async fn mint(&self, host: &str, key: &str, binding: &str, bound: Duration) -> Minted {
+        let deadline = self.inner.clock.now_mono() + bound;
+        let at = (host.to_owned(), key.to_owned());
+        let mine = {
+            let mut state = self.state();
+            if let Some(id) = state.map.id_of(host, key) {
+                return Minted::Id(id.to_owned());
+            }
+            if state.deposed {
+                return deposed();
+            }
+            if let Some(theirs) = state.in_flight.get(&at) {
+                Err(theirs.clone())
+            } else {
+                let (tx, rx) = watch::channel(None);
+                state.in_flight.insert(at.clone(), rx);
+                Ok(tx)
+            }
+        };
+        match mine {
+            Err(mut theirs) => {
+                let waited = self.inner.clock.timeout_at(deadline, theirs.wait_for(Option::is_some)).await;
+                match waited {
+                    Ok(Ok(answer)) => answer.clone().unwrap_or_else(|| not_yet("no answer")),
+                    Ok(Err(_)) => not_yet("the mint in flight ended without an answer"),
+                    Err(_) => not_yet("the bound passed while another caller's mint was in flight"),
+                }
+            }
+            Ok(tx) => {
+                let answer = self.run(host, key, binding, deadline).await;
+                self.state().in_flight.remove(&at);
+                tx.send_replace(Some(answer.clone()));
+                answer
+            }
+        }
+    }
+
+    async fn run(&self, host: &str, key: &str, binding: &str, deadline: Mono) -> Minted {
+        let id = format!("{}{}", self.inner.policy.prefix, base32((self.inner.draw)()));
+        let record =
+            Record::Mapped { id: id.clone(), host: host.to_owned(), key: key.to_owned(), binding: binding.to_owned() };
+        let mut misses = 0u32;
+        loop {
+            let Some(left) = self.left(deadline) else { return not_yet("the bound passed") };
+            let at = self.state().tail;
+            let call = self.inner.chain.append(&record, at, self.inner.policy.fence, inner(left));
+            let appended = self.inner.clock.timeout(inner(left), call).await.unwrap_or(Appended::Unclear);
+            match appended {
+                Appended::Recorded { seq } => {
+                    let mut state = self.state();
+                    if seq == state.tail + 1 {
+                        state.map.apply(&record);
+                        state.tail = seq;
+                    }
+                    return Minted::Id(id);
+                }
+                Appended::Fenced => {
+                    self.state().deposed = true;
+                    return deposed();
+                }
+                Appended::Refused { why } => return not_yet(&format!("the chain refused the mapping: {why}")),
+                Appended::Moved { .. } | Appended::Unclear => {}
+            }
+            // Read to the tail and settle by value (rule 5).
+            loop {
+                let Some(left) = self.left(deadline) else { return not_yet("the bound passed reading the chain") };
+                if self.read(left).await {
+                    break;
+                }
+                let jitter = self.state().draws.next();
+                let wait = self.inner.policy.backoff.next_delay(misses, jitter).min(left);
+                misses = misses.saturating_add(1);
+                self.inner.clock.sleep(wait).await;
+            }
+            match self.state().map.settle(host, key, &id) {
+                Settled::Ours => return Minted::Id(id),
+                Settled::Theirs { id } => return Minted::Id(id),
+                Settled::Absent => {}
+            }
+        }
+    }
+
+    /// Read the chain past the fold's tail and apply it; whether the read answered.
+    async fn read(&self, left: Duration) -> bool {
+        let from = self.state().tail;
+        let call = self.inner.chain.since(from, inner(left));
+        match self.inner.clock.timeout(inner(left), call).await {
+            Ok(Since::Read { records, tail }) => {
+                let mut state = self.state();
+                for (seq, record) in &records {
+                    if *seq == state.tail + 1 {
+                        state.map.apply(record);
+                        state.tail = *seq;
+                    }
+                }
+                // Records of other kinds between them are the chain's, not the map's: the tail moves past them.
+                state.tail = state.tail.max(tail);
+                true
+            }
+            Ok(Since::Unclear) | Err(_) => false,
+        }
+    }
+
+    fn left(&self, deadline: Mono) -> Option<Duration> {
+        let now = self.inner.clock.now_mono();
+        (now < deadline).then(|| deadline.saturating_since(now))
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.inner.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn not_yet(why: &str) -> Minted {
+    Minted::NotYet { why: why.to_owned() }
+}
+
+fn deposed() -> Minted {
+    not_yet("deposed: a newer holder's record is on the chain; this host mints no more")
+}
+
+/// RFC 4648 base32, lowercase, unpadded: 26 characters for 128 bits.
+fn base32(bytes: [u8; 16]) -> String {
+    const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+    let mut out = String::with_capacity(26);
+    let (mut buffer, mut bits) = (0u32, 0u32);
+    for byte in bytes {
+        buffer = (buffer << 8) | u32::from(byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            out.push(char::from(ALPHABET[((buffer >> bits) & 31) as usize]));
+        }
+    }
+    if bits > 0 {
+        out.push(char::from(ALPHABET[((buffer << (5 - bits)) & 31) as usize]));
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "idmap_host_tests.rs"]
+mod tests;
