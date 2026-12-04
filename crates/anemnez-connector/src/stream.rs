@@ -22,6 +22,9 @@ pub struct StreamPolicy {
     pub open_bound: Duration,
     /// A stream with no frame or ping in for this long is closed: above the vendor's ping interval.
     pub silence: Duration,
+    /// One append to the inbox log: past it, the entry is dropped and said, never acked, and the vendor redelivers
+    /// (D's should [keep-is-bounded], m/71651).
+    pub keep_bound: Duration,
     pub backoff: Backoff,
     /// The most keys the seen cache holds, the newest kept.
     pub seen: usize,
@@ -35,6 +38,7 @@ impl StreamPolicy {
             ask_bound: Duration::from_secs(20),
             open_bound: Duration::from_secs(20),
             silence: Duration::from_secs(120),
+            keep_bound: Duration::from_secs(10),
             backoff: Backoff {
                 initial: Duration::from_secs(1),
                 factor: 2,
@@ -135,11 +139,13 @@ pub enum Action {
         bound: Duration,
         socket: u64,
     },
-    /// Append `envelope` to the inbox log by `key`, idempotent by key; answered by `Kept` or `KeepFailed`.
+    /// Append `envelope` to the inbox log by `key`, idempotent by key, bounded; answered by `Kept` or `KeepFailed`. An
+    /// answer past `bound` finds the entry gone and acks nothing.
     Keep {
         socket: u64,
         envelope: String,
         key: String,
+        bound: Duration,
     },
     /// Ack `envelope` on `socket`, its own.
     Ack {
@@ -197,7 +203,7 @@ pub struct Stream {
     /// Failures in a row, for the Backoff.
     streak: u32,
     /// Appends in flight, by the socket and envelope they came on.
-    keeping: BTreeMap<(u64, String), String>,
+    keeping: BTreeMap<(u64, String), (String, Host)>,
     /// The newest keys kept: a cache that saves an append, never the dedupe.
     seen: BTreeSet<String>,
     order: VecDeque<String>,
@@ -238,10 +244,8 @@ impl Stream {
             Phase::Steady | Phase::Refused { .. } | Phase::Stopped => None,
         };
         let silent = self.live.map(|l| l.silent_at);
-        match (phase, silent) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        let keep = self.keeping.values().map(|(_, deadline)| *deadline).min();
+        [phase, silent, keep].into_iter().flatten().min()
     }
 
     /// One event at `now`, with the host's random draw for the Backoff.
@@ -337,14 +341,14 @@ impl Stream {
             actions.push(Action::Ack { socket, envelope });
         } else if let std::collections::btree_map::Entry::Vacant(slot) = self.keeping.entry((socket, envelope.clone()))
         {
-            slot.insert(key.clone());
-            actions.push(Action::Keep { socket, envelope, key });
+            slot.insert((key.clone(), now.plus(self.policy.keep_bound)));
+            actions.push(Action::Keep { socket, envelope, key, bound: self.policy.keep_bound });
         }
     }
 
     /// An append answered (new or already held): acked on its own socket if that is still in use, else said.
     fn kept(&mut self, actions: &mut Vec<Action>, socket: u64, envelope: String) {
-        let Some(key) = self.keeping.remove(&(socket, envelope.clone())) else { return };
+        let Some((key, _)) = self.keeping.remove(&(socket, envelope.clone())) else { return };
         self.remember(key);
         if self.is_live(socket) {
             actions.push(Action::Ack { socket, envelope });
@@ -359,6 +363,18 @@ impl Stream {
     }
 
     fn tick(&mut self, actions: &mut Vec<Action>, now: Host, jitter: u32) {
+        let late: Vec<(u64, String)> =
+            self.keeping.iter().filter(|(_, (_, deadline))| now >= *deadline).map(|(at, _)| at.clone()).collect();
+        for (socket, envelope) in late {
+            self.keeping.remove(&(socket, envelope.clone()));
+            actions.push(Action::Say {
+                why: format!(
+                    "envelope {envelope} on socket {socket}: its append didn't answer within {:?}; not acked, so the \
+                     vendor redelivers it",
+                    self.policy.keep_bound
+                ),
+            });
+        }
         if let Some(live) = self.live
             && now >= live.silent_at
         {

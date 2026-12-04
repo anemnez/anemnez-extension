@@ -451,3 +451,4 @@ spoken_for("every-envelope-acked-once-after-it-is-kept", "stream::tests::every_o
 spoken_for("the-inbox-is-the-dedupe", "stream::tests::the_inbox_is_the_dedupe_and_the_seen_set_only_saves_an_append")
 spoken_for("the-inbox-is-the-dedupe", "stream::tests::the_seen_cache_holds_only_the_newest_keys")
 spoken_for("an-ack-goes-on-its-socket", "stream::tests::an_ack_goes_on_its_socket_or_nowhere")
+spoken_for("every-envelope-acked-once-after-it-is-kept", "stream::tests::an_append_unanswered_past_its_bound_is_dropped_said_once_and_never_acked")

@@ -357,8 +357,9 @@ ping), `Envelope { socket, id, key }` (a frame that asks for an ack, and the key
 log; `held` is `New` or `AlreadyHeld`), `Retiring { socket }` (the vendor says this socket will close soon: Slack's
 `disconnect` with `refresh_requested` or `warning`), `Closed { socket, why }`, `Cleared`, `Stop`.
 
-**Actions:** `Ask { bound, attempt }`, `Open { url, bound, socket }`, `Keep { socket, envelope, key }` (append by
-key, then answer `Kept`), `Ack { socket, envelope }`, `Close { socket }`, `Say { why }`.
+**Actions:** `Ask { bound, attempt }`, `Open { url, bound, socket }`, `Keep { socket, envelope, key, bound }` (append
+by key, then answer `Kept`; an append unanswered past `policy.keep_bound` is dropped and said, never acked, and the
+vendor redelivers it: D's should [keep-is-bounded], m/71651), `Ack { socket, envelope }`, `Close { socket }`, `Say { why }`.
 
 **Transitions.**
 - `Idle` at `next` → `Asking`; `Asked` → `Opening`; `Opened` → `Open { silent_at: now + silence }`. Every answer

@@ -14,6 +14,7 @@ fn policy() -> StreamPolicy {
         ask_bound: SEC * 10,
         open_bound: SEC * 10,
         silence: SEC * 120,
+        keep_bound: SEC * 10,
         backoff: Backoff { initial: SEC * 2, factor: 2, max: SEC * 60, jitter_permille: 0 },
         seen: 3,
     }
@@ -40,7 +41,7 @@ fn ack(socket: u64, envelope: &str) -> Action {
 }
 
 fn keep(socket: u64, envelope: &str, key: &str) -> Action {
-    Action::Keep { socket, envelope: envelope.into(), key: key.into() }
+    Action::Keep { socket, envelope: envelope.into(), key: key.into(), bound: SEC * 10 }
 }
 
 /// A stream open on socket 1 at 2 s.
@@ -169,6 +170,22 @@ fn the_inbox_is_the_dedupe_and_the_seen_set_only_saves_an_append() {
         restarted.step(at(5), 0, Event::Kept { socket: 1, envelope: "e3".into(), held: Held::AlreadyHeld }),
         vec![ack(1, "e3")]
     );
+}
+
+#[test]
+fn an_append_unanswered_past_its_bound_is_dropped_said_once_and_never_acked() {
+    let mut s = open_stream();
+    s.step(at(3), 0, envelope(1, "e1", "Ev1"));
+    assert_eq!(s.deadline(), Some(at(13)), "the append's bound is the nearest deadline");
+    assert_eq!(s.step(at(12), 0, Event::Tick), vec![], "not yet");
+    let said = s.step(at(13), 0, Event::Tick);
+    let [Action::Say { why }] = said.as_slice() else { panic!("said once: {said:?}") };
+    assert!(why.contains("e1") && why.contains("not acked"), "{why}");
+    assert_eq!(s.step(at(14), 0, Event::Tick), vec![], "said once");
+    assert_eq!(s.deadline(), Some(at(123)), "the entry is gone: the silence is next");
+    // Its late answer acks nothing; the vendor's redelivery is kept afresh.
+    assert_eq!(s.step(at(15), 0, kept(1, "e1")), vec![]);
+    assert_eq!(s.step(at(16), 0, envelope(1, "e1", "Ev1")), vec![keep(1, "e1", "Ev1")]);
 }
 
 #[test]
