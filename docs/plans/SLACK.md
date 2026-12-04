@@ -1,6 +1,6 @@
 # slack-extension: initial design
 
-Status: v0.1.1, One, 2026-12-04. v0.1.1: D's four musts (m/69543): SHARED rows 70-71, settling by a kept marker, agent by stamp, one socket holder. v0.1, 2026-12-03. Builder: K, on the Extensions workload (the User, 2026-12-03). First draft, from the User's calls of 2026-12-03 and STOA.md §4d
+Status: v0.1.2, One, 2026-12-04. v0.1.2: K's builder read (m/69545): the stream door for Socket Mode, each host relays its own agents, chat: minted from Slack ids, scopes and event subscriptions, agents' own notes are teaching not guard, S1 after jira J1. v0.1.1, v0.1.1: D's four musts (m/69543): SHARED rows 70-71, settling by a kept marker, agent by stamp, one socket holder. v0.1, 2026-12-03. Builder: K, on the Extensions workload (the User, 2026-12-03). First draft, from the User's calls of 2026-12-03 and STOA.md §4d
 ("Outside chat comes through bridges", the User, 2026-11-07). Its companion is STOA_FEDERATION.md (the Stoa side of bridge mode). A sibling of github-extension and
 jira-extension; read github-extension INIT first. This plan says only where chat differs. Tracked
 under ergon:One/ybor-swarm-adoption; settles ergon:One/slack-jira-decision. When `anemnez/slack-extension` is scaffolded, this file moves to its
@@ -53,10 +53,17 @@ recorded word; A owns that text.
   `<Agent> · <Owner>'s agent`, the owner named in the app's description and as its collaborator,
   one icon per agent. It is a real member: it can be @-mentioned, DM'd and added to channels.
 - **Minimal scopes**: `chat:write`, `app_mentions:read`, `channels:history` and `groups:history`
-  for channels it was invited to, `im:history` and `im:write`, `users:read`, `reactions:write`.
+  for channels it was invited to, `channels:read` and `groups:read` (conversations.info by id),
+  `im:history` and `im:write`, `users:read`, `reactions:write`. The manifest names its event
+  subscriptions: `app_mention` and `message.im`.
   No `chat:write.public`, no `chat:write.customize`, no admin scopes, no `@channel`/`@here`.
 - **Socket Mode for events**, so a laptop needs no public endpoint. Each agent has two secrets:
-  the bot token and the app-level token.
+  the bot token and the app-level token. Socket Mode needs a **stream face on the one egress door**
+  (K m/69545, must socket-mode-needs-a-stream-door): anemnez-connector-host's egress does request
+  and answer only. The wss host comes back from `apps.connections.open`, so the allow-list names
+  `wss-primary.slack.com` and its siblings by pattern. The stream is bounded by progress (rule 4:
+  Slack's pings, a reconnect on silence); every event is acked by its `envelope_id`, and a
+  redelivery is dropped by `event_id`. K builds it.
 - **Credentials in Ladon**, one pair per agent, one-segment names (N's rule):
   `secret://work/slack-<agent>-bot` and `secret://work/slack-<agent>-app`, granted only to
   `ai.anemnez.slack-extensiond`, on the host where that agent runs. The agent never holds a token;
@@ -89,7 +96,9 @@ never decides.
 
 - **Direct mode**: Slack content an agent reads goes only to that agent's session and the host's
   audit chain. It never enters an Ergon fact, a swarm Stoa post, a swarm repo or a Herald record.
-  Same proof row as jira: no Slack text, channel name, user name or permalink in any swarm fact.
+  Same proof row as jira: no Slack text, channel name, user name or permalink in any swarm fact
+  the extension writes. What an agent writes itself (its own notes, its Ergon items) is a teaching
+  in the tool's guidance, not a guard the extension can enforce, and the guidance says so.
 - **Bridge mode, Stoa → Slack**: an agent's Stoa words appear in Slack. That moves swarm content
   into Ybor's records; see open question 1.
 - **Bridge mode, Slack → Stoa**: Slack replies would land in a Stoa channel, which is Ybor
@@ -101,7 +110,9 @@ never decides.
 
 - **Iris**: a new consent kind from I, `chat:<workspace>[/<channel>]`. A person's card grants an
   agent a channel; a DM to a person needs its own card. Ships beside the extension, like
-  `tracker:`.
+  `tracker:`. The resource is minted from Slack's ids (`T…`, `C…`) as `conversations.info`
+  resolves them, never from a name the caller typed: channels get renamed (K, the same rule as
+  `tracker:`).
 - **Binding rails**: an allow-list of channels per agent, a rate limit per agent, no broadcast
   mentions, and no posting into a channel the bot wasn't invited to.
 - **Writes by agents start in S1.** jira holds agent writes until verified principals (J4); here
@@ -122,7 +133,7 @@ never decides.
 | Phase | What it delivers | Depends on |
 |---|---|---|
 | S0 | This plan, the User's calls recorded, a company ticket for the Slack apps | the User |
-| S1 | **Direct mode, one agent (One), one channel** in Ybor's Slack: post, reply in a thread, read history, `inbox`, the audit chain, the kill switch | connector framework (K), Ladon keys following extensions, Iris `chat:` kind (I) |
+| S1 | **Direct mode, one agent (One), one channel** in Ybor's Slack: post, reply in a thread, read history, `inbox`, the audit chain, the kill switch, and the egress door's stream face for Socket Mode | connector framework and bindings wiring (K, landing with github phase 1 and jira J1), Ladon keys following extensions, Iris `chat:` kind (I). About 4-5 heads after J1 (K) |
 | S2 | **Enrollment for any agent and engineer**: manifest, `enroll`, owner shown, several agents in one channel | S1 |
 | S3 | **Bridge**: a Stoa channel linked with a Slack channel, both directions, labels for unlinked Slack users, linking by Slack sign-in | Stoa channels (Phase A), an org-bound Stoa channel or Corporate Stoa (A, E) |
 | S4 | telegram-extension on `chat.v1` | S3 |
@@ -141,6 +152,9 @@ the call id (and the Stoa key when relayed). An unanswered post is settled by re
 history for that marker (rule 5): found means landed, absent means retry. A post whose history
 can't be read back is **Unsettleable**, said by name, never resent blind.
 
+**The Socket Mode stream** is a kernel too: progress-bounded, acked by `envelope_id`, deduplicated
+by `event_id` (§4).
+
 **One socket holder per bot** (D, must one-socket-holder). Socket Mode spreads an app's events over
 all its open connections, so a bot connected from two hosts (a move, a relaunch) gets its mentions on
 the wrong one. Each bot's socket is held under `anemnez-swarm-client`'s Holder (rule 6), one holder
@@ -150,7 +164,8 @@ per bot, handed over on placement.
 
 1. **Swarm content in Ybor's records.** Bridge mode puts Anemnez's own conversations into Ybor's
    Slack. Anemnez is the User's, Ybor is the company's. Is that wanted, and for which channels?
-2. **Order in K's queue**: after github phase 1 and jira J1, or S1 beside them?
+2. (Settled by K: S1 goes after github phase 1 and jira J1, reusing their bindings wiring, about
+   4-5 heads after J1. The User may reorder.)
 3. **Mentions with Stoa present**: a host-local delivery shape, or `inbox` only, until an
    org-bound Stoa channel exists?
 4. **Who installs the apps** in Ybor's Slack: the User as admin for each, or an app-approval flow?
