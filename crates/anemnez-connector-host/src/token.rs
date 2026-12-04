@@ -17,9 +17,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anemnez_clock::{Clock, Host};
+use anemnez_clock::{Clock, Host, Mono};
 use anemnez_connector::token::{Action, Event, MintFailure, PolicyError, State, Token, TokenPolicy};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use zeroize::Zeroizing;
 
 /// A token's bytes: cloned cheaply, zeroed when the last copy drops, never printed.
@@ -91,11 +91,20 @@ enum Msg {
     Cleared,
 }
 
+/// What the host loop holds after each step: the machine's state and the callers waiting on it. Published so a proof
+/// waits on the state it means, never on a count of parked timers (E's ask token-rows-park-by-state).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Seen {
+    pub state: State,
+    pub waiters: usize,
+}
+
 /// One binding's tokens: a handle to its host loop. Dropping every handle ends the loop.
 #[derive(Clone)]
 pub struct Tokens {
     tx: mpsc::UnboundedSender<Msg>,
     clock: Clock,
+    seen: watch::Receiver<Seen>,
 }
 
 impl Tokens {
@@ -106,8 +115,15 @@ impl Tokens {
     pub fn start(policy: TokenPolicy, minter: Arc<dyn Minter>, clock: Clock) -> Result<Tokens, PolicyError> {
         let machine = Token::new(policy)?;
         let (tx, rx) = mpsc::unbounded_channel();
-        tokio::spawn(run(machine, minter, clock.clone(), rx));
-        Ok(Tokens { tx, clock })
+        let (seen_tx, seen) = watch::channel(Seen { state: machine.state().clone(), waiters: 0 });
+        tokio::spawn(run(machine, minter, clock.clone(), rx, seen_tx));
+        Ok(Tokens { tx, clock, seen })
+    }
+
+    /// What the host held after its last step, and a receiver to await the next.
+    #[must_use]
+    pub fn seen(&self) -> watch::Receiver<Seen> {
+        self.seen.clone()
     }
 
     /// A usable token, within `bound` (rule 4).
@@ -115,9 +131,11 @@ impl Tokens {
     /// # Errors
     /// [`Unavailable`], by name.
     pub async fn get(&self, bound: Duration) -> Result<Secret, Unavailable> {
+        // The bound runs from the call, fixed before the host can see it.
+        let deadline = self.clock.now_mono() + bound;
         let (reply, answer) = oneshot::channel();
         self.tx.send(Msg::Get(reply)).map_err(|_| Unavailable::Stopped)?;
-        match self.clock.timeout(bound, answer).await {
+        match self.clock.timeout_at(deadline, answer).await {
             Ok(Ok(got)) => got,
             Ok(Err(_)) => Err(Unavailable::Stopped),
             Err(_) => Err(Unavailable::NotYet),
@@ -141,7 +159,13 @@ impl Tokens {
 }
 
 /// The host loop: one event at a time into the machine, each action started, the deadline re-armed.
-async fn run(mut machine: Token, minter: Arc<dyn Minter>, clock: Clock, mut rx: mpsc::UnboundedReceiver<Msg>) {
+async fn run(
+    mut machine: Token,
+    minter: Arc<dyn Minter>,
+    clock: Clock,
+    mut rx: mpsc::UnboundedReceiver<Msg>,
+    seen: watch::Sender<Seen>,
+) {
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<(Event, Option<Secret>)>();
     let mut held: Option<Secret> = None;
     // A mint's bytes as they land: held only when the machine's step says Keep, and dropped (zeroed) otherwise.
@@ -149,8 +173,12 @@ async fn run(mut machine: Token, minter: Arc<dyn Minter>, clock: Clock, mut rx: 
     let mut waiters: Vec<oneshot::Sender<Result<Secret, Unavailable>>> = Vec::new();
     let mut draws = Draws::default();
     loop {
-        let wake =
-            machine.deadline().map(|at| Duration::from_nanos(at.nanos().saturating_sub(clock.now_host().nanos())));
+        // Armed at an absolute instant, read with the Host now it is measured from: a duration armed later would move
+        // the wake by however far the clock went in between (a ManualClock advance, or a host's own delay).
+        let wake = machine.deadline().map(|at| {
+            let (mono, host) = (clock.now_mono(), clock.now_host());
+            mono + Duration::from_nanos(at.nanos().saturating_sub(host.nanos()))
+        });
         landed = None;
         let event = tokio::select! {
             msg = rx.recv() => match msg {
@@ -204,6 +232,7 @@ async fn run(mut machine: Token, minter: Arc<dyn Minter>, clock: Clock, mut rx: 
             }
         }
         answer(&machine, now, held.as_ref(), &mut waiters);
+        seen.send_replace(Seen { state: machine.state().clone(), waiters: waiters.len() });
     }
 }
 
@@ -227,9 +256,9 @@ fn answer(
     }
 }
 
-async fn sleep_for(clock: &Clock, wake: Option<Duration>) {
+async fn sleep_for(clock: &Clock, wake: Option<Mono>) {
     match wake {
-        Some(after) => clock.sleep(after).await,
+        Some(at) => clock.sleep_until(at).await,
         None => std::future::pending().await,
     }
 }

@@ -140,6 +140,50 @@ async fn until_calls(clock: &ManualClock, minter: &Scripted, calls: usize) {
         .await;
 }
 
+/// What the host holds once `pick` finds it, awaited on the host's own publication (never a count of parked timers:
+/// E's ask token-rows-park-by-state).
+async fn until_seen<T: std::fmt::Debug>(
+    clock: &ManualClock,
+    tokens: &Tokens,
+    what: &str,
+    pick: impl Fn(&Seen) -> Option<T>,
+) -> T {
+    let seen = tokens.seen();
+    clock
+        .clock()
+        .until_event(
+            what,
+            || {
+                let mut next = seen.clone();
+                async move { if next.changed().await.is_ok() { Woke::Again } else { Woke::Closed } }
+            },
+            || {
+                let now = seen.borrow().clone();
+                let picked = pick(&now);
+                async move { picked.ok_or(now) }
+            },
+        )
+        .await
+}
+
+/// The machine's backoff instant, once it waits on one.
+async fn until_waiting(clock: &ManualClock, tokens: &Tokens) -> Host {
+    until_seen(clock, tokens, "the machine waiting on its backoff", |s| {
+        if let State::Waiting { until } = s.state { Some(until) } else { None }
+    })
+    .await
+}
+
+/// Until the host holds `n` waiting callers: each one's bound was fixed before the host saw it.
+async fn until_waiters(clock: &ManualClock, tokens: &Tokens, n: usize) {
+    until_seen(clock, tokens, "the host's waiting callers", |s| (s.waiters >= n).then_some(())).await;
+}
+
+/// The Host instant `at`, as a duration from the manual clock's now.
+fn until(clock: &ManualClock, at: Host) -> Duration {
+    Duration::from_nanos(at.nanos().saturating_sub(clock.clock().now_host().nanos()))
+}
+
 /// An ask left running while the row moves the clock: started now, its answer read with [`answer`].
 fn ask(tokens: &Tokens, bound: Duration) -> tokio::task::JoinHandle<Result<Secret, Unavailable>> {
     let tokens = tokens.clone();
@@ -193,10 +237,10 @@ async fn a_transient_failure_is_retried_on_the_backoff() {
     let minter = Scripted::of(vec![failed(MintFailure::Transient), minted("t1", 3600)]);
     let tokens = start(&clock, &minter);
     let asked = ask(&tokens, SEC * 30);
-    until_calls(&clock, &minter, 1).await;
-    // Parked: the caller's bound, and the loop's wake at the 2 s backoff.
-    clock.parked(2).await;
-    clock.advance(SEC * 2).await;
+    // The machine has taken the failure and waits on its backoff: advance exactly to it, never by a timer count.
+    let backoff = until_waiting(&clock, &tokens).await;
+    assert_eq!(until(&clock, backoff), SEC * 2, "the first backoff");
+    clock.advance(until(&clock, backoff)).await;
     assert_eq!(token(answer(&clock, asked).await), "t1");
     assert_eq!(minter.calls(), 2, "the failure, then the retry");
 }
@@ -207,13 +251,16 @@ async fn a_mint_that_never_answers_passes_its_bound_and_is_retried() {
     let minter = Scripted::of(vec![Step::Hang, minted("t1", 3600)]);
     let tokens = start(&clock, &minter);
     let asked = ask(&tokens, SEC * 60);
+    // The mint is in flight (its 10 s bound fixed as it started), and the machine is Minting until its deadline.
     until_calls(&clock, &minter, 1).await;
-    // Parked: the caller's bound, the mint's 10 s bound, and the machine's own Minting deadline.
-    clock.parked(3).await;
-    clock.advance(SEC * 10).await;
-    // Then the caller's bound and the 2 s backoff.
-    clock.parked(2).await;
-    clock.advance(SEC * 2).await;
+    let deadline = until_seen(&clock, &tokens, "the machine minting", |s| {
+        if let State::Minting { deadline } = s.state { Some(deadline) } else { None }
+    })
+    .await;
+    clock.advance(until(&clock, deadline)).await;
+    // Then the backoff, from when the machine took the bound's passing.
+    let backoff = until_waiting(&clock, &tokens).await;
+    clock.advance(until(&clock, backoff)).await;
     assert_eq!(token(answer(&clock, asked).await), "t1");
     assert_eq!(minter.calls(), 2, "the hung mint ended at its bound, then one retry");
     assert_eq!(minter.ended.load(Ordering::SeqCst), 1, "the hung mint's own task was ended, never left running");
@@ -226,7 +273,7 @@ async fn a_caller_with_no_token_by_its_bound_is_told_not_yet() {
     let tokens = start(&clock, &minter);
     let asked = ask(&tokens, SEC);
     until_calls(&clock, &minter, 1).await;
-    clock.parked(3).await;
+    until_waiters(&clock, &tokens, 1).await;
     clock.advance(SEC).await;
     assert_eq!(answer(&clock, asked).await.map(|_| ()), Err(Unavailable::NotYet));
 }
@@ -256,9 +303,8 @@ async fn a_token_with_less_than_its_min_life_left_is_never_handed_out() {
     // 580 s on, 20 s are left: under the 30 s min_life, with the refresh hung.
     clock.advance(SEC * 580).await;
     until_calls(&clock, &minter, 2).await;
-    let parked = clock.pending();
     let asked = ask(&tokens, SEC);
-    clock.parked(parked + 1).await;
+    until_waiters(&clock, &tokens, 1).await;
     clock.advance(SEC).await;
     assert_eq!(answer(&clock, asked).await.map(|_| ()), Err(Unavailable::NotYet));
 }
