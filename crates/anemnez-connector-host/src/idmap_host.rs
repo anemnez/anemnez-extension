@@ -186,10 +186,15 @@ impl IdMaps {
                     }
                     Step::Join { flight, by } => Err((state.answers.get(&flight).map(watch::Sender::subscribe), by)),
                     Step::Full => return not_yet("too many mints in flight"),
+                    // A step this build doesn't know (Step is non_exhaustive): never guessed, answered as not yet.
+                    _ => return not_yet("an unknown flight step"),
                 }
             };
             match step {
                 Ok(flight) => {
+                    // A cancel frees the key at once; the flight's deadline is the backstop (D's should
+                    // [a-cancel-releases-at-once], m/72767). A settle after the answer is a no-op by id.
+                    let _release = Release { maps: self, at: &at, flight };
                     let answer = self.run(host, key, binding, deadline).await;
                     let mut state = self.state();
                     let taken = state.flights.settle(&at, flight).is_some();
@@ -288,6 +293,22 @@ impl IdMaps {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.inner.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Ends a flight its caller abandoned: settles it by its id, so its joiners look up again at once.
+struct Release<'a> {
+    maps: &'a IdMaps,
+    at: &'a (String, String),
+    flight: FlightId,
+}
+
+impl Drop for Release<'_> {
+    fn drop(&mut self) {
+        let mut state = self.maps.state();
+        if state.flights.settle(self.at, self.flight).is_some() {
+            state.answers.remove(&self.flight);
+        }
     }
 }
 

@@ -250,7 +250,8 @@ impl KeyCache {
         let flight = match self.flights.lookup(&issuer.to_owned(), now, now + FETCH_WITHIN) {
             flight::Step::Fly(flight) => flight,
             // A join can't come here: a lookup meets the live flight first. Full is Unclear at once, never queued.
-            flight::Step::Join { .. } | flight::Step::Full => {
+            // A step this build doesn't know (Step is non_exhaustive) is Unclear too, never guessed.
+            flight::Step::Join { .. } | flight::Step::Full | _ => {
                 self.forget_if_bare(issuer);
                 return Step::Refuse(Refusal::LookupUnanswered(Lookup::Keys));
             }

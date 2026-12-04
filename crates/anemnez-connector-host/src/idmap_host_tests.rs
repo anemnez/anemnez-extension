@@ -205,7 +205,7 @@ async fn a_short_page_never_skips_another_hosts_mapped() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_cancelled_mint_frees_its_key_at_its_deadline() {
+async fn a_cancelled_mint_frees_its_key_at_once() {
     let (chain, clock) = (Chain::new(), ManualClock::new());
     let maps = host(&chain, &clock, 1, 1);
     chain.then(Then::Hang);
@@ -221,10 +221,7 @@ async fn a_cancelled_mint_frees_its_key_at_its_deadline() {
     clock.settle().await;
     first.abort();
     clock.settle().await;
-    assert!(!joined.is_finished(), "the cancelled flight holds its key to its deadline, no longer");
-    clock.advance(BOUND).await;
-    clock.settle().await;
-    assert!(joined.is_finished(), "past the flight's deadline the joiner flew its own");
+    assert!(joined.is_finished(), "the cancel released the key at once, and the joiner flew its own");
     let answer = joined.await.expect("the task");
     assert!(matches!(answer, Minted::Id(_)), "{answer:?}");
     assert_eq!(maps.mint("site", "10001", "b1", BOUND).await, answer, "and the key answers from the fold after");

@@ -98,9 +98,13 @@ fn every_order_keeps_one_flight_per_key_and_drops_stale_answers() {
                     }
                 }
                 _ => {
+                    let mut order = Vec::new();
                     for (k, id) in f.expire(now) {
-                        assert_eq!(live.remove(&k).map(|(l, _)| l), Some(id), "seed {seed}");
+                        let (l, by) = live.remove(&k).expect("a gone flight was live");
+                        assert_eq!(l, id, "seed {seed}");
+                        order.push((by, id));
                     }
+                    assert!(order.is_sorted(), "seed {seed}: expire in a stated order, by deadline then id");
                     assert!(live.values().all(|(_, by)| now < *by), "seed {seed}: a dead flight survived expire");
                 }
             }
