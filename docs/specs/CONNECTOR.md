@@ -348,6 +348,15 @@ the framing crate dials nothing.
 `tokio-tungstenite` with its default features off (no dial, no TLS of its own), its frame and message caps both
 `max_frame`; a stream that is over (`TooLarge` or `Closed`) says so again on every read and refuses every send.
 
+**The host** (`anemnez_connector_host::stream_host::StreamHost`): the stream machine run over the face for one bot,
+one action per task, its answer back as an event, the one deadline re-armed at an absolute instant (the token host's,
+shared in `host.rs`). A vendor plugs in as `Vendor` (ask for a URL, shape the open, read a frame as an envelope, a
+retirement or other, write an ack) and the product's inbox log as `Inbox` (append by key, idempotent). Each socket has
+its own task, and an ack is handed to that task only. An append is timed out at `inner` (three quarters) of Keep's
+bound and an ask's vendor call at `inner` of the ask's, so the host's answer always comes before the kernel's own
+bound (rule 4: nested bounds, the inner shorter; D m/72109). Stop closes every socket and ends the loop. The one holder
+per bot is the caller's: the host runs under `anemnez-swarm-client`'s Holder and never checks it.
+
 <!-- claim: one-stream-open-and-bounded-by-progress -->
 <!-- claim: every-envelope-acked-once-after-it-is-kept -->
 **The machine** (`anemnez_connector::stream`, a kernel; rule 1). One per bot (one socket holder per bot is the host's,

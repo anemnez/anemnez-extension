@@ -9,15 +9,13 @@
 //! A vendor gives a token's life as wall time; the minter converts it once, at receipt, to `expires_in`, and this host
 //! anchors that on Host time (rule 3).
 
-use std::collections::hash_map::RandomState;
 use std::fmt;
 use std::future::Future;
-use std::hash::BuildHasher;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anemnez_clock::{Clock, Host, Mono};
+use anemnez_clock::{Clock, Host};
 use anemnez_connector::token::{Action, Event, MintFailure, PolicyError, State, Token, TokenPolicy};
 use tokio::sync::{mpsc, oneshot, watch};
 use zeroize::Zeroizing;
@@ -171,14 +169,9 @@ async fn run(
     // A mint's bytes as they land: held only when the machine's step says Keep, and dropped (zeroed) otherwise.
     let mut landed: Option<Secret>;
     let mut waiters: Vec<oneshot::Sender<Result<Secret, Unavailable>>> = Vec::new();
-    let mut draws = Draws::default();
+    let mut draws = crate::host::Draws::default();
     loop {
-        // Armed at an absolute instant, read with the Host now it is measured from: a duration armed later would move
-        // the wake by however far the clock went in between (a ManualClock advance, or a host's own delay).
-        let wake = machine.deadline().map(|at| {
-            let (mono, host) = (clock.now_mono(), clock.now_host());
-            mono + Duration::from_nanos(at.nanos().saturating_sub(host.nanos()))
-        });
+        let wake = crate::host::wake_at(&clock, machine.deadline());
         landed = None;
         let event = tokio::select! {
             msg = rx.recv() => match msg {
@@ -195,7 +188,7 @@ async fn run(
                 landed = secret;
                 event
             }
-            () = sleep_for(&clock, wake) => Event::Tick,
+            () = crate::host::sleep_for(&clock, wake) => Event::Tick,
         };
         let now = clock.now_host();
         for action in machine.step(now, draws.next(), event) {
@@ -253,29 +246,6 @@ fn answer(
     };
     for waiter in waiters.drain(..) {
         let _ = waiter.send(reply.clone());
-    }
-}
-
-async fn sleep_for(clock: &Clock, wake: Option<Mono>) {
-    match wake {
-        Some(at) => clock.sleep_until(at).await,
-        None => std::future::pending().await,
-    }
-}
-
-/// The host's random draws for the machine's backoff jitter (the kernel takes randomness as an argument).
-#[derive(Default)]
-struct Draws {
-    n: u64,
-    seed: RandomState,
-}
-
-impl Draws {
-    fn next(&mut self) -> u32 {
-        self.n += 1;
-        #[expect(clippy::cast_possible_truncation, reason = "a draw is any 32 bits of the hash")]
-        let draw = self.seed.hash_one(self.n) as u32;
-        draw
     }
 }
 
