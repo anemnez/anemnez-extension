@@ -461,3 +461,5 @@ spoken_for("a-mint-never-gives-a-key-two-ids", "idmap_host::tests::a_new_key_is_
 spoken_for("the-first-mapped-wins-by-value", "idmap_host::tests::two_hosts_with_a_stale_fold_answer_the_first_mapped")
 spoken_for("the-first-mapped-wins-by-value", "idmap_host::tests::an_unclear_append_that_landed_is_ours")
 spoken_for("appends-carry-the-holders-fence", "idmap_host::tests::a_stale_holders_append_is_refused_before_it_learns_it_lost")
+spoken_for("the-first-mapped-wins-by-value", "idmap_host::tests::a_short_page_never_skips_another_hosts_mapped")
+spoken_for("a-mint-never-gives-a-key-two-ids", "idmap_host::tests::a_cancelled_mint_frees_its_key")

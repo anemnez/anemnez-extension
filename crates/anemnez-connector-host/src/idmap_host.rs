@@ -40,9 +40,11 @@ pub enum Appended {
 /// The chain's answer to a read of the records after a seq.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Since {
-    /// The id-map records after `from`, each with its seq, and the chain's tail when read.
+    /// The id-map records in `(from, through]`, each with its seq: every one in that span, none skipped. `through` is
+    /// the last seq the read covered, of any kind (a page may end short of the tail), and `tail` the chain's tail.
     Read {
         records: Vec<(u64, Record)>,
+        through: u64,
         tail: u64,
     },
     Unclear,
@@ -51,9 +53,11 @@ pub enum Since {
 /// The registry's chain, as the id map's host sees it: Registry's id-map face (§4's host), typed, since the map reads
 /// records rather than a tail by record id. Records number from 1; the tail is the last record's seq, 0 when empty.
 pub trait MapChain: Send + Sync + 'static {
-    /// Append `record` only if the tail is still `at` and no newer fence than `fence` is on the chain.
+    /// Append `record` only if the tail is still `at` and no newer fence than `fence` is on the chain. A refusal's
+    /// `why` never carries a record's bytes: a `Mapped` holds a person's ticket key, and the why reaches a caller's
+    /// error (M's nit, m/72705).
     fn append<'a>(&'a self, record: &'a Record, at: u64, fence: u64, bound: Duration) -> Answer<'a, Appended>;
-    /// The id-map records after seq `from`.
+    /// The id-map records after seq `from`, a page at a time.
     fn since(&self, from: u64, bound: Duration) -> Answer<'_, Since>;
 }
 
@@ -121,16 +125,12 @@ impl IdMaps {
         IdMaps { inner: Arc::new(Inner { chain, clock, policy, draw, state: Mutex::new(state) }) }
     }
 
-    /// Apply a record the caller read from the chain. Only the next seq applies; an older one is already in, and a
-    /// gap is read by the next mint that needs it. Returns whether it applied.
-    pub fn apply(&self, seq: u64, record: &Record) -> bool {
-        let mut state = self.state();
-        if seq != state.tail + 1 {
-            return false;
-        }
-        state.map.apply(record);
-        state.tail = seq;
-        true
+    /// Apply a read the caller made of the chain: every id-map record in `(from, through]`, as [`Since::Read`]. It
+    /// applies only when `from` is no later than the fold's tail, so the fold never skips a record (M's must
+    /// [the-fold-never-skips], m/72705); a read from past it is a gap, refused, and read by the next mint. Returns
+    /// whether it applied.
+    pub fn apply(&self, from: u64, records: &[(u64, Record)], through: u64) -> bool {
+        take(&mut self.state(), from, records, through)
     }
 
     /// The key's id, if the fold holds one.
@@ -150,36 +150,42 @@ impl IdMaps {
     pub async fn mint(&self, host: &str, key: &str, binding: &str, bound: Duration) -> Minted {
         let deadline = self.inner.clock.now_mono() + bound;
         let at = (host.to_owned(), key.to_owned());
-        let mine = {
-            let mut state = self.state();
-            if let Some(id) = state.map.id_of(host, key) {
-                return Minted::Id(id.to_owned());
-            }
-            if state.deposed {
-                return deposed();
-            }
-            if let Some(theirs) = state.in_flight.get(&at) {
-                Err(theirs.clone())
-            } else {
-                let (tx, rx) = watch::channel(None);
-                state.in_flight.insert(at.clone(), rx);
-                Ok(tx)
-            }
-        };
-        match mine {
-            Err(mut theirs) => {
-                let waited = self.inner.clock.timeout_at(deadline, theirs.wait_for(Option::is_some)).await;
-                match waited {
-                    Ok(Ok(answer)) => answer.clone().unwrap_or_else(|| not_yet("no answer")),
-                    Ok(Err(_)) => not_yet("the mint in flight ended without an answer"),
-                    Err(_) => not_yet("the bound passed while another caller's mint was in flight"),
+        loop {
+            let mine = {
+                let mut state = self.state();
+                if let Some(id) = state.map.id_of(host, key) {
+                    return Minted::Id(id.to_owned());
                 }
-            }
-            Ok(tx) => {
-                let answer = self.run(host, key, binding, deadline).await;
-                self.state().in_flight.remove(&at);
-                tx.send_replace(Some(answer.clone()));
-                answer
+                if state.deposed {
+                    return deposed();
+                }
+                // A flight whose sender is gone ended without freeing its key: take it over, never spin on it.
+                let live = state.in_flight.get(&at).filter(|theirs| theirs.has_changed().is_ok()).cloned();
+                if let Some(theirs) = live {
+                    Err(theirs)
+                } else {
+                    let (tx, rx) = watch::channel(None);
+                    state.in_flight.insert(at.clone(), rx);
+                    Ok(tx)
+                }
+            };
+            match mine {
+                Err(mut theirs) => {
+                    match self.inner.clock.timeout_at(deadline, theirs.wait_for(Option::is_some)).await {
+                        Ok(Ok(answer)) => return answer.clone().unwrap_or_else(|| not_yet("no answer")),
+                        // The flight was cancelled and freed its key: start this caller's own.
+                        Ok(Err(_)) => {}
+                        Err(_) => return not_yet("the bound passed while another caller's mint was in flight"),
+                    }
+                }
+                Ok(tx) => {
+                    // Freed on completion or cancel (D's [a-cancelled-mint-frees-its-key], M's
+                    // [a-dropped-mint-frees-its-key], m/72707, m/72705).
+                    let _flight = Flight { maps: self, at: &at };
+                    let answer = self.run(host, key, binding, deadline).await;
+                    tx.send_replace(Some(answer.clone()));
+                    return answer;
+                }
             }
         }
     }
@@ -210,11 +216,13 @@ impl IdMaps {
                 Appended::Refused { why } => return not_yet(&format!("the chain refused the mapping: {why}")),
                 Appended::Moved { .. } | Appended::Unclear => {}
             }
-            // Read to the tail and settle by value (rule 5).
+            // Read to the chain's tail, every page, and settle by value (rule 5).
             loop {
                 let Some(left) = self.left(deadline) else { return not_yet("the bound passed reading the chain") };
-                if self.read(left).await {
-                    break;
+                match self.read(left).await {
+                    Some(true) => break,
+                    Some(false) => continue,
+                    None => {}
                 }
                 let jitter = self.state().draws.next();
                 let wait = self.inner.policy.backoff.next_delay(misses, jitter).min(left);
@@ -229,24 +237,21 @@ impl IdMaps {
         }
     }
 
-    /// Read the chain past the fold's tail and apply it; whether the read answered.
-    async fn read(&self, left: Duration) -> bool {
+    /// Read one page past the fold's tail and apply it: `Some(true)` when the fold has reached the chain's tail,
+    /// `Some(false)` when it moved but is behind, `None` when the read didn't answer or moved nothing.
+    async fn read(&self, left: Duration) -> Option<bool> {
         let from = self.state().tail;
         let call = self.inner.chain.since(from, inner(left));
         match self.inner.clock.timeout(inner(left), call).await {
-            Ok(Since::Read { records, tail }) => {
+            Ok(Since::Read { records, through, tail }) => {
                 let mut state = self.state();
-                for (seq, record) in &records {
-                    if *seq == state.tail + 1 {
-                        state.map.apply(record);
-                        state.tail = *seq;
-                    }
+                let moved = through > from;
+                if !take(&mut state, from, &records, through) || (!moved && tail > from) {
+                    return None;
                 }
-                // Records of other kinds between them are the chain's, not the map's: the tail moves past them.
-                state.tail = state.tail.max(tail);
-                true
+                Some(state.tail >= tail)
             }
-            Ok(Since::Unclear) | Err(_) => false,
+            Ok(Since::Unclear) | Err(_) => None,
         }
     }
 
@@ -258,6 +263,34 @@ impl IdMaps {
     fn state(&self) -> MutexGuard<'_, State> {
         self.inner.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// A flight's hold on its key, freed when it ends however it ends.
+struct Flight<'a> {
+    maps: &'a IdMaps,
+    at: &'a (String, String),
+}
+
+impl Drop for Flight<'_> {
+    fn drop(&mut self) {
+        self.maps.state().in_flight.remove(self.at);
+    }
+}
+
+/// Apply a read of `(from, through]` to the fold: only when `from` is no later than its tail, each record past the
+/// tail in order, then the tail to `through`. Never past a record it didn't apply.
+fn take(state: &mut State, from: u64, records: &[(u64, Record)], through: u64) -> bool {
+    if from > state.tail {
+        return false;
+    }
+    for (seq, record) in records {
+        if *seq > state.tail && *seq <= through {
+            state.map.apply(record);
+            state.tail = *seq;
+        }
+    }
+    state.tail = state.tail.max(through);
+    true
 }
 
 fn not_yet(why: &str) -> Minted {

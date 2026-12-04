@@ -31,6 +31,8 @@ struct Chain {
     appends: AtomicU64,
     /// Yields before each answer, from a seeded draw, so concurrent mints interleave.
     yields: Mutex<Option<u64>>,
+    /// At most this many records a read, so a page ends short of the tail.
+    page: Mutex<Option<usize>>,
 }
 
 impl Chain {
@@ -103,9 +105,17 @@ impl MapChain for Chain {
     fn since(&self, from: u64, _bound: Duration) -> Answer<'_, Since> {
         Box::pin(async move {
             self.yield_some().await;
+            let page = self.page.lock().expect("the chain").unwrap_or(usize::MAX);
             let records = self.records.lock().expect("the chain");
-            let after = records.iter().enumerate().skip(from as usize).map(|(i, (_, r))| (i as u64 + 1, r.clone()));
-            Since::Read { records: after.collect(), tail: records.len() as u64 }
+            let after: Vec<_> = records
+                .iter()
+                .enumerate()
+                .skip(from as usize)
+                .take(page)
+                .map(|(i, (_, r))| (i as u64 + 1, r.clone()))
+                .collect();
+            let through = after.last().map_or(from, |(seq, _)| *seq);
+            Since::Read { records: after, through, tail: records.len() as u64 }
         })
     }
 }
@@ -184,6 +194,40 @@ async fn a_stale_holders_append_is_refused_before_it_learns_it_lost() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_short_page_never_skips_another_hosts_mapped() {
+    let (chain, clock) = (Chain::new(), ManualClock::new());
+    let (a, b) = (host(&chain, &clock, 1, 1), host(&chain, &clock, 1, 2));
+    a.mint("site", "10001", "b1", BOUND).await;
+    let theirs = a.mint("site", "10002", "b1", BOUND).await;
+    *chain.page.lock().expect("the chain") = Some(1);
+    assert_eq!(b.mint("site", "10002", "b1", BOUND).await, theirs, "the second page holds the key's first Mapped");
+    assert_eq!(chain.mapped().len(), 2, "no second Mapped for the key");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_cancelled_mint_frees_its_key() {
+    let (chain, clock) = (Chain::new(), ManualClock::new());
+    let maps = host(&chain, &clock, 1, 1);
+    chain.then(Then::Hang);
+    let first = tokio::spawn({
+        let maps = maps.clone();
+        async move { maps.mint("site", "10001", "b1", BOUND).await }
+    });
+    clock.settle().await;
+    let joined = tokio::spawn({
+        let maps = maps.clone();
+        async move { maps.mint("site", "10001", "b1", BOUND).await }
+    });
+    clock.settle().await;
+    first.abort();
+    clock.settle().await;
+    assert!(maps.state().in_flight.is_empty(), "the cancelled flight freed its key at once");
+    let answer = joined.await.expect("the task");
+    assert!(matches!(answer, Minted::Id(_)), "the joined caller starts its own flight: {answer:?}");
+    assert_eq!(maps.mint("site", "10001", "b1", BOUND).await, answer, "and the key answers from the fold after");
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn an_unclear_append_that_landed_is_ours() {
     let (chain, clock) = (Chain::new(), ManualClock::new());
     let maps = host(&chain, &clock, 1, 1);
@@ -232,13 +276,14 @@ async fn a_second_caller_waits_only_to_its_own_bound() {
 }
 
 /// Seeded walk: three hosts, each with a stale fold, race mints for two keys over a chain that answers plainly,
-/// lands-and-answers-Unclear or loses-and-answers-Unclear, with interleaving yields. Every answered id is the
+/// lands-and-answers-Unclear or loses-and-answers-Unclear, reads in short pages, with interleaving yields. Every answered id is the
 /// chain's first Mapped for its key, and the chain holds no second.
 #[tokio::test(flavor = "current_thread")]
 async fn racing_mints_answer_only_the_chains_first_mapped() {
     for seed in 1..=300u64 {
         let (chain, clock) = (Chain::new(), ManualClock::new());
         *chain.yields.lock().expect("the chain") = Some(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        *chain.page.lock().expect("the chain") = Some(usize::try_from(seed % 3 + 1).expect("small"));
         let mut s = seed;
         for _ in 0..12 {
             s = s.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
