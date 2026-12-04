@@ -96,3 +96,62 @@ fn check_descriptor_says_only_the_several_contract_refusals() {
     );
     assert!(check_descriptor(&services(&[("Admin", None), ("Herald", Some(&herald()))])).is_ok());
 }
+
+/// A method of the herald messages, admitted for agents, saying `description`.
+fn agent_method(name: &str, description: &str) -> Vec<u8> {
+    let options = wire::MethodOptions { description: description.into(), ..super::tests::good() };
+    super::tests::method(name, ".herald.v2.LandRequest", ".herald.v2.LandReply", Some(&options))
+}
+
+/// D's must [per-method-identity]: the same method name under two contracts is two methods, each with its own
+/// service's path and its own options, and two tools: the own `repos` and the shared `forge_repos`.
+#[test]
+fn the_same_method_under_two_contracts_keeps_its_own_options_and_tool() {
+    let fds = super::tests::served_set(vec![
+        ("Herald", Some(&herald()), vec![agent_method("Repos", "The trains' repos.")]),
+        ("Discovery", Some(&forge()), vec![agent_method("Repos", "The repos this forge serves.")]),
+    ]);
+    let methods = check_descriptor(&fds).expect("admitted");
+    let said: Vec<(&str, &str)> = methods.iter().map(|m| (m.path.as_str(), m.options.description.as_str())).collect();
+    assert_eq!(
+        said,
+        [
+            ("/herald.v2.Herald/Repos", "The trains' repos."),
+            ("/herald.v2.Discovery/Repos", "The repos this forge serves."),
+        ]
+    );
+    let served = services_of(&fds).expect("served");
+    let tools =
+        crate::mcp::flatten_served(&served, &methods, &crate::describe::Registry::Undeclared).expect("flattens");
+    let named: Vec<(&str, &str)> = tools.iter().map(|t| (t.name.as_str(), t.path.as_str())).collect();
+    assert!(named.contains(&("repos", "/herald.v2.Herald/Repos")), "{named:?}");
+    assert!(named.contains(&("forge_repos", "/herald.v2.Discovery/Repos")), "{named:?}");
+    assert!(named.iter().any(|(n, _)| *n == crate::mcp::EVENTS_TOOL), "the own service keeps events: {named:?}");
+}
+
+/// D's must [a-flattened-name-is-checked]: a shared contract's `forge_repos` meeting an own `ForgeRepos` is refused at
+/// build by name, both methods named, as is any two agent methods snaking to one name; never left for a bridge.
+#[test]
+fn two_methods_taking_one_tool_name_are_refused_at_build() {
+    let fds = super::tests::served_set(vec![
+        ("Herald", Some(&herald()), vec![agent_method("ForgeRepos", "Own.")]),
+        ("Discovery", Some(&forge()), vec![agent_method("Repos", "Shared.")]),
+    ]);
+    assert_eq!(
+        check_descriptor(&fds).expect_err("refused"),
+        vec![DescriptorRefusal::FlattenedNameTwice(
+            "forge_repos".into(),
+            "/herald.v2.Herald/ForgeRepos".into(),
+            "/herald.v2.Discovery/Repos".into()
+        )]
+    );
+    let said = DescriptorRefusal::FlattenedNameTwice("forge_repos".into(), "a".into(), "b".into()).to_string();
+    assert!(said.starts_with("a and b: flattened-name-twice: "), "{said}");
+    let snaking = super::tests::served_set(vec![(
+        "Herald",
+        Some(&herald()),
+        vec![agent_method("GetURL", "One."), agent_method("GetUrl", "Two.")],
+    )]);
+    let refused = check_descriptor(&snaking).expect_err("refused");
+    assert_eq!(refused.iter().map(DescriptorRefusal::name).collect::<Vec<_>>(), ["flattened-name-twice"]);
+}
