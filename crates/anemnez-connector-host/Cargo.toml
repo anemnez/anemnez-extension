@@ -44,7 +44,6 @@ anemnez-clock = { workspace = true, features = ["testing"] }
 anemnez-sim = { workspace = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
 rcgen = "0.13"
-tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 
 [lints.clippy]
 wildcard_enum_match_arm = "deny"

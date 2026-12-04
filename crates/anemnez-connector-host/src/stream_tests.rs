@@ -4,6 +4,8 @@
 use std::future::Future;
 use std::sync::Mutex;
 
+use anemnez_clock::ManualClock;
+
 use anemnez_sim::net::{SimNet, SimStream};
 use futures_util::{SinkExt, StreamExt};
 use http::HeaderValue;
@@ -87,6 +89,23 @@ async fn hear(ws: &mut Vendor, saw: &Saw) -> Option<Message> {
 
 /// A URL, and what its refusal must be.
 type Case = (String, fn(&Refused) -> bool);
+
+/// How long a row waits for anything that should already be on its way, in real time: a regression goes red by name
+/// instead of hanging to nextest's slow-timeout (E's should [every-wait-bounded], m/72100). No product timer reads it.
+const PARK: Duration = Duration::from_secs(10);
+
+/// `what`, within [`PARK`] of real time on the row's ManualClock, or a panic naming it. Only for a wait that parks on
+/// no timer of its own (a frame, a send, the vendor's script): `run_until` fires every timer it meets, so an open,
+/// whose bound is a timer, is never waited on here.
+async fn within<T>(clock: &ManualClock, what: &str, wait: impl Future<Output = T>) -> T {
+    match clock.run_until(wait, PARK).await {
+        Ok((done, fired)) => {
+            assert!(fired.is_empty(), "{what}: fired {fired:?}, a timer it should never park on");
+            done
+        }
+        Err(stuck) => panic!("{what}: nothing within {PARK:?} ({stuck:?})"),
+    }
+}
 
 fn open(url: String) -> StreamRequest {
     StreamRequest { url, headers: HeaderMap::new(), bound: Duration::from_secs(5), max_frame: 1024 }
@@ -204,7 +223,7 @@ async fn the_upgrade_carries_the_callers_headers_never_its_own_framing() {
     request.headers.insert(TRANSFER_ENCODING, HeaderValue::from_static("chunked"));
     request.headers.insert(CONTENT_LENGTH, HeaderValue::from_static("7"));
     let mut stream = opened(w.client.stream(request).await);
-    let _ = stream.next().await;
+    let _ = within(&w.clock, "the stream's next frame", stream.next()).await;
     let headers = saw.upgrade();
     let values = |name: &str| headers.iter().filter(|(n, _)| n == name).map(|(_, v)| v.clone()).collect::<Vec<_>>();
     assert_eq!(values("x-vendor-key"), ["k"], "{headers:?}");
@@ -230,14 +249,18 @@ async fn text_flows_both_ways_a_ping_is_answered_and_a_close_is_said() {
         let _ = done.send(());
     });
     let mut stream = opened(w.client.stream(open(wss(443, "/link"))).await);
-    assert_eq!(stream.next().await, Frame::Progress, "a ping in is progress");
-    assert_eq!(stream.next().await, Frame::Text("hello".into()));
-    stream.send("ack".into()).await.expect("sent");
-    let closed = stream.next().await;
+    assert_eq!(
+        within(&w.clock, "the stream's next frame", stream.next()).await,
+        Frame::Progress,
+        "a ping in is progress"
+    );
+    assert_eq!(within(&w.clock, "the stream's next frame", stream.next()).await, Frame::Text("hello".into()));
+    within(&w.clock, "the send", stream.send("ack".into())).await.expect("sent");
+    let closed = within(&w.clock, "the stream's next frame", stream.next()).await;
     assert!(matches!(&closed, Frame::Closed { why } if why.contains("closed by the vendor")), "{closed:?}");
-    assert_eq!(stream.next().await, closed, "over, and said again");
+    assert_eq!(within(&w.clock, "the stream's next frame", stream.next()).await, closed, "over, and said again");
     assert!(stream.send("late".into()).await.is_err(), "nothing is sent on a stream that is over");
-    finished.await.expect("the vendor's script ran");
+    within(&w.clock, "the vendor's script", finished).await.expect("the vendor's script ran");
     assert_eq!(saw.read(), ["pong", "text ack"], "the face answered the ping, then sent the caller's text");
 }
 
@@ -247,19 +270,26 @@ async fn a_frame_past_max_frame_is_too_large_either_way() {
     let pki = pki(&[NAME]);
     let w = world(&[443], &pki);
     let (heard, after) = tokio::sync::oneshot::channel();
+    let (done, finished) = tokio::sync::oneshot::channel();
     let saw = serve_ws(&w.net, 443, &pki, |mut ws, saw| async move {
         hear(&mut ws, &saw).await;
         let _ = heard.send(());
         let _ = ws.send(Message::text("x".repeat(2048))).await;
+        // Whatever the client does after the oversized frame (a close, or nothing), the script ends here.
         hear(&mut ws, &saw).await;
+        let _ = done.send(());
     });
     let mut stream = opened(w.client.stream(open(wss(443, "/link"))).await);
     let refused = stream.send("y".repeat(2048)).await;
     assert!(matches!(&refused, Err(why) if why.contains("max_frame")), "{refused:?}");
-    stream.send("small".into()).await.expect("sent");
-    after.await.expect("the vendor heard the small one");
-    let frame = stream.next().await;
+    within(&w.clock, "the send", stream.send("small".into())).await.expect("sent");
+    within(&w.clock, "the vendor hearing the small one", after).await.expect("the vendor heard the small one");
+    let frame = within(&w.clock, "the stream's next frame", stream.next()).await;
     assert!(matches!(frame, Frame::TooLarge { .. }), "{frame:?}");
-    assert_eq!(stream.next().await, frame, "over, and said again");
-    assert_eq!(saw.read(), ["text small"], "the oversized send never went out");
+    assert_eq!(within(&w.clock, "the stream's next frame", stream.next()).await, frame, "over, and said again");
+    drop(stream);
+    within(&w.clock, "the vendor's script", finished).await.expect("the vendor's script ran");
+    let read = saw.read();
+    assert_eq!(read.first().map(String::as_str), Some("text small"), "{read:?}");
+    assert!(!read.iter().any(|m| m.starts_with("text y")), "the oversized send never went out: {read:?}");
 }

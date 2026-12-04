@@ -34,14 +34,14 @@ dependencies = [
 
 [[package]]
 name = "anemnez-connector"
-version = "0.10.149"
+version = "0.11.0"
 dependencies = [
  "anemnez-clock",
 ]
 
 [[package]]
 name = "anemnez-connector-host"
-version = "0.10.149"
+version = "0.11.0"
 dependencies = [
  "anemnez-clock",
  "anemnez-config",
@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-extension"
-version = "0.10.149"
+version = "0.11.0"
 dependencies = [
  "anemnez-trust",
  "base64",
@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-extension-client"
-version = "0.10.149"
+version = "0.11.0"
 dependencies = [
  "anemnez-clock",
  "anemnez-extension",
@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-extension-fixture"
-version = "0.10.149"
+version = "0.11.0"
 dependencies = [
  "anemnez-clock",
  "anemnez-extension",
@@ -127,7 +127,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-extension-serve"
-version = "0.10.149"
+version = "0.11.0"
 dependencies = [
  "anemnez-clock",
  "anemnez-extension",
@@ -163,7 +163,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-forge"
-version = "0.10.149"
+version = "0.11.0"
 dependencies = [
  "anemnez-extension",
  "tempfile",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-trust"
-version = "0.10.149"
+version = "0.11.0"
 
 [[package]]
 name = "anyhow"

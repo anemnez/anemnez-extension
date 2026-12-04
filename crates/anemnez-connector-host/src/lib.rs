@@ -85,7 +85,9 @@ pub enum BuildError {
 }
 
 /// Why a request was refused before anything was sent, or a redirect was refused before it was dialled.
+/// New refusals come as a minor version and never break a match: match with a fallback arm (D m/72098).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Refused {
     /// Not a URL at all.
     Malformed {
