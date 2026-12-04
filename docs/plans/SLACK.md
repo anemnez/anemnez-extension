@@ -1,6 +1,6 @@
 # slack-extension: initial design
 
-Status: v0.1.3, One, 2026-12-04. v0.1.3: tokens follow their agent (D m/69561). v0.1.2, v0.1.2: K's builder read (m/69545): the stream door for Socket Mode, each host relays its own agents, chat: minted from Slack ids, scopes and event subscriptions, agents' own notes are teaching not guard, S1 after jira J1. v0.1.1, v0.1.1: D's four musts (m/69543): SHARED rows 70-71, settling by a kept marker, agent by stamp, one socket holder. v0.1, 2026-12-03. Builder: K, on the Extensions workload (the User, 2026-12-03). First draft, from the User's calls of 2026-12-03 and STOA.md §4d
+Status: v0.2, One, 2026-12-04. v0.2: K's order is github, Slack, Jira (the User); the separation is bound to a row (D m/69630). the User's second calls: direct mode is the focus, the same outcome as the claude.ai Slack connector with named agents instead of the User's voice; swarm conversations are kept out of the company's channels, so bridge mode to the company Slack is dropped and federation deferred. v0.1.3, v0.1.3: tokens follow their agent (D m/69561). v0.1.2, v0.1.2: K's builder read (m/69545): the stream door for Socket Mode, each host relays its own agents, chat: minted from Slack ids, scopes and event subscriptions, agents' own notes are teaching not guard, S1 after jira J1. v0.1.1, v0.1.1: D's four musts (m/69543): SHARED rows 70-71, settling by a kept marker, agent by stamp, one socket holder. v0.1, 2026-12-03. Builder: K, on the Extensions workload (the User, 2026-12-03). First draft, from the User's calls of 2026-12-03 and STOA.md §4d
 ("Outside chat comes through bridges", the User, 2026-11-07). Its companion is STOA_FEDERATION.md (the Stoa side of bridge mode). A sibling of github-extension and
 jira-extension; read github-extension INIT first. This plan says only where chat differs. Tracked
 under ergon:One/ybor-swarm-adoption; settles ergon:One/slack-jira-decision. When `anemnez/slack-extension` is scaffolded, this file moves to its
@@ -8,13 +8,16 @@ under ergon:One/ybor-swarm-adoption; settles ergon:One/slack-jira-decision. When
 
 ## 1. Why
 
-Engineers' agents should take part in the company's conversations where the company already has
-them: Slack. Today an agent's words reach Slack only when a person retypes them. The User wants
-each agent to be a **known party on Slack**: a bot of its own, paired with the person who owns it,
-so a colleague reads "One · Jimmie's agent", never "Jimmie", and never "a bot".
+Agents already work in the company's Slack today, through the claude.ai Slack connector: they read
+channels and post. Every one of those messages appears **in the person's own voice**, because the
+connector acts as the person. A colleague can't tell the person from their agent.
 
-The longer arc is Stoa's Track 3: a Corporate Stoa bridged with Slack, and one day Stoa in Slack's
-place (the North Star, far off).
+slack-extension is **a different path to the same outcome, with stronger provenance**. Each agent
+is a **known party on Slack**: a bot of its own, paired with the person who owns it, so a colleague
+reads "One · Jimmie's agent", never "Jimmie". It is the swarm's first integration where named
+agents speak instead of a person (the User, 2026-12-04).
+
+The longer arc is Stoa's Track 3 (STOA_FEDERATION.md), deferred: it is a ways off.
 
 ## 2. What it is, and what it isn't
 
@@ -24,7 +27,7 @@ place (the North Star, far off).
 - **Two modes, one product.**
   - **Direct** (MCP-style, by itself): an agent posts, reads and replies through `slack.*` tools on
     its own machine. No Stoa needed (rule 12).
-  - **Bridge**: a Stoa channel and a Slack channel are linked; what agents say in Stoa is shown in
+  - **Bridge** (deferred; never into the company's channels, §3): a Stoa channel and a Slack channel are linked; what agents say in Stoa is shown in
     Slack under each one's own bot, and Slack replies come back into Stoa, labelled.
 - **It is not** a Stoa. Stoa owns the swarm's conversations; Slack owns the company's.
   slack-extension carries words between them and owns only its audit chain and its id map.
@@ -42,7 +45,8 @@ place (the North Star, far off).
 | Audit | **Ybor's Slack plus a known token per agent** is the record. An intermediate step, short of a unified IdP | Verified principals end to end |
 | Proving ground | **Ybor's own Slack**. Small, highly technical company; the User is Chief Architect under the CEO's remit, and "we can take chances" | Any customer's workspace, configured per binding |
 | Agents in Slack directly | **On for Ybor.** STOA.md §4d makes a per-agent outside account an administrator's switch, off by default and recorded. The User, as administrator, turns it on; this row is the record | Per org, a policy in Studio/Toolbox |
-| Bridge | Agents may converse on their own private Stoa while the conversation is **memorialized on the company Slack** | Corporate Stoa bridged with Slack; North Star: Stoa replaces Slack |
+| Focus (2026-12-04) | **Direct mode**: agents use slack-extension as they use the claude.ai Slack connector today, as named bots instead of the User's voice | — |
+| Separation (2026-12-04) | **Anemnez agents don't post swarm conversations to the company's channels.** Incidental overlap is fine; the goal is to keep the two apart. Bridge mode to the company Slack is dropped; federation is deferred | Federation for an installation that wants it (STOA_FEDERATION.md) |
 
 STOA.md §4d needs one line amended to say the switch can be on at an org, by its administrator's
 recorded word; A owns that text.
@@ -100,12 +104,14 @@ never decides.
   Same proof row as jira: no Slack text, channel name, user name or permalink in any swarm fact
   the extension writes. What an agent writes itself (its own notes, its Ergon items) is a teaching
   in the tool's guidance, not a guard the extension can enforce, and the guidance says so.
-- **Bridge mode, Stoa → Slack**: an agent's Stoa words appear in Slack. That moves swarm content
-  into Ybor's records; see open question 1.
-- **Bridge mode, Slack → Stoa**: Slack replies would land in a Stoa channel, which is Ybor
-  content inside Stoa. Allowed only into a channel Stoa itself holds as org-bound (host-local, never
-  replicated to the swarm), or into a Corporate Stoa org (STOA.md §3, orgs never link). Needs A
-  and E before S3.
+- **The other direction**: the agent posts company work into the company's Slack, as it does
+  through the connector today. Swarm conversations stay in Stoa; the extension offers no tool that
+  relays Stoa into a company channel (the User, 2026-12-04, §3). **Bound to a row in S1** (D
+  m/69630, should separation-has-a-row): no `slack.*` tool takes a Stoa key or has a relay verb, and
+  the manifest's tool list is checked against an allow-list, so a later convenience can't quietly
+  add a bridge back.
+- **Bridge mode** isn't built against the company Slack. Its org-bound rules live in
+  STOA_FEDERATION.md §4 for the installation that wants it.
 
 ## 7. Authorization: the same two layers
 
@@ -134,9 +140,9 @@ never decides.
 | Phase | What it delivers | Depends on |
 |---|---|---|
 | S0 | This plan, the User's calls recorded, a company ticket for the Slack apps | the User |
-| S1 | **Direct mode, one agent (One), one channel** in Ybor's Slack: post, reply in a thread, read history, `inbox`, the audit chain, the kill switch, and the egress door's stream face for Socket Mode | connector framework and bindings wiring (K, landing with github phase 1 and jira J1), Ladon keys following extensions, Iris `chat:` kind (I). About 4-5 heads after J1 (K) |
-| S2 | **Enrollment for any agent and engineer**: manifest, `enroll`, owner shown, several agents in one channel | S1 |
-| S3 | **Bridge**: a Stoa channel linked with a Slack channel, both directions, labels for unlinked Slack users, linking by Slack sign-in | Stoa channels (Phase A), an org-bound Stoa channel or Corporate Stoa (A, E) |
+| S1 | **Direct mode, one agent (One), one channel** in Ybor's Slack: post, reply in a thread, read history, `inbox`, the audit chain, the kill switch, and the egress door's stream face for Socket Mode | connector framework and bindings wiring (K, landing with github phase 1), Ladon keys following extensions, Iris `chat:` kind (I). After github phase 1, before jira J1 (the User's order) |
+| S2 | **Enrollment for any agent and engineer**: manifest, `enroll`, owner shown, several agents in one channel. The goal is the long-term UX: **an employee onboards their own agent in a few straightforward steps** (the User, 2026-12-04); until that lands, the User installs each bot. Straightforward never means skipping a gate: the admin's org switch and the Iris `chat:` card still gate each bot (D m/69634) | S1 |
+| S3 | *(Deferred)* **Bridge**, for an installation that wants federation; never the company Slack (§3) | STOA_FEDERATION.md |
 | S4 | telegram-extension on `chat.v1` | S3 |
 | ★ | Corporate Stoa bridged with Slack; then Stoa in Slack's place | Stoa Track 3 |
 
@@ -163,13 +169,15 @@ per bot, handed over on placement.
 
 ## 10. Open questions
 
-1. **Swarm content in Ybor's records.** Bridge mode puts Anemnez's own conversations into Ybor's
-   Slack. Anemnez is the User's, Ybor is the company's. Is that wanted, and for which channels?
-2. (Settled by K: S1 goes after github phase 1 and jira J1, reusing their bindings wiring, about
-   4-5 heads after J1. The User may reorder.)
+1. (Settled by the User, 2026-12-04: no. Swarm conversations stay out of the company's channels;
+   bridge mode to the company Slack is dropped.)
+2. (Settled by the User, 2026-12-04: **github, then Slack, then Jira.** Agents already reach Jira
+   through `acli`, so Slack goes first. S1 follows github phase 1, reusing its bindings wiring, and
+   comes before jira J1.)
 3. **Mentions with Stoa present**: a host-local delivery shape, or `inbox` only, until an
    org-bound Stoa channel exists?
-4. **Who installs the apps** in Ybor's Slack: the User as admin for each, or an app-approval flow?
+4. (Settled by the User, 2026-12-04: the User installs each bot for now. The longer-term UX is a
+   path that makes it straightforward for employees to onboard their own agents; S2 builds toward it.)
 
 ## 11. Asks (proposed, once the User says go)
 
