@@ -38,7 +38,8 @@ they're needed.
 <!-- claim: guidance-is-a-service-option -->
 **A product's guidance is a service option, written for the agent that reads it.** `ServiceOptions`
 gains `guidance`: plain text of at most 1,200 characters. It is per product, not per contract: it sits
-on one service in the descriptor, the product's own, so a product with two contracts says itself once
+on one service in the descriptor, the product's own (CONTRACT.md `#one-describe-serves-several-contracts`: the
+service not marked `shared`), so a product with two contracts says itself once
 (K, I). Its **first line** is its summary, at most 160 characters: the Minimal line, split by rule and
 never by finding a sentence's end (C). `check_descriptor` refuses `guidance-twice`, `guidance-too-long`
 and `guidance-summary-too-long`, by name. It says:

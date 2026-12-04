@@ -42,6 +42,56 @@ one rule. A product mounts it with a three-line adapter onto its own generated `
 outside a caller's range is refused at connect with both versions named, never called. Discovery's
 `Instances` record carries the descriptor's SHA-256, so a caller re-fetches only when it changes.
 
+<!-- claim: one-describe-serves-several-contracts -->
+**One product, one `Describe`, several contracts** (D's ruling, 2026-12-04, on K's ask; M stewards the
+SDK head). A product may serve a contract written to be served by many products as well as its own: forge.v1 (its
+`Discovery` now, then pull requests, reviews and statuses; `anemnez-forge`, FORGE.md), served by github-extension and
+later by any other forge, beside `github_extension.v1`. It stays one product, placed, discovered and admitted as
+one, with one `Describe` reply and one `FileDescriptorSet`. A list of descriptors was weighed and refused: it would
+change every bridge's read for no gain.
+
+- **Several services, one contract each.** Any number of services may carry `anemnez_service`, each naming a distinct
+  contract. `check_descriptor` refuses `contract-twice` (both services named) only when two name the same contract;
+  this replaces `service-options-twice`. `guidance` stays once per descriptor (`guidance-twice`, ORIENTATION.md §2).
+- **Own and shared.** `ServiceOptions` gains `shared` (bool, field 7). A contract written to be served by many products
+  sets `shared: true` on its service in its own proto (forge.v1 does), so no product sets it by hand. Exactly one
+  service is the product's own (`own-missing`, `own-twice`). The own service names the product's namespace (Agora's
+  tool prefix, Substrate's mount) and carries `guidance`, `cursor_scope`, `parts_depth` and `events_kept`; the
+  events, health and orient are the product's, never a shared contract's. A shared service's `cursor_scope` and
+  event fields are not read. A shared contract never names a namespace, so two products serving `forge` never
+  collide. Its methods flatten into the serving product's namespace, each tool named `<contract>_<op>`
+  (`github_extension__forge_repos`), so no two contracts' ops collide and a caller sees which contract it is calling.
+<!-- claim: no-reader-takes-the-first -->
+- **[no-reader-takes-the-first]** (D's must). `service_of` becomes `services_of`, which answers every service with
+  its options, the own one marked; `own_of` answers the own one, by that mark. No reader keeps "the first", which
+  would silently drop a contract. The readers today, each moving in M's head's census:
+  - Agora `native.rs` (`Face::of`: flatten and the namespace): every service, the namespace from the own one;
+  - Substrate `cos-systems-product` `system/mounting.rs` (the mount's contract and version): the own one names the
+    mount, and every service's methods mount under it;
+  - -serve `serve.rs` (the replica's `cursor_scope` check) and `stable.rs` (the stable face's instructions): the
+    own one;
+  - Minion `product.rs` and Iris `planes_tests.rs` (their manifest-agrees-with-descriptor rows): every service, each
+    contract in the manifest;
+  - this crate's own rows (descriptor, client, fixture, serve) and Substrate's `cos-protocol-api` descriptor test.
+<!-- claim: per-method-identity -->
+- **[per-method-identity]** (D's must). A method's options (`effect`, `route`, `callers` and every other) are its own,
+  read from its own service, and admission and metrics key on its full path, which carries its service
+  (`/anemnez.forge.v1.Discovery/Repos`). A row holds it: the same method name under two contracts gets each one's own
+  options.
+<!-- claim: discovery-by-contract -->
+- **[discovery-by-contract]** (D's must). The manifest names every contract the descriptor serves, own and shared
+  (`"contracts": { "github_extension": "1.0.0", "forge": "1.0.0" }`), and a row holds the two in agreement. Fabric's
+  instance record already carries its build's contracts, so a caller picks instances by contract without asking each
+  one. Horai finds a forge as an instance serving `forge` in a range it requires, never by github-extension's name,
+  so a second forge (GitLab) is a second product serving `forge` and never a change to Horai.
+<!-- claim: readers-before-a-second-contract -->
+- **[readers-before-a-second-contract]** (D's must; rule 8). Today's `check_descriptor` refuses two services, so an old
+  Agora, Substrate or fabricd meeting a two-contract `Describe` refuses the whole product, not just the second
+  contract. So the relaxed check and `services_of` ship first and reach every reader in service, and its rollback,
+  as a floor read the way other floors are read (Herald's deps), before any product serves a second contract.
+  github-extension serves forge.v1 only past that floor. `shared` is additive and read as false when absent, so
+  one-contract descriptors are unchanged.
+
 **The options layer** (`anemnez.extension.v1`, `crates/anemnez-extension/proto/anemnez/extension/v1/options.proto`), per method:
 
 | Option | Values | Means |
