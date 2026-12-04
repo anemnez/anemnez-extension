@@ -216,7 +216,11 @@ we hold: drop it and mint once more; a second rejection of a fresh mint is `Refu
 more; M m/65402), `Tick`. A refresh's new token replaces the held one whatever its expiry: the host holds its
 bytes, so `usable` never promises past it (M m/65402).
 
-**Actions:** `Mint { bound }`, `Drop` (forget the token's bytes; the host zeroes them).
+**Actions:** `Mint { bound, attempt }`, `Drop` (forget the token's bytes; the host zeroes them). Each mint is
+numbered, and its answer (`Minted` or `MintFailed`) names the number it answers; only the mint in flight's answer is
+taken. The host's bound on a mint and the machine's own Minting deadline can pass in either order: when the
+deadline passes first, the machine waits on Backoff and starts a newer mint, and the first mint's late failure (or
+late token) is out of turn, never read as the newer one's.
 
 **Asked:** `usable(now) -> Option<expires>`: Fresh, Expiring or Refreshing with at least `min_life` left, else
 none, so a call never leaves with a token that dies on the wire.
@@ -226,7 +230,7 @@ none, so a call never leaves with a token that dies on the wire.
 machine would mint in a loop. So a policy is refused at build unless `lead + min_life < ttl/2 − 60 s`. The
 installation token is minted from a JWT used at once, so the floor binds the JWT's re-answer, not the hour.
 
-**Invariants (`check()`):** at most one mint in flight; `usable` never answers with less than `min_life`
+**Invariants (`check()`):** at most one mint in flight, and only its answer is taken; `usable` never answers with less than `min_life`
 left; every deadline is on Host; a `Refused` mint is never retried without a new `Need` after the cause is
 fixed (the host clears it on a config or grant change).
 

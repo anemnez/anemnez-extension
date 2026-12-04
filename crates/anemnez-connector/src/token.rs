@@ -68,11 +68,14 @@ pub fn failure_of_status(status: u16) -> Option<MintFailure> {
 pub enum Event {
     /// A call wants a token.
     Need,
-    /// A mint answered: the token's expiry in Host, or none for a credential that doesn't expire.
+    /// Mint `attempt` answered: the token's expiry in Host, or none for a credential that doesn't expire.
     Minted {
+        attempt: u64,
         expires: Option<Host>,
     },
+    /// Mint `attempt` failed, or passed the host's bound on it.
     MintFailed {
+        attempt: u64,
         why: String,
         failure: MintFailure,
     },
@@ -88,9 +91,8 @@ pub enum Event {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    Mint {
-        bound: Duration,
-    },
+    /// Start mint `attempt`, bounded by `bound`; its answer comes back as `Minted` or `MintFailed` naming `attempt`.
+    Mint { bound: Duration, attempt: u64 },
     /// Forget the token's bytes; the host zeroes them.
     Drop,
     /// Hold the bytes of the mint that just answered: emitted only when this step took that `Minted`, so a mint the
@@ -98,9 +100,7 @@ pub enum Action {
     /// [held-only-if-the-machine-took-it], m/67755). After a `Drop` in the same step, the new bytes replace the old.
     Keep,
     /// Say why minting stopped, once (rule 15).
-    Say {
-        why: String,
-    },
+    Say { why: String },
 }
 
 /// Where a binding's token stands.
@@ -142,17 +142,26 @@ pub struct Token {
     streak: u32,
     /// The last mint answered a rejection: a second rejection of it is a refusal.
     reminted_after_rejection: bool,
+    /// The number of the last mint started. Only an answer naming it is taken: an answer from a mint the machine
+    /// already gave up on (its deadline passed first, and a newer mint is in flight) is out of turn, never read as the
+    /// newer one's (the host's bound and the machine's deadline can pass in either order).
+    attempt: u64,
 }
 
 impl Token {
     /// A binding's machine, `Absent`. Refused when the policy would loop.
     pub fn new(policy: TokenPolicy) -> Result<Token, PolicyError> {
         policy.check()?;
-        Ok(Token { policy, state: State::Absent, streak: 0, reminted_after_rejection: false })
+        Ok(Token { policy, state: State::Absent, streak: 0, reminted_after_rejection: false, attempt: 0 })
     }
 
     pub fn state(&self) -> &State {
         &self.state
+    }
+
+    /// The number of the last mint started (0 before the first).
+    pub fn attempt(&self) -> u64 {
+        self.attempt
     }
 
     /// The expiry of a token a call may take at `now`: at least `min_life` left, or none.
@@ -189,28 +198,34 @@ impl Token {
         let mut actions = Vec::new();
         match (self.state.clone(), event) {
             (State::Absent, Event::Need) => self.mint(&mut actions, now, None),
-            (State::Minting { .. }, Event::Minted { expires }) => {
+            (State::Minting { .. }, Event::Minted { attempt, expires }) if attempt == self.attempt => {
                 actions.push(Action::Keep);
                 self.minted(now, jitter, expires);
             }
-            (State::Refreshing { .. }, Event::Minted { expires }) => {
+            (State::Refreshing { .. }, Event::Minted { attempt, expires }) if attempt == self.attempt => {
                 // The old bytes are dropped and the host holds the new: the state says the new expiry, short or not,
                 // so usable() never promises past what the host holds (M's must, m/65402).
                 actions.push(Action::Drop);
                 actions.push(Action::Keep);
                 self.minted(now, jitter, expires);
             }
-            (State::Minting { .. }, Event::MintFailed { why, failure }) => match failure {
-                MintFailure::Transient => self.wait(now, jitter, None),
-                MintFailure::Refused => self.refuse(&mut actions, why),
-            },
-            (State::Refreshing { expires, .. }, Event::MintFailed { why, failure }) => match failure {
-                MintFailure::Transient => self.wait(now, jitter, Some(expires)),
-                MintFailure::Refused => {
-                    actions.push(Action::Drop);
-                    self.refuse(&mut actions, why);
+            (State::Minting { .. }, Event::MintFailed { attempt, why, failure }) if attempt == self.attempt => {
+                match failure {
+                    MintFailure::Transient => self.wait(now, jitter, None),
+                    MintFailure::Refused => self.refuse(&mut actions, why),
                 }
-            },
+            }
+            (State::Refreshing { expires, .. }, Event::MintFailed { attempt, why, failure })
+                if attempt == self.attempt =>
+            {
+                match failure {
+                    MintFailure::Transient => self.wait(now, jitter, Some(expires)),
+                    MintFailure::Refused => {
+                        actions.push(Action::Drop);
+                        self.refuse(&mut actions, why);
+                    }
+                }
+            }
             (State::Minting { deadline }, Event::Tick) if now >= deadline => self.wait(now, jitter, None),
             (State::Refreshing { expires, deadline }, Event::Tick) if now >= expires || now >= deadline => {
                 if now >= expires {
@@ -257,7 +272,8 @@ impl Token {
                 self.reminted_after_rejection = false;
             }
             // Out of turn for its state, and nothing to do: a second Need while minting or held, a tick before its
-            // deadline, a late answer to a mint already given up on, a rejection with nothing held.
+            // deadline, a late answer to a mint already given up on (in any state, a newer mint's in flight included),
+            // a rejection with nothing held.
             (
                 State::Absent
                 | State::Minting { .. }
@@ -288,7 +304,8 @@ impl Token {
             Some(expires) => State::Refreshing { expires, deadline },
             None => State::Minting { deadline },
         };
-        actions.push(Action::Mint { bound: self.policy.mint_bound });
+        self.attempt = self.attempt.wrapping_add(1);
+        actions.push(Action::Mint { bound: self.policy.mint_bound, attempt: self.attempt });
     }
 
     fn minted(&mut self, now: Host, jitter: u32, expires: Option<Host>) {

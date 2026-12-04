@@ -392,6 +392,7 @@ spoken_for("the-rate-machine-keeps-its-invariants", "rate::tests::every_order_of
 -- The connector's token and watch kernels (CONNECTOR.md §3 and §4; D m/65191, m/65260).
 spoken_for("one-mint-in-flight", "token::tests::a_rejection_mid_refresh_never_starts_a_second_mint")
 spoken_for("one-mint-in-flight (every order)", "token::tests::every_order_of_events_keeps_the_invariants_and_one_mint_in_flight")
+spoken_for("one-mint-in-flight (a late answer from a mint given up on)", "token::tests::a_late_answer_from_a_mint_given_up_on_is_never_read_as_the_newer_ones")
 spoken_for("a-reanswered-token-never-loops", "token::tests::a_policy_at_the_reanswer_floor_is_refused")
 spoken_for("a-reanswered-token-never-loops (a short answer)", "token::tests::a_short_answer_is_held_and_minted_again_on_backoff_never_at_once")
 spoken_for("a-refused-mint-is-never-retried-blind", "token::tests::a_refused_mint_is_said_and_never_retried_until_cleared")

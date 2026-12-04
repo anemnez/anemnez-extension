@@ -172,7 +172,7 @@ async fn run(mut machine: Token, minter: Arc<dyn Minter>, clock: Clock, mut rx: 
         let now = clock.now_host();
         for action in machine.step(now, draws.next(), event) {
             match action {
-                Action::Mint { bound } => {
+                Action::Mint { bound, attempt } => {
                     let minter = Arc::clone(&minter);
                     let clock = clock.clone();
                     let done = done_tx.clone();
@@ -181,11 +181,14 @@ async fn run(mut machine: Token, minter: Arc<dyn Minter>, clock: Clock, mut rx: 
                         let at = clock.now_host();
                         let said = match answer {
                             Ok(MintAnswer::Minted { secret, expires_in }) => {
-                                (Event::Minted { expires: expires_in.map(|life| at.plus(life)) }, Some(secret))
+                                (Event::Minted { attempt, expires: expires_in.map(|life| at.plus(life)) }, Some(secret))
                             }
-                            Ok(MintAnswer::Failed { why, failure }) => (Event::MintFailed { why, failure }, None),
+                            Ok(MintAnswer::Failed { why, failure }) => {
+                                (Event::MintFailed { attempt, why, failure }, None)
+                            }
                             Err(_) => (
                                 Event::MintFailed {
+                                    attempt,
                                     why: format!("the mint passed its bound of {bound:?}"),
                                     failure: MintFailure::Transient,
                                 },
