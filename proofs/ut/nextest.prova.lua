@@ -437,3 +437,6 @@ spoken_for("decide-never-allows-a-claimed-work-write (every combination)", "deci
 spoken_for("a-refusal-names-every-unmet-precondition", "decide::tests::a_request_with_three_faults_names_all_three")
 spoken_for("no-lane-words-leave-without-the-bindings-list", "decide::tests::a_text_field_the_binding_doesnt_list_never_leaves")
 spoken_for("decide-never-allows-a-claimed-work-write (an unchecked title is refused)", "decide::tests::a_title_the_host_never_checked_is_refused")
+
+-- The forge-neutral contract (FORGE.md): forge.v1 passes extension.v1's descriptor check.
+spoken_for("every-forge-method-passes-the-descriptor-check", "tests::every_forge_method_passes_the_extension_contracts_descriptor_check")

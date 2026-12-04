@@ -160,6 +160,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "anemnez-forge"
+version = "0.10.120"
+dependencies = [
+ "anemnez-extension",
+ "tempfile",
+]
+
+[[package]]
 name = "anemnez-layout"
 version = "0.1.162+434ecd98610f"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
