@@ -552,7 +552,7 @@ fn the_kernel_reads_an_orient_and_guidance_as_the_proto_writes_them() {
     let set = ld(1, &file);
     let methods = anemnez_extension::descriptor::check_descriptor(&set).expect("admitted");
     assert!(methods[0].options.orient, "orient, as the proto wrote it");
-    let read = anemnez_extension::descriptor::service_of(&set).expect("its service");
+    let read = anemnez_extension::descriptor::own_of(&set).map(|s| s.options).expect("its service");
     assert_eq!((read.guidance.as_str(), read.summary()), (guidance, "H keeps the probe."));
 }
 

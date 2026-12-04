@@ -71,7 +71,8 @@ pub async fn static_half(channel: Channel, clock: &Clock) -> Result<StaticHalf, 
         .map_err(|status| format!("Describe refused: {}", status.message()))?
         .into_inner();
     let fds = &reply.file_descriptor_set;
-    let service = anemnez_extension::descriptor::service_of(fds)
+    let service = anemnez_extension::descriptor::own_of(fds)
+        .map(|s| s.options)
         .map_err(|refusal| format!("its descriptor declares no service: {refusal}"))?;
     let instructions = anemnez_extension::mcp::instructions(&service).unwrap_or_default().to_owned();
     // Flattened as Agora flattens it, with the registry the reply served (CONTRACT.md §7).

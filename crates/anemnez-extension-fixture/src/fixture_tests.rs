@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use anemnez_clock::ManualClock;
-use anemnez_extension::descriptor::{check_descriptor, service_of};
+use anemnez_extension::descriptor::{check_descriptor, own_of};
 use anemnez_extension::options::{ResultShape, Route};
 use anemnez_extension::principal::Token;
 
@@ -13,7 +13,7 @@ use crate::{DIGEST_KEY, Variant, pb, serve};
 /// hand-built bytes (`descriptor::service_of`).
 #[test]
 fn the_fixture_declares_its_service() {
-    let service = service_of(Variant::Good.file_descriptor_set()).expect("declared");
+    let service = own_of(Variant::Good.file_descriptor_set()).map(|s| s.options).expect("declared");
     assert_eq!((service.contract.as_str(), service.version.as_str()), ("fixture", "1.0.0"));
     assert_eq!(service.cursor_scope, anemnez_extension::options::CursorScope::Instance);
     assert_eq!(service.events_kept, 64);
@@ -24,7 +24,7 @@ fn the_fixture_declares_its_service() {
 #[test]
 fn the_fixture_carries_guidance_a_host_says_as_its_instructions() {
     use anemnez_extension::options::{GUIDANCE_MAX_CHARS, GUIDANCE_SUMMARY_MAX_CHARS};
-    let service = service_of(Variant::Good.file_descriptor_set()).expect("declared");
+    let service = own_of(Variant::Good.file_descriptor_set()).map(|s| s.options).expect("declared");
     assert_eq!(service.summary(), "The fixture product: one of each method shape the contract describes.");
     assert!(service.summary().chars().count() <= GUIDANCE_SUMMARY_MAX_CHARS);
     assert!(service.guidance.chars().count() <= GUIDANCE_MAX_CHARS);
@@ -37,7 +37,7 @@ fn the_fixture_carries_guidance_a_host_says_as_its_instructions() {
 #[test]
 fn the_good_fixtures_orient_is_admitted_and_alone_marked() {
     let methods = check_descriptor(Variant::Good.file_descriptor_set()).expect("admitted");
-    let service = service_of(Variant::Good.file_descriptor_set()).expect("declared");
+    let service = own_of(Variant::Good.file_descriptor_set()).map(|s| s.options).expect("declared");
     let tools = anemnez_extension::mcp::flatten(&service, &methods).expect("flattened");
     let marked: Vec<String> = tools
         .iter()
@@ -102,8 +102,8 @@ fn each_variant_is_refused_where_its_rule_lives() {
 fn the_fixture_flattens_and_its_colliding_names_do_not() {
     use anemnez_extension::mcp::{FlattenRefusal, flatten};
     let fds = Variant::Good.file_descriptor_set();
-    let good =
-        flatten(&service_of(fds).expect("declared"), &check_descriptor(fds).expect("admitted")).expect("flattens");
+    let good = flatten(&own_of(fds).map(|s| s.options).expect("declared"), &check_descriptor(fds).expect("admitted"))
+        .expect("flattens");
     let names: Vec<&str> = good.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(names, ["items", "recent", "get", "hold", "run", "wait", "snapshot", "orient", "events", "log_read"]);
     let long: Vec<&str> = good.iter().filter(|t| t.long).map(|t| t.name.as_str()).collect();
@@ -111,7 +111,7 @@ fn the_fixture_flattens_and_its_colliding_names_do_not() {
     let fds = Variant::CollidingNames.file_descriptor_set();
     let colliding = check_descriptor(fds).expect("admitted");
     assert_eq!(
-        flatten(&service_of(fds).expect("declared"), &colliding).expect_err("refused"),
+        flatten(&own_of(fds).map(|s| s.options).expect("declared"), &colliding).expect_err("refused"),
         [FlattenRefusal::NameCollision(
             "get_url".into(),
             "/anemnez.fixture.collidingnames.v1.Fixture/GetURL".into(),
