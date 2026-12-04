@@ -32,6 +32,10 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 rustls-native-certs = "0.8"
 tokio = { version = "1", features = ["net", "rt", "io-util", "sync", "macros"] }
 url = "2"
+# The stream face's framing (CONNECTOR.md §5a): the WebSocket handshake and frames only, over this crate's own dialled
+# TLS stream, so it dials nothing and brings no TLS or roots of its own.
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # Every bound on the injected clock (rule 3), never tokio's time.
 anemnez-clock = { workspace = true }
 
@@ -40,6 +44,7 @@ anemnez-clock = { workspace = true, features = ["testing"] }
 anemnez-sim = { workspace = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
 rcgen = "0.13"
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 
 [lints.clippy]
 wildcard_enum_match_arm = "deny"

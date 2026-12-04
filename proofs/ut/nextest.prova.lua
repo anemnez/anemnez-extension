@@ -452,3 +452,5 @@ spoken_for("the-inbox-is-the-dedupe", "stream::tests::the_inbox_is_the_dedupe_an
 spoken_for("the-inbox-is-the-dedupe", "stream::tests::the_seen_cache_holds_only_the_newest_keys")
 spoken_for("an-ack-goes-on-its-socket", "stream::tests::an_ack_goes_on_its_socket_or_nowhere")
 spoken_for("every-envelope-acked-once-after-it-is-kept", "stream::tests::an_append_unanswered_past_its_bound_is_dropped_said_once_and_never_acked")
+spoken_for("a-stream-opens-only-to-a-listed-host", "stream::tests::a_stream_off_the_list_or_not_wss_is_refused_before_any_dial")
+spoken_for("a-stream-opens-only-to-a-listed-host", "stream::tests::a_redirect_to_the_upgrade_is_refused_never_followed")

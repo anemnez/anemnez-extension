@@ -41,7 +41,10 @@ use url::{Host, Url};
 pub use anemnez_extension::egress::Egress;
 
 pub mod bindings;
+pub mod stream;
 pub mod token;
+
+pub use stream::{Frame, Opening, Stream, StreamRequest};
 
 /// A byte stream to a host: TCP in production, SimNet in the proofs.
 pub trait Io: AsyncRead + AsyncWrite + Send + Unpin + 'static {}
@@ -91,6 +94,10 @@ pub enum Refused {
     NotHttps {
         url: String,
     },
+    /// A stream's URL that isn't `wss` (CONNECTOR.md §5a).
+    NotWss {
+        url: String,
+    },
     IpLiteral {
         host: String,
     },
@@ -116,6 +123,7 @@ impl Refused {
         match self {
             Refused::Malformed { url } => format!("{url:?} doesn't parse as a URL: build it from the binding's base"),
             Refused::NotHttps { .. } => "use an https URL".into(),
+            Refused::NotWss { .. } => "open a stream on a wss URL".into(),
             Refused::IpLiteral { .. } => "name the host; an IP literal is never listed".into(),
             Refused::Userinfo => "send credentials in a header, never in the URL".into(),
             Refused::NotListed { host, port } => {
@@ -232,7 +240,7 @@ impl Client {
             Ok(url) => url,
             Err(_) => return Outcome::Refused(Refused::Malformed { url: request.url }),
         };
-        if let Err(refused) = admit(&self.list, &url) {
+        if let Err(refused) = admit(&self.list, &url, "https") {
             return Outcome::Refused(refused);
         }
         let written = Arc::new(AtomicBool::new(false));
@@ -270,7 +278,7 @@ impl Client {
                     });
                 }
             };
-            if admit(&self.list, &next).is_err() {
+            if admit(&self.list, &next, "https").is_err() {
                 return Outcome::Refused(Refused::RedirectOffList { to: next.as_str().to_owned() });
             }
             // 301, 302 and 303 turn a write into a GET without a body, as every client does; 307 and 308 keep both.
@@ -405,10 +413,15 @@ fn path_and_query(url: &Url) -> String {
     }
 }
 
-/// Whether `url` may be dialled: https, a name (never an IP literal), on the list, no userinfo.
-fn admit(list: &[Egress], url: &Url) -> Result<(), Refused> {
-    if url.scheme() != "https" {
-        return Err(Refused::NotHttps { url: url.as_str().to_owned() });
+/// Whether `url` may be dialled: `scheme` (https for a request, wss for a stream), a name (never an IP literal), on
+/// the list, no userinfo.
+fn admit(list: &[Egress], url: &Url, scheme: &str) -> Result<(), Refused> {
+    if url.scheme() != scheme {
+        return Err(if scheme == "wss" {
+            Refused::NotWss { url: url.as_str().to_owned() }
+        } else {
+            Refused::NotHttps { url: url.as_str().to_owned() }
+        });
     }
     if !url.username().is_empty() || url.password().is_some() {
         return Err(Refused::Userinfo);

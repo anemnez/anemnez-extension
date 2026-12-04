@@ -333,13 +333,20 @@ the framing crate dials nothing.
   other host is refused by name with the fix (list it, a manifest change for review). The handshake follows no
   redirect: a 3xx is refused.
 - **Bounded opening:** the dial, TLS and the handshake answer within the caller's bound on the injected clock, or the
-  open is `NotOpened { why }` (never written) or `Unclear { why }` (the upgrade went out, no answer).
+  open is `NotOpened { why }` (never written, or answered with a status other than 101 or a redirect) or
+  `Unclear { why }` (the upgrade went out, no answer).
 - **What it carries:** text frames in and out, each at most `max_frame` bytes (past it, the stream is closed and said:
   `TooLarge`); pings answered by the face itself, and every frame or ping in counted as progress; a close from either
   side said as `Closed { why }`. The face holds no bound of its own past opening: the machine's silence bound ends a
   quiet stream (rule 4, a stream bounded by progress), and dropping the stream closes it.
 - **Credentials stay with their origin:** the handshake carries only the headers the caller marks, to that host only;
   a Socket Mode URL carries its own single-use ticket and needs none.
+  The upgrade's own headers (Host, Connection, Upgrade, Sec-WebSocket-*) and any body framing are the face's and
+  never the caller's.
+
+**In code** (`Client::stream` → `Opening`, then `Stream::next` → `Frame` and `Stream::send`): the framing is
+`tokio-tungstenite` with its default features off (no dial, no TLS of its own), its frame and message caps both
+`max_frame`; a stream that is over (`TooLarge` or `Closed`) says so again on every read and refuses every send.
 
 <!-- claim: one-stream-open-and-bounded-by-progress -->
 <!-- claim: every-envelope-acked-once-after-it-is-kept -->
