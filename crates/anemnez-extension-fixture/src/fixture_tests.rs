@@ -76,7 +76,9 @@ fn the_good_fixture_offers_every_method_shape() {
 }
 
 /// Each refusing variant is refused by the contract's check where the rule is the contract's, and
-/// admitted by it where the rule is the bridge's own (version range, names), for the bridge to refuse.
+/// admitted by it where the rule is the bridge's own (version range, reserved names), for the bridge to refuse. Two
+/// methods taking one tool name are the contract's since several contracts (flattened-name-twice, D's must
+/// a-flattened-name-is-checked): refused at build, never left for a bridge.
 #[test]
 fn each_variant_is_refused_where_its_rule_lives() {
     let names = |v: Variant| match check_descriptor(v.file_descriptor_set()) {
@@ -85,22 +87,20 @@ fn each_variant_is_refused_where_its_rule_lives() {
     };
     assert_eq!(names(Variant::Unbounded), ["unbounded-collection"]);
     assert_eq!(names(Variant::PersonActAllow), ["person-act-allowed"]);
-    for bridges in [Variant::WrongMajor, Variant::CollidingNames, Variant::ReservedName] {
+    assert_eq!(names(Variant::CollidingNames), ["flattened-name-twice"]);
+    for bridges in [Variant::WrongMajor, Variant::ReservedName] {
         assert!(names(bridges).is_empty(), "{bridges:?} is the bridge's to refuse");
     }
     assert_eq!((Variant::WrongMajor.contract(), Variant::WrongMajor.version()), ("fixture", "2.0.0"));
     assert_eq!(Variant::ReservedName.contract(), "string");
-    let colliding = check_descriptor(Variant::CollidingNames.file_descriptor_set()).expect("admitted");
-    let methods: Vec<_> = colliding.iter().map(|m| m.path.rsplit('/').next().unwrap_or_default()).collect();
-    assert_eq!(methods, ["GetURL", "GetUrl"]);
 }
 
 /// CONTRACT.md one-mapping-flattens-a-descriptor and a-flattened-name-is-one-tool, on descriptors
 /// protoc wrote: the good fixture's agent methods are its tools (never `Ping`, which has no anemnez
-/// options), with events and the log last; `CollidingNames`, admitted by the contract's check, has no face.
+/// options), with events and the log last; `CollidingNames` has no face, refused at build naming both methods.
 #[test]
 fn the_fixture_flattens_and_its_colliding_names_do_not() {
-    use anemnez_extension::mcp::{FlattenRefusal, flatten};
+    use anemnez_extension::mcp::flatten;
     let fds = Variant::Good.file_descriptor_set();
     let good = flatten(&own_of(fds).map(|s| s.options).expect("declared"), &check_descriptor(fds).expect("admitted"))
         .expect("flattens");
@@ -109,10 +109,9 @@ fn the_fixture_flattens_and_its_colliding_names_do_not() {
     let long: Vec<&str> = good.iter().filter(|t| t.long).map(|t| t.name.as_str()).collect();
     assert_eq!(long, ["hold", "run"], "blocks and runs_to_completion are long; Wait owns its budget");
     let fds = Variant::CollidingNames.file_descriptor_set();
-    let colliding = check_descriptor(fds).expect("admitted");
     assert_eq!(
-        flatten(&own_of(fds).map(|s| s.options).expect("declared"), &colliding).expect_err("refused"),
-        [FlattenRefusal::NameCollision(
+        check_descriptor(fds).expect_err("refused"),
+        [anemnez_extension::descriptor::DescriptorRefusal::FlattenedNameTwice(
             "get_url".into(),
             "/anemnez.fixture.collidingnames.v1.Fixture/GetURL".into(),
             "/anemnez.fixture.collidingnames.v1.Fixture/GetUrl".into(),

@@ -156,6 +156,35 @@ pub fn op_name(path: &str) -> String {
     out
 }
 
+/// A method's tool name among `served`, the services its product's descriptor declares (CONTRACT.md
+/// `#one-describe-serves-several-contracts`): a method of a shared contract is `<contract>_<op>`
+/// (`forge_repos`), so a caller sees which contract it calls; any other is its [`op_name`]. The one naming that
+/// [`flatten_served`] lists and `check_descriptor` refuses twice by (`flattened-name-twice`).
+#[must_use]
+pub fn tool_name(path: &str, served: &[crate::descriptor::Served]) -> String {
+    let service = path.trim_start_matches('/').split('/').next().unwrap_or_default();
+    match served.iter().find(|s| s.options.shared && s.service == service) {
+        Some(shared) => format!("{}_{}", shared.options.contract, op_name(path)),
+        None => op_name(path),
+    }
+}
+
+/// Every agent method as a tool among the product's `served` services, each named by [`tool_name`], with the events
+/// and log tools when its own service keeps events or a registry is declared: [`flatten_with`] for a product serving
+/// several contracts.
+///
+/// # Errors
+/// Every refusal, in the methods' order; `own-missing` (as a name collision would be, never silently) is
+/// [`crate::descriptor::own_of`]'s to say, so `served` without an own service flattens with no events tool.
+pub fn flatten_served(
+    served: &[crate::descriptor::Served],
+    methods: &[Method],
+    registry: &crate::describe::Registry,
+) -> Result<Vec<Tool>, Vec<FlattenRefusal>> {
+    let events = served.iter().find(|s| !s.options.shared).is_some_and(|own| own.options.events_kept > 0);
+    flatten_named(methods, events, registry, |path| tool_name(path, served))
+}
+
 /// Every agent method as a tool, then the events tool when the service keeps events
 /// (`events_kept` > 0); or every refusal, in the methods' order.
 pub fn flatten(service: &ServiceOptions, methods: &[Method]) -> Result<Vec<Tool>, Vec<FlattenRefusal>> {
@@ -170,6 +199,15 @@ pub fn flatten_with(
     methods: &[Method],
     registry: &crate::describe::Registry,
 ) -> Result<Vec<Tool>, Vec<FlattenRefusal>> {
+    flatten_named(methods, service.events_kept > 0, registry, op_name)
+}
+
+fn flatten_named(
+    methods: &[Method],
+    keeps_events: bool,
+    registry: &crate::describe::Registry,
+    named: impl Fn(&str) -> String,
+) -> Result<Vec<Tool>, Vec<FlattenRefusal>> {
     let mut tools: Vec<Tool> = Vec::new();
     let mut refusals = Vec::new();
     for method in methods {
@@ -177,7 +215,7 @@ pub fn flatten_with(
         if exposed.face != Face::Agent {
             continue;
         }
-        let name = op_name(&method.path);
+        let name = named(&method.path);
         if name == EVENTS_TOOL || name == LOG_TOOL {
             refusals.push(FlattenRefusal::ReservedName(method.path.clone(), name));
             continue;
@@ -204,7 +242,7 @@ pub fn flatten_with(
     if !refusals.is_empty() {
         return Err(refusals);
     }
-    if service.events_kept > 0 || matches!(registry, crate::describe::Registry::Declared(_)) {
+    if keeps_events || matches!(registry, crate::describe::Registry::Declared(_)) {
         tools.push(events_tool());
         tools.push(log_tool());
     }

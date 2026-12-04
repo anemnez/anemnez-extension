@@ -187,6 +187,9 @@ pub enum DescriptorRefusal {
     OwnMissing,
     /// Two services are the product's own, not `shared` (both named): a product has one namespace.
     OwnTwice(String, String),
+    /// Two agent methods take one tool name (the name, and both paths): a shared contract's `<contract>_<op>` meets
+    /// an own op of the same name, or two ops snake to one (`flattened-name-twice`), so one would shadow the other.
+    FlattenedNameTwice(String, String, String),
     /// A `shared` service states an option only the product's own carries (the service, and the option):
     /// `guidance`, `cursor_scope`, `parts_depth` or `events_kept` are the product's, never a shared contract's.
     SharedCarriesOwnOption(String, &'static str),
@@ -278,6 +281,7 @@ impl DescriptorRefusal {
             Self::OwnMissing => "own-missing",
             Self::OwnTwice(..) => "own-twice",
             Self::SharedCarriesOwnOption(..) => "shared-carries-own-option",
+            Self::FlattenedNameTwice(..) => "flattened-name-twice",
             Self::ServiceOptionsMalformed(_) => "service-options-malformed",
             Self::ContractMissing(_) => "contract-missing",
             Self::VersionMissing(_) => "version-missing",
@@ -319,6 +323,10 @@ impl DescriptorRefusal {
             Self::ContractTwice(contract, first, second) => {
                 format!("contract-twice: {first} and {second} both serve {contract:?}")
             }
+            Self::FlattenedNameTwice(name, first, second) => format!(
+                "{first} and {second}: flattened-name-twice: both are the tool {name}; rename one so no tool shadows \
+                 another"
+            ),
             Self::SharedCarriesOwnOption(service, option) => format!(
                 "{service}: shared-carries-own-option: a shared contract states {option}, which is the product's own; \
                  state it on the product's own service"
@@ -370,6 +378,7 @@ impl std::fmt::Display for DescriptorRefusal {
             | Self::ServiceOptionsMissing
             | Self::OwnMissing
             | Self::ContractTwice(..)
+            | Self::FlattenedNameTwice(..)
             | Self::SharedCarriesOwnOption(..) => f.write_str(self.name()),
             Self::MediaUnknown(path, media) => {
                 write!(f, "{path}: media-unknown: {media:?} is not one of image/png, image/jpeg")
@@ -569,7 +578,27 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
         }
     }
     refused.extend(several_contracts_refused(file_descriptor_set));
+    refused.extend(flattened_twice(file_descriptor_set, &methods));
     if refused.is_empty() { Ok(methods) } else { Err(refused) }
+}
+
+/// D's must [a-flattened-name-is-checked]: no two agent methods take one tool name, named by the one
+/// [`crate::mcp::tool_name`] a bridge flattens by, so a build refuses what would shadow a tool, never a bridge.
+fn flattened_twice(file_descriptor_set: &[u8], methods: &[Method]) -> Vec<DescriptorRefusal> {
+    let served = services_of(file_descriptor_set).unwrap_or_default();
+    let mut named: Vec<(String, &str)> = Vec::new();
+    let mut refused = Vec::new();
+    for method in methods.iter().filter(|m| crate::exposure::exposure(&m.options).face == crate::exposure::Face::Agent)
+    {
+        let name = crate::mcp::tool_name(&method.path, &served);
+        match named.iter().find(|(n, _)| *n == name) {
+            Some((_, first)) => {
+                refused.push(DescriptorRefusal::FlattenedNameTwice(name, (*first).to_owned(), method.path.clone()));
+            }
+            None => named.push((name, &method.path)),
+        }
+    }
+    refused
 }
 
 /// A product's several contracts, checked at build too, so a build refuses what a bridge would (CONTRACT.md
