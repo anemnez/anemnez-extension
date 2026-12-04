@@ -53,6 +53,7 @@ pub struct StreamRequest {
 
 /// What opening did.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Opening {
     Open(Stream),
     /// Refused before any byte: a URL off the list, not `wss`, an IP literal; or a 3xx to the upgrade.
@@ -71,6 +72,7 @@ pub enum Opening {
 
 /// One thing the stream said.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Frame {
     Text(String),
     /// A ping or pong: the stream is alive (a ping was answered by the face).
