@@ -171,9 +171,9 @@ dependencies = [
 
 [[package]]
 name = "anemnez-layout"
-version = "0.1.162+434ecd98610f"
+version = "0.1.163+707ee91465a6"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "0609664d46d848fc83a9742e448f1f0c8467a281fe6d017e0f8ae1292e9a6a42"
+checksum = "7a8f82932ec1121894a86917099027da4fc6154d20a1188e279d2efd91383749"
 dependencies = [
  "anemnez-sim-io",
 ]
@@ -557,7 +557,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -798,15 +798,15 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
 name = "hydramq-cursor"
-version = "0.5.214+0b4a6ce62a80"
+version = "0.5.258+09406541c28a"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "abd2754af607a2508b36245a94159e30f0d0992ebbaebacb19ad3baa620b7fb6"
+checksum = "49e74f6c2203d51dce17eb9781648512b283381b76a2907bd333b929d64bcdd0"
 
 [[package]]
 name = "hydramq-cursors"
-version = "0.5.214+0b4a6ce62a80"
+version = "0.5.258+09406541c28a"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "ebe4bbfc0e12905f6f5c07bb612fa3d9793b61c604c8d653a123ab446d9a3481"
+checksum = "94297fe39419a45e1d22f590d625469d1e31acbab353d909a6826a15e0557209"
 dependencies = [
  "hydramq-cursor",
  "hydramq-log",
@@ -815,9 +815,9 @@ dependencies = [
 
 [[package]]
 name = "hydramq-events"
-version = "0.5.214+0b4a6ce62a80"
+version = "0.5.258+09406541c28a"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "5280250dc4128a5f3d29dbd63301c170e3e2e1a6e17f3664983dc1ffe2b31b02"
+checksum = "94bf2df77cc96e569c69015306c28e6b1ac32fa90523cf2156933c595ae529ea"
 dependencies = [
  "anemnez-clock",
  "hydramq-cursor",
@@ -825,13 +825,14 @@ dependencies = [
  "hydramq-log",
  "hydramq-message",
  "hydramq-topics",
+ "tracing",
 ]
 
 [[package]]
 name = "hydramq-log"
-version = "0.5.214+0b4a6ce62a80"
+version = "0.5.258+09406541c28a"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "ede276f5125997d157c489e4610277c49e3894b2158a2b6f5f2c7f29be4d6684"
+checksum = "2dbf91da6e5e33222485c855e0a2e3c7a8269e539dd36fefc7708d0a3f2cd311"
 dependencies = [
  "anemnez-clock",
  "anemnez-layout",
@@ -845,21 +846,21 @@ dependencies = [
 
 [[package]]
 name = "hydramq-log-kernel"
-version = "0.5.214+0b4a6ce62a80"
+version = "0.5.258+09406541c28a"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "ba89bc53c575d7e1c92d71110c22ab353e37d550421c96bdbc4e140c085ca6f5"
+checksum = "b82341aed30a993ba5abe03f43a182ae51e3bad314fbd463297c47f38162571c"
 
 [[package]]
 name = "hydramq-message"
-version = "0.5.214+0b4a6ce62a80"
+version = "0.5.258+09406541c28a"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "59466d1c9adabbe2727c5762660fb5aa1fbc231affc5e72cbf0bea65f88d1079"
+checksum = "9d1d0e7b3c454f90746a4e8997f3937016edaf1526aeb1d971a26f69a07cd540"
 
 [[package]]
 name = "hydramq-queue"
-version = "0.5.214+0b4a6ce62a80"
+version = "0.5.258+09406541c28a"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "9c9ec430a2b31626f304b142c096bb0be2d2247dcde1042acd9e9ff5501d70ae"
+checksum = "9ee51b25beaefde8484c82025dad8e64c08ad071a772d242fee26bd1378deca3"
 dependencies = [
  "anemnez-clock",
  "hydramq-cursor",
@@ -867,9 +868,9 @@ dependencies = [
 
 [[package]]
 name = "hydramq-topics"
-version = "0.5.214+0b4a6ce62a80"
+version = "0.5.258+09406541c28a"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "06103c989a01ecd2d9a660db090c5b72701abad474a5bc21bcf4b72790a7615c"
+checksum = "a05ed62e2bb6a24a29137d01053d9eb4da5f4eb04a6c45e0d4ff011ffb93a849"
 dependencies = [
  "anemnez-clock",
  "anemnez-layout",
@@ -1527,7 +1528,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1847,7 +1848,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
