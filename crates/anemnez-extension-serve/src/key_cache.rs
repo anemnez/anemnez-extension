@@ -29,6 +29,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use anemnez_clock::Host;
+use anemnez_extension::flight::{self, Flights};
 use anemnez_extension::principal::{KEYS_WITHIN_MS, KeyRecord, Lookup, Refusal};
 
 /// How long a held record is used before it is read again: the worst-case latency of a revoke (PRINCIPAL_TOKEN §4).
@@ -50,9 +51,9 @@ pub const UNANSWERED_FOR: Duration = Duration::from_secs(1);
 /// Backoffs kept, in a pool of their own: evicting one only lets the next read happen sooner.
 pub const UNANSWERED_AT_MOST: usize = 256;
 
-/// A flight's id: [`KeyCache::fetched`] names it, so an answer for a flight that is gone is dropped.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Flight(u64);
+/// A flight's id: [`KeyCache::fetched`] names it, so an answer for a flight that is gone is dropped. The flights are
+/// the shared one-flight kernel's (SHARED.md row 72), never a copy.
+pub use anemnez_extension::flight::FlightId as Flight;
 
 /// What a lookup is to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,18 +83,9 @@ enum Known {
     Refused { why: Refusal, read_at: Host },
 }
 
-#[derive(Clone, Copy, Debug)]
-struct InFlight {
-    flight: Flight,
-    /// When it was asked: an answer's age runs from here, so a slow answer never stretches KEY_AGE (B m/17752).
-    asked: Host,
-    by: Host,
-}
-
 #[derive(Debug, Default)]
 struct Entry {
     known: Option<Known>,
-    flight: Option<InFlight>,
     /// When this issuer was last read, for the key-id bypass.
     last_read: Option<Host>,
     /// Until when its next read is held off, after a read that ended Unclear.
@@ -105,47 +97,62 @@ struct Entry {
 }
 
 /// The cache: see the module's docs.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct KeyCache {
     entries: HashMap<String, Entry>,
     /// Each pool's order, least recently used first: `used` to issuer.
     held: BTreeMap<u64, String>,
     refused: BTreeMap<u64, String>,
     unanswered: BTreeMap<u64, String>,
-    flights: usize,
-    next_flight: u64,
+    /// The flights in the air, by issuer; each asked-at is when its answer's age runs from, so a slow answer never
+    /// stretches KEY_AGE (B m/17752).
+    flights: Flights<String, Host>,
     tick: u64,
+}
+
+impl Default for KeyCache {
+    fn default() -> KeyCache {
+        KeyCache::new()
+    }
 }
 
 impl KeyCache {
     #[must_use]
     pub fn new() -> KeyCache {
-        KeyCache::default()
+        KeyCache {
+            entries: HashMap::new(),
+            held: BTreeMap::new(),
+            refused: BTreeMap::new(),
+            unanswered: BTreeMap::new(),
+            flights: Flights::new(FLIGHTS_AT_MOST),
+            tick: 0,
+        }
     }
 
     /// What a token from `issuer` naming `key_id` is to do, at `now`.
     pub fn lookup(&mut self, issuer: &str, key_id: &str, now: Host) -> Step {
         self.expire(now);
+        let in_flight = self.flights.live(&issuer.to_owned()).map(|(flight, _)| flight);
         let entry = self.entries.entry(issuer.to_owned()).or_default();
         let fresh = match &entry.known {
             Some(Known::Held { record, read_at }) if now < *read_at + KEY_AGE => Some(Ok(record.clone())),
             Some(Known::Refused { why, read_at }) if now < *read_at + REFUSED_AGE => Some(Err(why.clone())),
             _ => None,
         };
-        let step = match (fresh, entry.flight) {
+        let step = match (fresh, in_flight) {
             (Some(Ok(record)), flight) => {
                 let has = record.keys.iter().any(|k| k.key_id == key_id);
                 let may_refetch = entry.last_read.is_none_or(|last| now >= last + REFETCH_EVERY);
                 match flight {
                     _ if has => Step::Use(record),
-                    Some(f) => Step::Join(f.flight),
+                    Some(f) => Step::Join(f),
                     None if may_refetch => return self.start(issuer, now),
                     // A key id the record lacks, read again too lately: the check refuses it by the record.
                     None => Step::Use(record),
                 }
             }
             (Some(Err(why)), _) => Step::Refuse(why),
-            (None, Some(f)) => Step::Join(f.flight),
+            (None, Some(f)) => Step::Join(f),
             // Backed off after an Unclear read: Unclear at once, never a stale record (D m/17498).
             (None, None) if entry.backoff.is_some_and(|until| now < until) => {
                 return Step::Refuse(Refusal::LookupUnanswered(Lookup::Keys));
@@ -163,12 +170,10 @@ impl KeyCache {
     /// The answer to `flight`'s read of `issuer`, at `now`.
     pub fn fetched(&mut self, issuer: &str, flight: Flight, answer: Result<KeyRecord, Refusal>, now: Host) -> Settled {
         self.expire(now);
-        let Some(entry) = self.entries.get_mut(issuer) else { return Settled::Dropped };
-        let Some(asked) = entry.flight.filter(|f| f.flight == flight).map(|f| f.asked) else {
+        if !self.entries.contains_key(issuer) {
             return Settled::Dropped;
-        };
-        entry.flight = None;
-        self.flights = self.flights.saturating_sub(1);
+        }
+        let Some(asked) = self.flights.settle(&issuer.to_owned(), flight) else { return Settled::Dropped };
         match &answer {
             Ok(record) => {
                 self.unback(issuer);
@@ -187,16 +192,8 @@ impl KeyCache {
 
     /// Clear every flight past its deadline at `now`: each one's waiters are Unclear. Answers for them are dropped.
     pub fn expire(&mut self, now: Host) -> Vec<(String, Flight)> {
-        let gone: Vec<(String, Flight)> = self
-            .entries
-            .iter()
-            .filter_map(|(issuer, e)| e.flight.filter(|f| now >= f.by).map(|f| (issuer.clone(), f.flight)))
-            .collect();
+        let gone = self.flights.expire(now);
         for (issuer, _) in &gone {
-            if let Some(entry) = self.entries.get_mut(issuer) {
-                entry.flight = None;
-                self.flights = self.flights.saturating_sub(1);
-            }
             // A flight past its deadline is an Unclear read.
             self.back_off(issuer, now);
         }
@@ -206,13 +203,13 @@ impl KeyCache {
     /// The next flight deadline, for the host's timer.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Host> {
-        self.entries.values().filter_map(|e| e.flight.map(|f| f.by)).min()
+        self.flights.next_deadline()
     }
 
     /// How many records are held, refusals kept, and flights in the air.
     #[must_use]
     pub fn counts(&self) -> (usize, usize, usize) {
-        (self.held.len(), self.refused.len(), self.flights)
+        (self.held.len(), self.refused.len(), self.flights.len())
     }
 
     /// How many issuers are backed off: a lapsed backoff counts until a lookup meets it or it is evicted.
@@ -250,16 +247,16 @@ impl KeyCache {
     }
 
     fn start(&mut self, issuer: &str, now: Host) -> Step {
-        if self.flights >= FLIGHTS_AT_MOST {
-            self.forget_if_bare(issuer);
-            return Step::Refuse(Refusal::LookupUnanswered(Lookup::Keys));
-        }
-        self.next_flight += 1;
-        let flight = Flight(self.next_flight);
+        let flight = match self.flights.lookup(&issuer.to_owned(), now, now + FETCH_WITHIN) {
+            flight::Step::Fly(flight) => flight,
+            // A join can't come here: a lookup meets the live flight first. Full is Unclear at once, never queued.
+            flight::Step::Join { .. } | flight::Step::Full => {
+                self.forget_if_bare(issuer);
+                return Step::Refuse(Refusal::LookupUnanswered(Lookup::Keys));
+            }
+        };
         let entry = self.entries.entry(issuer.to_owned()).or_default();
-        entry.flight = Some(InFlight { flight, asked: now, by: now + FETCH_WITHIN });
         entry.last_read = Some(now);
-        self.flights += 1;
         Step::Fetch(flight)
     }
 
@@ -315,7 +312,8 @@ impl KeyCache {
 
     /// An entry with nothing known and nothing in flight goes, so lookups alone never grow the map.
     fn forget_if_bare(&mut self, issuer: &str) {
-        if self.entries.get(issuer).is_some_and(|e| e.known.is_none() && e.flight.is_none() && e.backoff.is_none()) {
+        let flying = self.flights.live(&issuer.to_owned()).is_some();
+        if !flying && self.entries.get(issuer).is_some_and(|e| e.known.is_none() && e.backoff.is_none()) {
             self.entries.remove(issuer);
         }
     }
