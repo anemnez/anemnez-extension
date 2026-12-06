@@ -798,15 +798,15 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
 name = "hydramq-cursor"
-version = "0.5.283+adde91a16561"
+version = "0.5.285+f997885c3280"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "fd39cca531e6627e015892cb9de291c8d4323ca082b5497d7c33b916b1bd05e7"
+checksum = "ac9ed004cd695999300fdca238b2dc7ca3b6936cd44662b84720e30d486bf966"
 
 [[package]]
 name = "hydramq-cursors"
-version = "0.5.283+adde91a16561"
+version = "0.5.285+f997885c3280"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "bdff8bb1c842da39ac841f667424817f4fb479d89a191ee997bd1f7778767e8b"
+checksum = "a29d9bd77c449526dce231df96ab2f349e3e7ebb660e56fab4310477b4b6ce1f"
 dependencies = [
  "hydramq-cursor",
  "hydramq-log",
@@ -815,9 +815,9 @@ dependencies = [
 
 [[package]]
 name = "hydramq-events"
-version = "0.5.283+adde91a16561"
+version = "0.5.285+f997885c3280"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "1b083ea08e2a8dc87ea0444d6343036e462d27ab05046abec18bc4064bd40ab5"
+checksum = "fa176a42907b1b6ce41e63f31b974c2cebe7bb19e888b30e899bdf26b05b8fa2"
 dependencies = [
  "anemnez-clock",
  "hydramq-cursor",
@@ -830,9 +830,9 @@ dependencies = [
 
 [[package]]
 name = "hydramq-log"
-version = "0.5.283+adde91a16561"
+version = "0.5.285+f997885c3280"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "5acad8f0039b308e254314fa88ffefbec723bc34cdec3a563726fa53b7e19191"
+checksum = "112729ee2e29c5865449a64c58f857157413cdc7f73cfe58582627cdeb4da61b"
 dependencies = [
  "anemnez-clock",
  "anemnez-layout",
@@ -846,21 +846,21 @@ dependencies = [
 
 [[package]]
 name = "hydramq-log-kernel"
-version = "0.5.283+adde91a16561"
+version = "0.5.285+f997885c3280"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "19afbd467713e1940ed10cfca2fb7f85b5bbab30b10ee63fce3c79f147dd9a6a"
+checksum = "4055fbd91e5c84f076e62f06eae32cb0c6843b8ddd26ba967ffbb8d46d5abccc"
 
 [[package]]
 name = "hydramq-message"
-version = "0.5.283+adde91a16561"
+version = "0.5.285+f997885c3280"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "32f23ec31c191f1ad33e5c20aac67beba67d07189d8cd2a0e65ba99684a38940"
+checksum = "89fccdb1192cb64c35a94560a321e8cf67496a669fd7e9ec8067ba97f27f0a9a"
 
 [[package]]
 name = "hydramq-queue"
-version = "0.5.283+adde91a16561"
+version = "0.5.285+f997885c3280"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "b7feddb6601e6694103280ea96c4908501f7dd83c1c335774d37fe88228307d9"
+checksum = "82f4073b2adb035962ddafc40fe6e797e8ac7de46b41bb821818380301737df7"
 dependencies = [
  "anemnez-clock",
  "hydramq-cursor",
@@ -868,9 +868,9 @@ dependencies = [
 
 [[package]]
 name = "hydramq-topics"
-version = "0.5.283+adde91a16561"
+version = "0.5.285+f997885c3280"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "71e1899123c68d7a9a4513b67bcfb88c5b4d671c98b331629fd17cc6750879f2"
+checksum = "6227960a807912933ed72a96be4d60341816ef22b58873c22360af6c62660099"
 dependencies = [
  "anemnez-clock",
  "anemnez-layout",
