@@ -33,7 +33,7 @@ anemnez-forge = { path = "crates/anemnez-forge", version = "0.12.0", registry-in
 anemnez-clock = { version = "0.1.48", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 anemnez-layout = { version = "0.1.163", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 # The deterministic simulation's runner, dev-only (MACHINES §4; D m/17459): its anemnez-clock is Artichoke's, as ours is.
-anemnez-sim = { version = "0.1.74", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
+anemnez-sim = { version = "0.1.76", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 # The one face for every product's events (fabric EVENTS.md §6a): the client reads it over Events/Call.
 # hydramq's leaves by version from Artichoke's index, as their layout, sim and clock are, so the gate proves the crates a
 # consumer resolves, one copy of each (E m/58653; ergon:M/extension-hydramq-by-version).
