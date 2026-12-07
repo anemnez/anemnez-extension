@@ -56,18 +56,19 @@ pub trait Keys: Send + Sync + 'static {
     }
 }
 
-/// The key lookup before Fabric publishes principals (`fabric.principals`): no issuer has a record, so a token
-/// that is present is refused `unknown-key`, and a call with none is admitted by the rollout rule
-/// ([`Keys::admit_absent`]). One interim for every product, so the day Fabric publishes keys there is one lookup to
-/// swap (rule 2; it was typhond's own until Minion needed it too).
+/// The public tier's keys for an extension alone, with no swarm and so no `fabric.principals` to read: no issuer has
+/// a record, so a token that is present is refused `unknown-key`, and a call with none is admitted
+/// ([`Keys::admit_absent`]). A swarm-placed product never picks it: `anemnez_service::principal_keys::keys` hands it the
+/// swarm-backed keys when a swarm is handed, and this only when none is (D m/77174: a public trait, an internal backend,
+/// and no product naming the backend).
 ///
-/// SUNSET: Owner J; exit: anemnez-swarm-client `principals` released and adopted here. Ends 2026-12-12 (J m/15234;
-/// D m/15228, E m/15226). Renewed 2026-11-29 by its steward (M), on E's ask (ergon:E/extension-principal-sunset-lapsed:
-/// every anemnez-extension train went red at 00:00Z), with J asked for the adoption (m/52225). The blocker is unchanged:
-/// the adoption here is still unbuilt. Renewed 2026-11-22 by its steward (K), the blocker named: `principals` released in
-/// anemnez-swarm-client 0.1.115, and the adoption here (a `Keys` over its `principal_record`, and B's auto rule for
-/// an absent token) is J's, not yet built. Then the rule is B's swarm-wide auto rule (PRINCIPAL_TOKEN §3). Until then a product on
-/// this interim says so in Health ([`UNPUBLISHED`]), and past the date the sunset row in proofs/quality is red by name.
+/// SUNSET: Owner J; exit: every swarm-placed product builds its Verifier's keys with
+/// `anemnez_service::principal_keys::keys` (released, anemnez-service 2b79856f), never `Unpublished` directly: minion,
+/// agora, artichoke and the product archetype construct it themselves today, so on a swarm they still admit every call
+/// with no token. Ends 2026-12-19 (J m/15234; D m/15228, E m/15226; moved by its owner 2026-12-07: the swarm-backed keys
+/// landed before 12-12, and the four products' wiring is asked of their owners). Renewed before by M (2026-11-29) and K
+/// (2026-11-22) while the adoption was unbuilt. Until then a product on this interim says so in Health ([`UNPUBLISHED`]),
+/// and past the date the sunset row in proofs/quality is red by name.
 pub struct Unpublished;
 
 /// What a product on [`Unpublished`] says in Health, so the gap stays visible, not only logged (D).
