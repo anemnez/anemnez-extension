@@ -13,7 +13,7 @@ role = "kernel"
 
 [dependencies]
 # The pure face only (Host, Backoff): no runtime in a kernel.
-anemnez-clock = { version = "0.1.46", default-features = false, registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
+anemnez-clock = { version = "0.1.48", default-features = false, registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 
 [lints.clippy]
 wildcard_enum_match_arm = "deny"
