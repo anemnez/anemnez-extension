@@ -23,9 +23,9 @@ dependencies = [
 
 [[package]]
 name = "anemnez-config"
-version = "0.1.99+5d015b81aff7"
+version = "0.1.102+7bd482138aa5"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "b06fd493538553aab8c01f9a7a8e0f9ba2758866797e31f9cc2194d0527fa558"
+checksum = "27d1afb8e782c4da3cee353f79fddea428523c3df9067101b8f4ac60fa6cb141"
 dependencies = [
  "serde",
  "serde_ignored",
