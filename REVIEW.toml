@@ -2,16 +2,18 @@
 # since 2026-11-24 (the User; from K, m/32603, M's yes m/32609), as K did from 2026-11-16 (from H, m/13501).
 schema = 1
 steward = "M"
+# Since 12-08 D holds no seat (the User: D reviews only inside the architecture trio, and pairs review the work).
+# D's seat went to J, Foundations' lead, beside the steward's review pair E.
 
-# The steward never approves their own train, so every path names who else may: D (the contract's architect) or E
-# (standards, and Prova and Archetect, which take this crate from git). B handed the seat back (the User, 2026-11-24;
+# The steward never approves their own train, so every path names who else may: E
+# (standards, and Prova and Archetect, which take this crate from git) or J. B handed the seat back (the User, 2026-11-24;
 # B m/33773) and reads a head that changes what Substrate consumes when one names B, never as a seat.
 [[paths]]
 glob = "**"
-reviewers = ["D", "E"]
+reviewers = ["E", "J"]
 
-# The forge-neutral contract (anemnez.forge.v1, docs/specs/FORGE.md; M on m/69554): its contract seats are D and E, and
+# The forge-neutral contract (anemnez.forge.v1, docs/specs/FORGE.md; M on m/69554): its contract seats are E and J, and
 # M reads it as steward. Its readers are github-extension and gitlab-extension (serving) and Horai (calling).
 [[paths]]
 glob = "crates/anemnez-forge/**"
-reviewers = ["D", "E", "M"]
+reviewers = ["E", "J", "M"]
