@@ -179,7 +179,9 @@ When the next request to one vendor account may go. One machine per (binding, bu
 **Buckets are the adapter's** (D m/78158, ruling 2). The adapter names the bucket keys a call falls under: a method
 tier, a channel, a chat, or the account's global bucket (Slack's tiers and per-channel posting; Telegram's global and
 per-chat limits). A call asks every bucket it falls under and goes at the latest of their `Wait`s, so a quiet bucket
-never lets a call past a spent one. One machine per bucket key still holds, and nothing in the machine knows a vendor.
+never lets a call past a spent one. **Asking is a read** (M's [debit-when-it-goes], m/78355): a call debits every
+bucket it falls under together, and only when it goes. A call still waiting on a spent bucket has taken nothing from
+the quiet ones. One machine per bucket key still holds, and nothing in the machine knows a vendor.
 
 **States:** `Open { remaining: Option<u64> }`, `Throttled { until, why }` (the primary budget spent, until its
 reset), `Banned { until }` (a secondary limit: GitHub's 403 or 429 naming it, Jira's 429; every call to the
@@ -234,8 +236,11 @@ A credential's life, one machine per binding. The host does Ladon and the vendor
   access token is used (durable first, rule 8). A write-back that goes unanswered is read back by value (rule 5): our
   refresh token there means it landed, and the access token may go. A token that is absent is written again. A
   different token there means another holder rotated first, so this mint is dropped and the stored token is read.
-  The kernel still sees one `Minted { expires }`, and only after the write-back settles. It needs Ladon's write-back
-  edge, which is N's to say.
+  The kernel still sees one `Minted { expires }`, and only after the write-back settles. The write-back is
+  Ladon's `rotate` edge (D's ruling, m/78327; N books it as ergon:N/ladon-rotate-edge). A product granted `rotate`
+  on one reference may Put a new version of exactly that reference. The Put is conditional on the version the
+  product read, so an unanswered write-back is settled by value: our version there means it landed, the old one
+  means write again, and any other means lost. ladond does no vendor HTTP.
 
 **States:** `Absent`, `Minting { deadline, attempt }`, `Fresh { expires }`, `Expiring { expires }` (past
 `refresh_at`, still usable), `Refreshing { expires, deadline }` (a new mint in flight, the old token still
@@ -366,7 +371,8 @@ its own `Poll` and period, never a fork of this one.
   host's deadline.
 - It needs no new machine.
 - getUpdates takes one consumer per token, so a long-poll watch has one holder per credential (the §5a rule applied
-  here).
+  here). That holder is a lease, so it goes through `anemnez-swarm-client`'s holder (rule 6), as §5a's stream does,
+  never a lock of the host's own (M's [one-holder-is-the-helper], m/78355).
 
 Slack's inbound is §5a's stream. Neither takes webhooks for now. If webhooks ever come, their signature checks have
 one home, in anemnez-connector-host.
@@ -687,7 +693,7 @@ v0.8's pieces, each a kernel or host change behind D's ruling, for the chat exte
 2. Buckets per call (§2), then the long-poll `Poll` (§4).
 3. The words store (§6c).
 4. Scope's `contains` (§6a).
-5. The rotating token (§3), once N says the Ladon write-back edge.
+5. The rotating token (§3), once N's `rotate` edge lands.
 
 
 The stream face and machine (§5a), for slack-extension S1: the machine first, then the face. The host crate: the egress client (§5), then the holder wiring (row 70, from `anemnez-swarm-client`, J's should), the
