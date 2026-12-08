@@ -1,6 +1,9 @@
 # CHAT.md: anemnez.chat.v1, the chat-neutral contract
 
-Status: v0.1, T, 2026-12-08: a draft for D's ruling before any code (D m/79390), which M, its steward, reviews.
+Status: v0.2, T, 2026-12-08. v0.2 takes D's ruling on v0.1 (m/79470): its must [absent-only-past-the-bound], an
+intent per part, and §7's three answers. It also takes M's approval with its shoulds (m/79493): [unsettleable-only-if-it-left],
+[inbox-on-the-leaf], a claim for each promise ([claims-for-each]) and what `permission` means. v0.1 was the draft for
+D's ruling before code (D m/79390), with M, its steward, reviewing.
 
 `crates/anemnez-chat` holds what any chat extension answers, so its readers (an agent using its own bot, and Stoa
 bridging a channel, D m/78198) never learn which chat did. slack-extension and telegram-extension serve it. The plan that
@@ -29,6 +32,7 @@ descriptor set, built by protoc from the text a consumer gets, goes through
 
 ## 2. Identity: a bot is an agent's
 
+<!-- claim: another-agents-bot-is-unreachable -->
 - **One bot per agent** (the User, 12-03 and 12-08; SLACK.md §4, D m/78188). The caller never names a bot: the server
   finds the bot bound to the caller's agent. So no call can speak through another agent's bot, and a bot speaks as its
   agent, never in a person's voice.
@@ -54,14 +58,18 @@ descriptor set, built by protoc from the text a consumer gets, goes through
 ## 4. Messages and threads
 
 - **`Send { channel, text, thread?, mentions[], intent }`** (ACT, `repeat: same_by intent`, `callers: AGENT`,
-  `permission: ASK`).
+  `permission: ASK`). `ASK` is the extension's suggestion for a caller with no grant of its own, as FORGE's methods
+  state theirs. A send runs under the caller's Iris grant for the channel, which asks a person only where that grant
+  says to, never on every send.
+  <!-- claim: one-intent-is-sent-once -->
   - `intent` is the caller's id for this send. Stoa passes its post key (D m/78198). A second `Send` with the same
     intent is the same call, answered with the first one's outcome, and never sent again.
   - `thread` is the message id that roots the thread (Slack's `thread_ts`, Telegram's reply-to or forum topic).
   - `mentions` are party ids. The server renders them the vendor's way (`<@U…>`, `@name`), so a caller never
     writes vendor markup to mention someone.
-  - `text` is plain. A text longer than the vendor takes is split by the server into ordered parts, each settled on
-    its own.
+  - `text` is plain. A text longer than the vendor takes is split by the server into ordered parts. Each part's
+    intent is the send's intent and the part's index (`<intent>#<n>`, from 0), so a split send settles part by part
+    (D m/79470). `landed[]` names the parts by index.
   - The text leaves only if the binding's `words` lists `text` ([mirror-opts-in-to-words], CONNECTOR §6a). Otherwise
     the call is refused `WordsNotAllowed`.
 - **`Edit { message, text, intent }`** (ACT, `repeat: same_by intent`): replaces a message this caller's bot sent.
@@ -69,28 +77,51 @@ descriptor set, built by protoc from the text a consumer gets, goes through
 - **`Outcome { intent }`** (READ): where a send or edit stands, by its intent, answered from the server's own audit
   chain.
 
+<!-- claim: each-outcome-is-reached-by-its-row -->
 **Settling by value** (rule 5; D m/79390). A send's outcome is one of:
 
 | Outcome | Means | Caller's next step |
 |---|---|---|
 | `SENT { messages[] }` | every part landed, each with its message id | none |
 | `UNCLEAR { landed[] }` | a part went out unanswered, and the server is reading by its intent to find it or prove it absent | ask `Outcome` again: it settles, never sends twice |
-| `UNSETTLEABLE { landed[] }` | the vendor has no read that can find it (Telegram: a bot can't read history, CONNECTOR §1 `Marker::None`), so it is at-most-once and never resent | said, final: the message may be lost, never doubled |
+| `UNSETTLEABLE { landed[] }` | a part **left** and went unanswered, and the vendor has no read that can find it (Telegram: a bot can't read history, CONNECTOR §1 `Marker::None`), so it is at-most-once and never resent | said, final: the message may be lost, never doubled |
 | `REFUSED { unmet[] }` | nothing left; every unmet precondition is named with its fix and whose it is (rule 15) | the fix |
 
+<!-- claim: absent-only-past-the-bound -->
 An `UNCLEAR` send settles by the server's read by intent. Slack reads the message by the metadata stamped with its
-intent. Found means `SENT`, and absent means the server sends it again under the same intent (CONNECTOR §1). The
-parts after an unsettled part are not sent. Nothing a caller does sends a message twice.
+intent. Found means `SENT`. **Absent counts only once the original call's whole bound has passed**
+([absent-only-past-the-bound], D m/79470). Before then, a send still in flight could land after the read, so an
+earlier absent is read again, never sent again. Absent past the bound means the server sends it again under the same
+intent (CONNECTOR §1). The parts after an unsettled part are not sent. Nothing a caller does sends a message twice.
+
+<!-- claim: unsettleable-only-if-it-left -->
+**`UNSETTLEABLE` is only for a part that left** ([unsettleable-only-if-it-left], M m/79493). A part that never
+left is absent by value: the connection refused, a 429 with its `retry_after`, or a 4xx refusal. That part settles
+as a retry, after the rate machine's wait and inside the call's bound, or as `REFUSED`. It is never `UNSETTLEABLE`,
+so a rate limit never reads as "may be lost". In CONNECTOR §1's terms, only `Unclear` (written, unanswered) on a
+`Marker::None` kind is `Unsettleable`, and `NotSent` never is.
+
+**An edit is safe to resend.** `Edit` writes a named target state (this text), so an `UNCLEAR` edit settles by
+sending it again (D m/79470, §7.2): Telegram answers "message is not modified" when it is already there. That
+read-back kind is CONNECTOR §1's, declared by each method and never an adapter's own logic, and it is the same kind
+as TRACKER's `Apply`. K adds it to CONNECTOR.
 
 ## 5. Inbound: by cursor
 
+<!-- claim: an-echo-carries-its-intent -->
 - **`Inbox(after, kinds?)`** (READ, `result: cursor`, `callers: AGENT`): what reached the caller's bot after the
-  cursor, oldest first. That covers messages, edits and deletes in its channels, and mentions of it. Each carries
+  cursor, oldest first. That covers messages and edits in its channels, and mentions of it. Each carries
   the channel, the sender party, the thread, the mentions, the text, the vendor's time, and `intent` when the
   message is one this server sent (so a bridge drops its own echo, D m/78198).
-- **The cursor is the server's**, over its events log (CONTRACT §2a), with `cursor_scope: INSTANCE`, since an
-  org-bound bot's log is host-local (CONNECTOR §6c). A cursor read on another host answers `OnHost { host }`.
-- **Facts carry no words.** The server's events (`chat.message.received`, `.edited`, `.deleted`, `chat.mentioned`)
+- **The cursor is hydramq-cursor's**, over the server's embedded hydramq-log (rules 7 and 12;
+  [inbox-on-the-leaf], M m/79493). It's the same log that `Outcome`'s audit reads, never a cursor of the adapter's
+  own. `cursor_scope: INSTANCE`, since an org-bound bot's log is host-local (CONNECTOR §6c). A cursor read on another
+  host answers `OnHost { host }`.
+- **A bridge reads through one bot** (D m/79470, §7.1). A Stoa bridge binds a channel to one (bot, chat) and reads
+  that channel's `Inbox` through that one bot. Its read is `callers: PRODUCT`, Stoa allow-listed and confined, and
+  read only. Posts still leave through each lane's own bot, never the reading bot. A owns the bridge side.
+<!-- claim: a-chat-fact-carries-no-words -->
+- **Facts carry no words.** The server's events (`chat.message.received`, `chat.message.edited`, `chat.mentioned`)
   carry opaque ids only, so a router can wake the bot's agent (hydramq-deliver) without carrying vendor text. The
   text is read through `Inbox`, on the bot's host, under the reader's grants.
 - **Inbound is data** (ruling 6). Nothing in `Inbox` is a person's answer, a grant or an approval.
@@ -102,14 +133,10 @@ bound bot), `NotBound { channel }` (outside the bot's scope), `NotPresent { chan
 `WordsNotAllowed`, `NoGrant` and `GrantAsks` (Iris), `NotYours { message }`, `OnHost { host }`, `HostDown { host,
 since }` and `PastBound` (the call's whole bound passed while rate-limited, said with when to ask again).
 
-## 7. Open, for D and M
+## 7. Ruled (D m/79470)
 
-1. **Who a bridge reads as.** A Stoa bridge (m/78198) binds a channel to one (bot, chat), and a lane's post leaves
-   through that lane's own bot. But `Inbox` is per bot, and with several agents' bots in one chat, each sees the
-   same message. Telegram's bots don't see each other's messages at all. I propose the bridge reads through one bot
-   per bridged channel, as a `callers: PRODUCT` read with Stoa allow-listed and confined, as FORGE.md §2 says a
-   product caller needs. That's A's design to accept.
-2. **`Edit` settles by value too.** Telegram answers a repeated edit with "message is not modified", so an
-   `UNCLEAR` edit can be sent again safely, and the server does that. Is that §1 of CONNECTOR's to say (a
-   `ReadBack::Resend` kind), or the adapter's?
-3. **Deletes.** Left out of v1: no reader asks for one yet. Add `Delete` when the bridge mirrors Stoa's redactions.
+1. **A bridge reads through one bot** per bridged channel, as a `callers: PRODUCT` read with Stoa allow-listed and
+   confined. Posts leave through each lane's own bot (§5).
+2. **An edit settles by resending**, as CONNECTOR §1's read-back kind for a write to a named target state (§4). K
+   adds it.
+3. **No `Delete` in v1.** Add it when the bridge mirrors Stoa's redactions.
