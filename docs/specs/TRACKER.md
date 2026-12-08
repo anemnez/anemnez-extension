@@ -1,6 +1,8 @@
 # TRACKER.md: anemnez.tracker.v1, the tracker-neutral contract
 
-Status: v0.2, S, 2026-12-08, ruled by D (m/79437) and approved by M (m/79438). v0.2 folds in D's must (Apply checks
+Status: v0.3, S, 2026-12-08. v0.3 takes D's must [absent-only-past-the-bound] (m/79509, as for CHAT.md m/79470): a
+write reads as not landed only once its call's whole bound has passed (§4). v0.2, ruled by D (m/79437) and approved
+by M (m/79438, m/79508), folds in D's must (Apply checks
 the issue first) and should (a move and back reads as no move, and that is accepted), M's four shoulds (Apply carries
 its intent, the read-back is bounded, Unclear and `throttled` are named, every rule has its claim) and M's nit (a status
 with no category is refused by name), and records D's rulings on v0.1's three questions (§6). v0.1: the first draft,
@@ -78,6 +80,13 @@ one answers `uncategorized`, with the status's name, so a reader never takes it 
 Neither Jira nor Linear takes an idempotency key, so an unanswered write is read back, never resent blind. Each write
 is CONNECTOR.md §1's call machine; this contract names what it reads before and after.
 
+<!-- claim: absent-only-past-the-bound -->
+**Absent means not landed only once the call's whole bound has passed** (D's must, m/79509). Until the original call's
+own bound (CONNECTOR.md §1's total bound) has passed, a call still in flight can land after the read-back, so a
+read-back before then that finds no marker, or the issue still in `from`, is Unclear, never "retry": a retry then would
+double an Add. Once the bound has passed, the readings below hold. Apply is safe either way, since it moves to a named
+status, but it waits for the bound too, so both writes settle by one rule.
+
 <!-- claim: apply-reads-the-issue-before-it-moves -->
 **Apply reads the issue before it moves it** (D's must, m/79437). An issue already in `to` answers landed, and no call
 is made, so a retry after a lost answer is never a second move. Otherwise the status it read is kept as `from`, and the
@@ -88,7 +97,7 @@ move goes.
 - in `to` with our intent property: landed;
 - in `to` with another intent, or none: someone else moved it there. It's said as theirs, never as our landing (only
   our own bytes are landed), and the outcome the caller wanted holds, so nothing is retried;
-- still in `from`: not landed, so retry. A move and a move back would read the same as no move. That is accepted:
+- still in `from`, past the call's bound: not landed, so retry. A move and a move back would read the same as no move. That is accepted:
   retrying is safe, because Apply moves to a named status, never by a step, so a second Apply can't go further than
   the first;
 - in any other status: someone else moved it elsewhere. It's lost to them, said, and never retried.
@@ -96,7 +105,7 @@ move goes.
 <!-- claim: an-unanswered-add-settles-by-its-marker -->
 **An unanswered Add settles by reading the issue's comments for its intent property** (M's [settle-read-bounded]):
 newest first, at most 2 pages of 50, from the tracker's comments (never its search, whose index lags). Found means
-landed; absent within the bound means not landed, so retry; the bound reached means Unclear, by name.
+landed; absent within the read's bound, once the call's own bound has passed, means not landed, so retry; the bound reached means Unclear, by name.
 
 <!-- claim: a-read-back-that-cannot-answer-is-unclear -->
 **A read-back that can't answer is Unclear, never lost** (M's [unclear-and-throttled]; CONNECTOR.md §1's state). The
