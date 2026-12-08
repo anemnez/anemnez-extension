@@ -124,8 +124,14 @@ fn the_describe_reply_is_the_protos() {
         .collect();
     assert_eq!(
         fields,
-        ["bytes file_descriptor_set", "string digest", "repeated MethodShown shown", "optional EventRegistry registry"],
-        "DescribeReply holds 1 to 3; DescribeEvents holds 4 over the same bytes (CONTRACT.md §1a)"
+        [
+            "bytes file_descriptor_set",
+            "string digest",
+            "repeated MethodShown shown",
+            "optional EventRegistry registry",
+            "string steward"
+        ],
+        "DescribeReply holds 1 to 3; DescribeEvents holds 4 and DescribeSteward 5 over the same bytes (CONTRACT.md §1a)"
     );
     let events: Vec<String> = assignments(protos::OPTIONS, "message", "EventRegistry")
         .into_iter()

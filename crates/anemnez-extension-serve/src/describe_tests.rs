@@ -140,3 +140,24 @@ async fn describe_serves_the_registry_under_its_digest() {
     let refused = Describe::new(land_descriptor()).with_registry(vec![bare_entry("train.landed"), b"x".to_vec()]);
     assert!(matches!(refused, Err(r) if r.iter().any(|r| r.name() == "entry-unread")), "never served");
 }
+
+/// D #architecture m/65: Describe serves the product's steward once, beside the descriptor, to every caller, under a
+/// digest that covers it in either order of building; a name that isn't a lane's is refused by name, never served.
+#[tokio::test]
+async fn describe_serves_the_steward_under_its_digest() {
+    let entries = || vec![bare_entry("train.landed")];
+    let registry_first =
+        Describe::new(land_descriptor()).with_registry(entries()).expect("checked").with_steward("R").expect("a lane");
+    let steward_first =
+        Describe::new(land_descriptor()).with_steward("R").expect("a lane").with_registry(entries()).expect("checked");
+    assert_eq!(registry_first.digest(), steward_first.digest(), "one digest, whichever is named first");
+    let reply = described(registry_first, Role::Other).await;
+    assert_eq!(reply.steward, "R");
+    let registry = anemnez_extension::described::registry_of(&land_descriptor(), entries()).expect("the kernel's");
+    assert_eq!(reply.digest, anemnez_extension::describe::digest_with(&land_descriptor(), Some(&registry), Some("R")));
+    let unnamed = Describe::new(land_descriptor()).with_registry(entries()).expect("checked");
+    assert_ne!(reply.digest, unnamed.digest(), "naming a steward moves the digest");
+    assert_eq!(described(steward_first, Role::Fabricd).await.steward, "R", "every caller, fabricd too");
+    let refused = Describe::new(land_descriptor()).with_steward("lane:R");
+    assert!(matches!(&refused, Err(why) if why.starts_with("steward-not-a-lane")), "never served");
+}

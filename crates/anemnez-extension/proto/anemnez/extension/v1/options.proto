@@ -250,6 +250,10 @@ message DescribeReply {
   // The product's event registry (CONTRACT.md §1a, a-product-says-what-it-tells): absent reads as events undeclared,
   // never as no events; present and empty, a product that declares it tells nothing. In the digest when present.
   optional EventRegistry registry = 4;
+  // The lane that stewards this product: its repository's REVIEW.toml `steward`, carried by its build (D #architecture
+  // m/65). Themis routes an anomaly about the product here. Empty reads as undeclared (a build from before it), never
+  // as no one. In the digest when present.
+  string steward = 5;
 }
 
 // What a product tells: one hydramq.registry.entry per kind it publishes, each in hydramq-message's binary framing,

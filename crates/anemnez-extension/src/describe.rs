@@ -151,6 +151,51 @@ pub fn events_of(reply: &[u8]) -> Result<Registry, prost::DecodeError> {
     })
 }
 
+/// `DescribeReply`'s field 5, the product's steward, read and written by its own message over the same reply bytes,
+/// as [`DescribeEvents`] is field 4's.
+#[derive(Clone, PartialEq, Eq, Message)]
+#[non_exhaustive]
+pub struct DescribeSteward {
+    #[prost(string, tag = "5")]
+    pub steward: String,
+}
+
+/// The refusal of a steward that isn't a lane's name.
+pub const STEWARD_NOT_A_LANE: &str = "steward-not-a-lane";
+
+/// Whether `name` can be a product's steward: a lane's name, 1 to 32 ASCII letters and digits, beginning with a
+/// letter (REVIEW.toml's `steward`, as `A`, `M` or `One`). One check, shared by the build that reads it and the face
+/// that serves it.
+#[must_use]
+pub fn valid_steward(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// The steward a `Describe/Get` reply's bytes name: `None` when field 5 is absent or empty, a build from before it
+/// (undeclared, never "no one").
+///
+/// # Errors
+/// The bytes aren't a reply.
+pub fn steward_of(reply: &[u8]) -> Result<Option<String>, prost::DecodeError> {
+    let steward = DescribeSteward::decode(reply)?.steward;
+    Ok((!steward.is_empty()).then_some(steward))
+}
+
+/// [`digest_of`], covering the reply's steward too: with none it is exactly [`digest_of`], so no product's digest
+/// moves until it names one; with one, SHA-256 of fields 1, 4 (when there is a registry) and 5 as encoded, so a change
+/// of steward re-fetches as a change of descriptor does.
+#[must_use]
+pub fn digest_with(file_descriptor_set: &[u8], events: Option<&EventRegistry>, steward: Option<&str>) -> String {
+    let Some(steward) = steward else { return digest_of(file_descriptor_set, events) };
+    let mut bytes = Vec::new();
+    prost::encoding::bytes::encode(1, &file_descriptor_set.to_vec(), &mut bytes);
+    bytes.extend(DescribeEvents { registry: events.cloned() }.encode_to_vec());
+    bytes.extend(DescribeSteward { steward: steward.to_owned() }.encode_to_vec());
+    Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// The reply's digest (CONTRACT.md `a-product-says-what-it-tells`): with no registry, SHA-256 of the encoded
 /// `FileDescriptorSet`, exactly [`digest`], so no product's digest moves until it declares; with one, SHA-256 of fields
 /// 1 and 4 as encoded, so a change to either moves it.
@@ -307,5 +352,34 @@ mod tests {
             digest(b"abc"),
             "declaring an empty registry is a change a caller re-reads"
         );
+    }
+
+    /// D #architecture m/65: a product's steward rides field 5, read by name, and an older reply reads as undeclared.
+    /// With no steward the digest is exactly as before; with one it moves, so a reader re-fetches when it changes.
+    #[test]
+    fn the_steward_rides_field_5_and_moves_the_digest_only_when_named() {
+        let events = EventRegistry::new(vec![b"one".to_vec()]);
+        let mut bytes = reply_with(b"abc".to_vec(), Some(events.clone()));
+        assert_eq!(steward_of(&bytes).expect("reads"), None, "a reply from before it is undeclared");
+        bytes.extend(DescribeSteward { steward: "R".to_owned() }.encode_to_vec());
+        assert_eq!(steward_of(&bytes).expect("reads"), Some("R".to_owned()));
+        assert_eq!(events_of(&bytes).expect("reads"), Registry::Declared(vec![b"one".to_vec()]), "field 4 unmoved");
+        assert_eq!(DescribeReply::decode(bytes.as_slice()).expect("an older reader").file_descriptor_set, b"abc");
+        assert_eq!(digest_with(b"abc", Some(&events), None), digest_of(b"abc", Some(&events)), "unnamed: as before");
+        assert_eq!(digest_with(b"abc", None, None), digest(b"abc"));
+        let named = digest_with(b"abc", Some(&events), Some("R"));
+        assert_ne!(named, digest_of(b"abc", Some(&events)), "naming a steward moves the digest");
+        assert_ne!(digest_with(b"abc", Some(&events), Some("J")), named, "and so does changing it");
+        assert_ne!(digest_with(b"abc", None, Some("R")), named, "the registry stays in it");
+    }
+
+    #[test]
+    fn a_steward_is_a_lanes_name() {
+        for good in ["A", "M", "One", "Q2"] {
+            assert!(valid_steward(good), "{good}");
+        }
+        for bad in ["", "2A", "m-1", "M ", "lane:M", &"A".repeat(33)] {
+            assert!(!valid_steward(bad), "{bad:?}");
+        }
     }
 }

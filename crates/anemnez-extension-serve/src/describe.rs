@@ -55,6 +55,7 @@ impl Describe {
             digest: reply.digest,
             shown: Vec::new(),
             registry: None,
+            steward: String::new(),
         };
         Describe { reply, shown: None, offered: Arc::new(Vec::new()) }
     }
@@ -83,9 +84,36 @@ impl Describe {
     pub fn with_registry(mut self, entries: Vec<Vec<u8>>) -> Result<Describe, Vec<DescriptorRefusal>> {
         let fds = &self.reply.file_descriptor_set;
         let registry = anemnez_extension::described::registry_of(fds, entries)?;
-        self.reply.digest = anemnez_extension::describe::digest_of(fds, Some(&registry));
         self.reply.registry = Some(pb::EventRegistry { entries: registry.entries });
+        self.reply.digest = self.digest_now();
         Ok(self)
+    }
+
+    /// The same service, naming the product's steward (D #architecture m/65): the lane its repository's REVIEW.toml
+    /// names, which its build carries, so Themis routes an anomaly about the product to its owner with no list of its
+    /// own. Served once, beside the descriptor, to every caller, and in the digest, so a change of steward re-fetches.
+    ///
+    /// # Errors
+    /// [`STEWARD_NOT_A_LANE`](anemnez_extension::describe::STEWARD_NOT_A_LANE), naming it, when `steward` isn't a
+    /// lane's name ([`valid_steward`](anemnez_extension::describe::valid_steward)).
+    pub fn with_steward(mut self, steward: &str) -> Result<Describe, String> {
+        if !anemnez_extension::describe::valid_steward(steward) {
+            return Err(format!(
+                "{}: {steward:?} isn't a lane's name (1 to 32 ASCII letters and digits, a letter first)",
+                anemnez_extension::describe::STEWARD_NOT_A_LANE
+            ));
+        }
+        steward.clone_into(&mut self.reply.steward);
+        self.reply.digest = self.digest_now();
+        Ok(self)
+    }
+
+    /// The digest of what this service serves now: its descriptor, its registry and its steward, each when present.
+    fn digest_now(&self) -> String {
+        let registry =
+            self.reply.registry.as_ref().map(|r| anemnez_extension::describe::EventRegistry::new(r.entries.clone()));
+        let steward = (!self.reply.steward.is_empty()).then_some(self.reply.steward.as_str());
+        anemnez_extension::describe::digest_with(&self.reply.file_descriptor_set, registry.as_ref(), steward)
     }
 
     /// The descriptor's SHA-256, lowercase hex: with a registry, the reply's digest over both.
