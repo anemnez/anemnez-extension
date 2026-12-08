@@ -1,0 +1,124 @@
+# TRACKER.md: anemnez.tracker.v1, the tracker-neutral contract
+
+Status: v0.2, S, 2026-12-08, ruled by D (m/79437) and approved by M (m/79438). v0.2 folds in D's must (Apply checks
+the issue first) and should (a move and back reads as no move, and that is accepted), M's four shoulds (Apply carries
+its intent, the read-back is bounded, Unclear and `throttled` are named, every rule has its claim) and M's nit (a status
+with no category is refused by name), and records D's rulings on v0.1's three questions (§6). v0.1: the first draft,
+for D's ruling before any code (D m/79215, ruling 2).
+
+`crates/anemnez-tracker` holds what any issue tracker answers, so its readers never learn which tracker did. The
+first readers are agents on the host (through Agora) and jira-extension's own intake and mirror. jira-extension
+serves it first; Linear or GitHub Issues would be other implementations, and Ergon wouldn't notice. The plans that
+ask for it are jira-extension `docs/plans/INIT.md` §2 and `docs/specs/JIRA_EXTENSION.md` §4. Where it lives is D's
+ruling on m/79215: here, beside `anemnez-forge` (FORGE.md), with M as steward.
+
+## 1. Shape (as FORGE.md §1)
+
+- **The protos are text.** They live under `crates/anemnez-tracker/proto/anemnez/tracker/v1/` and are exported as
+  `protos::*` with `protos::write_all`, the way anemnez-forge exports its own. A consumer writes them beside
+  anemnez-extension's and generates its own stubs. Generated stubs ship here only once two consumers want the same
+  ones, as a feature of this crate, never as a second copy (rule 2).
+- **Every method carries extension.v1's options** (effect, callers, permission, result and, where it matters, route).
+  The protos import `anemnez/extension/v1/options.proto` and never copy it.
+- **What only one tracker has stays in that tracker's contract.** JQL, custom fields, resolutions, workflow and
+  transition ids are `jira.v1`, served by jira-extension, never here. A neutral method takes neutral words: a target
+  status by its binding's name for it, never a vendor's transition id.
+- **Versioning.** The crate is released at the workspace version, like the rest.
+
+<!-- claim: every-tracker-method-passes-the-descriptor-check -->
+**Every tracker method passes the extension contract's descriptor check.** tracker.v1's own descriptor set, built by
+protoc from the text a consumer gets, is run through `anemnez_extension::descriptor::check_descriptor`. So a method
+with no effect, or an unbounded collection, is red here before any product serves it.
+
+## 2. Ids: the tracker's key stays on the host
+
+An issue is named on the host by `{ binding, key }`, where the key is the tracker's own (`PROJ-123`). Nothing of the
+issue leaves the host. Ergon holds only `tracker:<opaque id>`, minted by the id map (CONNECTOR.md §6b; ERGON.md
+an-org-bound-product-writes-only-opaque-stand-ins), and this contract never carries that opaque id back to a key for
+a caller off the host.
+
+<!-- claim: every-answer-carries-the-current-key -->
+**Every answer carries the issue's current key.** The key a caller types is a request, never the resource. A tracker
+renames keys when an issue moves projects, so every method resolves the key first, and the consent resource is minted
+from the key as the tracker answers it now (JIRA_EXTENSION.md §4, CONSENT.md). An answer always carries the current
+key, so a caller holding an old one learns the new one.
+
+## 3. Services
+
+Every method is `callers: AGENT`: an agent's own call on the host, under its own identity. A product caller is a
+change to this contract, as FORGE.md §2 says for forge.
+
+**Issues (phase 1, jira-extension J1).**
+- `Get { binding, key }`: one issue, as `Issue { key, title, body, status { name, category }, labels, updated, url }`.
+  `body` is bounded: a body past the bound is cut, and the reply says where (`body_cut_at`). Comments are read with
+  `Comments.List`, never here. `effect: READ`, permission `tracker.read` under I's `tracker` consent kind
+  (issue → project → site; asked as `jx-consent-tracker-kind`).
+- `category` is the neutral status: `NEW`, `IN_PROGRESS` or `DONE`, Jira's three status categories. A tracker with
+  more (Linear's backlog, triage and canceled) maps onto these three, and the vendor's own name stays in
+  `status.name` (D m/79437, ruling 3).
+
+<!-- claim: a-status-with-no-category-is-refused-by-name -->
+**A status with no category is refused by name, never read as NEW.** A Jira status can carry no category. An issue in
+one answers `uncategorized`, with the status's name, so a reader never takes it for new work.
+
+**Comments (phase 2, J3's mirror).**
+- `List { binding, key, cursor }`: newest first, a page at a time, `result: { cursor: {} }`.
+- `Add { binding, key, body, intent }`: `effect: WRITE`, permission `tracker.comment`. The comment carries the call's
+  intent id as a property the tracker keeps (a Jira comment property), so an unanswered add settles by value (§4).
+
+**Transitions (phase 2, J3's mirror).**
+- `List { binding, key }`: the moves open from the issue's current status, each by its binding name (`start`,
+  `review`, `done`, `reopen`; JIRA's `[binding.transitions]`) and the status it leads to. `result: { bound: 32 }`.
+- `Apply { binding, key, to, fields, intent }`: move the issue to the status its binding names `to`, filling the
+  required fields given, and set the call's intent id as an issue property (a Jira issue property) in the same move.
+  `effect: WRITE`, permission `tracker.transition`.
+
+## 4. A write settles by value (rule 5)
+
+Neither Jira nor Linear takes an idempotency key, so an unanswered write is read back, never resent blind. Each write
+is CONNECTOR.md §1's call machine; this contract names what it reads before and after.
+
+<!-- claim: apply-reads-the-issue-before-it-moves -->
+**Apply reads the issue before it moves it** (D's must, m/79437). An issue already in `to` answers landed, and no call
+is made, so a retry after a lost answer is never a second move. Otherwise the status it read is kept as `from`, and the
+move goes.
+
+<!-- claim: an-unanswered-apply-settles-by-its-marker -->
+**An unanswered Apply settles by reading the issue** (D m/79437, M's [apply-carries-intent]):
+- in `to` with our intent property: landed;
+- in `to` with another intent, or none: someone else moved it there. It's said as theirs, never as our landing (only
+  our own bytes are landed), and the outcome the caller wanted holds, so nothing is retried;
+- still in `from`: not landed, so retry. A move and a move back would read the same as no move. That is accepted:
+  retrying is safe, because Apply moves to a named status, never by a step, so a second Apply can't go further than
+  the first;
+- in any other status: someone else moved it elsewhere. It's lost to them, said, and never retried.
+
+<!-- claim: an-unanswered-add-settles-by-its-marker -->
+**An unanswered Add settles by reading the issue's comments for its intent property** (M's [settle-read-bounded]):
+newest first, at most 2 pages of 50, from the tracker's comments (never its search, whose index lags). Found means
+landed; absent within the bound means not landed, so retry; the bound reached means Unclear, by name.
+
+<!-- claim: a-read-back-that-cannot-answer-is-unclear -->
+**A read-back that can't answer is Unclear, never lost** (M's [unclear-and-throttled]; CONNECTOR.md §1's state). The
+write's outcome is said as `unclear`, with its intent id, and settles at the next read that answers.
+
+## 5. A refusal teaches (rule 15)
+
+<!-- claim: every-refusal-names-its-cause-and-fix -->
+**Every refusal names its cause and its fix:**
+- `not-found`: no issue with that key on that binding, or the key moved and the old one no longer resolves;
+- `no-such-transition`: the workflow has no move to `to` from the current status, with the moves it does have;
+- `required-field-missing`: the move needs fields, each named;
+- `not-granted`: the caller holds no grant at this resource, with the capability it needs;
+- `uncategorized`: the issue's status has no category, with the status's name (§3);
+- `throttled`: the tracker asked us to wait, with its `retry-after` (Jira's 429, CONNECTOR.md §2). Nothing was
+  written; ask again after it.
+
+## 6. Ruled (D m/79437)
+
+1. **No Intake service.** Intake is jira-extension's own watch (CONNECTOR.md §4), and its outcomes are events on its
+   own log (EVENTS_STANDARD §5). A tracker-neutral intake event is named here only once a second tracker wants it.
+2. **No people in v1.** An issue's assignee and reporter are the tracker's own user ids. They come only with the Iris
+   person_act mapping to Prosopon principals (D m/78158, ruling 6).
+3. **Three categories.** The one reader that must tell canceled from done is jira-extension's own intake, choosing
+   between an Ergon item's done and dropped. It reads that from jira.v1's resolution, never through this face.
