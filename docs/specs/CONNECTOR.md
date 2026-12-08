@@ -1,6 +1,16 @@
 # CONNECTOR: what an extension that speaks to an outside service shares
 
-Status: v0.7, K, 2026-12-04. v0.7 adds the hosts of watch (§4) and the id map (§6b), shared by github-extension and
+Status: v0.8, K, 2026-12-08. v0.8 takes D's seven rulings on T's chat findings (m/78158), against v0.7, for the chat
+extensions (slack-extension and telegram-extension) beside github and jira:
+- a long-poll watch (§4);
+- a call gates on every rate bucket it falls under (§2);
+- [path-credential] (§5);
+- a rotating token (§3);
+- an at-most-once send (§1);
+- the words store, one shared implementation (§6c);
+- an inbound message is data (§6a);
+- scope as the vendor's reach units (§6a).
+v0.7 adds the hosts of watch (§4) and the id map (§6b), shared by github-extension and
 jira-extension, for review (D, M) before code. v0.6 adds §6: bindings (with D's [mirror-opts-in-to-words]), the id map, reach
 (adopting hydramq-message's `Reach`) and decide, for review before code. v0.5 takes D's changes on 3a312f88 (m/65191): the watch's unanswered append
 settles by reading the chain; GitHub's wall-time expiry enters as Host once; a failing watch is said. v0.4 adds §3 token, §4 watch and §5 the host's egress client (D m/65073), for
@@ -12,17 +22,19 @@ case, rate's Banned state and live limit. v0.1: the call and rate machines. Mach
 (MACHINES.md; house rule 1).
 Home ruled by M (K–M direct m/11): `anemnez-connector` (the kernels, `role = "kernel"`) and
 `anemnez-connector-host` (the egress HTTP client and the holder wiring), in this workspace.
-Users: github-extension and jira-extension (EXTENSION_FORM's connector switch, form = product), each an
-adapter over these. Two users from the first day, so this is the shared home (rule 2), never two copies.
+Users: github-extension, jira-extension, slack-extension and telegram-extension (EXTENSION_FORM's connector switch,
+form = product), each an adapter over these. Two users from the first day, so this is the shared home (rule 2), never
+two copies.
 
 ## 0. What is shared, and what isn't
 
 | Piece | Here | Adapter's |
 |---|---|---|
 | call: one outbound request, fenced, resolved by value | §1 machine | which methods write, the read-back request |
-| rate: when the next request may go | §2 machine | reading the vendor's headers into a `Signal` |
+| rate: when the next request may go | §2 machine | the bucket keys a call falls under; reading the vendor's whole answer into a `Signal` |
 | token: a credential's life | §3 | the grant (Ladon jwt edge for github, value edge for jira) |
-| bindings, id map, reach, decide | §6 | the vendor's keys, scope words and closed `words` list |
+| bindings, id map, reach, decide | §6 | the vendor's keys, its reach units and `contains`, and the closed `words` list |
+| the words store: a vendor's words, host-local | §6c, host crate | which words it keeps |
 | egress HTTP client | host crate | the base URL, from `[[egress]]` |
 
 Adopted, never rebuilt: `anemnez-clock` Host and `Backoff` (SHARED rows 4, 16, 24), `Read<T>` (46),
@@ -65,7 +77,13 @@ under `max_wait`, can't loop without end.
   exists: `Absent` counts only once `settle` has passed since the write's last send; earlier, it is read
   again), or `None`.
 - A kind with `Marker::None` or `ReadBack::None` is not read-backable: an `Unclear` on it settles
-  `Refused(Unsettleable)`, said by name, never retried blind. Bounds are nested
+  `Refused(Unsettleable)`, said by name, never retried blind.
+- **A send that can't be read back is at-most-once** (D m/78158, ruling 4). Telegram's `sendMessage` has no read-back:
+  its kind is `Marker::None`. Its `Unclear` settles `Refused(Unsettleable)`, said with its intent id, and is never
+  resent, so a message is never posted twice. Slack's `chat.postMessage` carries the intent id in its message
+  metadata (`Marker`) and reads back by it.
+
+Bounds are nested
 (rule 4; INIT §6): `policy.bound < bound_secs < Agora's call timeout`, refused at build otherwise, so the
 kernel can never outlast the call that asked for it. The holder covers writes only (D's must): a Read never
 asks for a fence and writes no intent.
@@ -158,16 +176,23 @@ a `Lagging` Write never resends on `Absent` inside its settle window; a Read nev
 
 When the next request to one vendor account may go. One machine per (binding, bucket).
 
+**Buckets are the adapter's** (D m/78158, ruling 2). The adapter names the bucket keys a call falls under: a method
+tier, a channel, a chat, or the account's global bucket (Slack's tiers and per-channel posting; Telegram's global and
+per-chat limits). A call asks every bucket it falls under and goes at the latest of their `Wait`s, so a quiet bucket
+never lets a call past a spent one. One machine per bucket key still holds, and nothing in the machine knows a vendor.
+
 **States:** `Open { remaining: Option<u64> }`, `Throttled { until, why }` (the primary budget spent, until its
 reset), `Banned { until }` (a secondary limit: GitHub's 403 or 429 naming it, Jira's 429; every call to the
 account waits, reads included, and a second in a row grows on Backoff). INIT §6's three.
 
-**Events:** `Answered { now, signal }`, where the adapter reads the vendor's headers into
+**Events:** `Answered { now, signal }`, where the adapter reads the vendor's whole answer (its status, its headers
+and its body: Telegram says `retry_after` in the body's `parameters`, never a header) into
 `Signal { retry_after: Option<Duration>, limit: Option<u64>, remaining: Option<u64>, reset_in: Option<Duration>, secondary: bool }`
 (GitHub: `retry-after`, `x-ratelimit-remaining`, `x-ratelimit-reset` less the host's wall now; the
 secondary limit's 403 is `limited`. Jira Cloud: 429 with `Retry-After`). `Tick { now }`.
 
-**Asked:** `may_send(now) -> Gate { Go | Wait(until) }`.
+**Asked:** `may_send(now) -> Gate { Go | Wait(until) }`, per bucket. The host hands the signal to every bucket the
+call fell under, so each learns from the one answer.
 
 **Transitions**
 - `secondary` with `retry_after` → `Banned(now + retry_after)`.
@@ -204,6 +229,13 @@ A credential's life, one machine per binding. The host does Ladon and the vendor
   now)`, so no Wall reading is ever compared in the machine (rule 3; D's should).
 - **jira:** an API token from Ladon's value edge. It has no expiry of its own: `Minted { expires: None }`, Fresh
   until the vendor rejects it.
+- **rotating** (Slack's token rotation; D m/78158, ruling 3): a refresh answers a new access token and a new refresh
+  token, and the old refresh token stops working. The host writes the new refresh token to Ladon **before** the
+  access token is used (durable first, rule 8). A write-back that goes unanswered is read back by value (rule 5): our
+  refresh token there means it landed, and the access token may go. A token that is absent is written again. A
+  different token there means another holder rotated first, so this mint is dropped and the stored token is read.
+  The kernel still sees one `Minted { expires }`, and only after the write-back settles. It needs Ladon's write-back
+  edge, which is N's to say.
 
 **States:** `Absent`, `Minting { deadline, attempt }`, `Fresh { expires }`, `Expiring { expires }` (past
 `refresh_at`, still usable), `Refreshing { expires, deadline }` (a new mint in flight, the old token still
@@ -328,6 +360,17 @@ refused after the new holder's first record, and refused even when it arrives be
 lost. A product's second kind of ask (Jira's sweep of standing tickets, JIRA_EXTENSION §4) is a second `WatchHost` with
 its own `Poll` and period, never a fork of this one.
 
+**A long-poll is a watch** (D m/78158, ruling 1). Telegram's `getUpdates` is a `WatchHost` with a long-poll `Poll`.
+- Its mark is the next `update_id`, and its period is 0.
+- Telegram's own `timeout` sits inside the ask's inner bound (rule 4, inner shorter), so the vendor answers before the
+  host's deadline.
+- It needs no new machine.
+- getUpdates takes one consumer per token, so a long-poll watch has one holder per credential (the §5a rule applied
+  here).
+
+Slack's inbound is §5a's stream. Neither takes webhooks for now. If webhooks ever come, their signature checks have
+one home, in anemnez-connector-host.
+
 ## 5. The host's egress client (anemnez-connector-host; D m/65073)
 
 `[[egress]]` (EXTENSION_FORM §2: exact lowercase host, port defaulting to 443, a `why`) is a signed
@@ -349,6 +392,10 @@ declaration, enforced in this one client, not an OS sandbox. So this client is t
   credential, and they never return on a later hop. The caller never frames a request: its `Content-Length`,
   `Transfer-Encoding`, `Host` and `Connection` are dropped and the client sets each hop's, and a hop turned into a
   GET drops `Content-Type` (M m/66143).
+- **[path-credential]** (D's must, m/78158 ruling 3). Some vendors put the credential in the URL path: Telegram's
+  `/bot<token>/<method>`. A request marks such a path segment as a credential. The client redacts it in every log,
+  error and span. A request carrying one follows no redirect at all, not even to a listed host, since a redirect would
+  carry the token in its `Location`.
 - **[one-client]:** a standards row (E) flags any outbound HTTP client crate (reqwest, a hyper client, ureq) in a
   connector product outside anemnez-connector-host.
 
@@ -483,7 +530,7 @@ deadline. The host reads config and the log and hands values in.
 |---|---|---|
 | `id` | stable name: in audit records, refusals and the id map | unique, `[a-z0-9-]{1,40}`, refused by name otherwise |
 | `host` | the vendor's host (github: `github.com` or a GHES host; jira: the site) | must be one of the product's `[[egress]]` hosts |
-| `scope` | the owners (github) or projects (jira) it reaches, and no others | non-empty, case-folded, no wildcard |
+| `scope` | the vendor's reach units it reaches, and no others: owners (github), projects (jira), a team or a team and channel (slack), chat ids with their sign kept (telegram) | non-empty, lowercase, no wildcard, no overlap |
 | `credential` | a `secret://<registry>/<name>` reference, plus the adapter's kind (app, token, basic) | the registry is read from the ref; a config that states another is refused (github INIT §3b) |
 | `edge` | `value` or `jwt` | a `work`-registry github binding with `value` is refused (N's must 1) |
 | `policy` | the org's rules as data: `title_pattern`, `merge = "person"`, `close = "auto" \| "confirm"` | a pattern is anchored at the start and capped at 512 bytes at load. It rules how a title begins (a ticket key, `^[A-Z]+-[0-9]+ `); one that also ends with `$` rules the whole title (D's nit [title-anchored-both-ends], m/69556) |
@@ -496,10 +543,18 @@ deadline. The host reads config and the log and hands values in.
 - **Org-bound is never a key.** No binding key turns reach on or off (6c).
 - **Who counts as a person is never a key** (github INIT §3b, D m/9). A vendor user id becomes a person only by an Iris
   `person_act` recorded in the chain. A binding may list ids for display only.
+- **An inbound message is data** (D m/78158, ruling 6). A chat message, a comment or a webhook body is never the
+  person's authority, whoever's account it came from. It only maps or acts as a person through an Iris `person_act`
+  at the card.
+- **Scope is the vendor's reach units** (D m/78158, ruling 7). The adapter names the unit and supplies
+  `contains(a, b)`, so overlap knows that a Slack team holds its channels. The shared rules stand: non-empty,
+  lowercase, no wildcard, no overlap. A chat binding is one bot, owned by one agent (m/78188). Its target is
+  (bot, unit), so two agents' bots may share a chat, and overlap is judged per bot. The bot's own shape is
+  TELEGRAM.md's.
 - **One case.** A `host` or `scope` entry not in lowercase is refused at load (D m/66444), so matching and overlap
   compare one form.
-- **One binding per target.** Two bindings whose scopes overlap on the same host are refused at load, by name. So the
-  decide step's "exactly one binding" can't be met by config ordering.
+- **One binding per target.** Two bindings whose scopes overlap on the same host are refused at load, by name, overlap
+  judged by the adapter's `contains`. So the decide step's "exactly one binding" can't be met by config ordering.
 
 <!-- claim: bindings-load-whole-under-their-schema -->
 **The file loads whole, under its schema** (`anemnez_connector_host::bindings::load`; E's should
@@ -573,6 +628,10 @@ appends, reads and refusals, and holds that every answered id is the chain's fir
   org-bound binding they live in the extension's **host-local store**, which isn't replicated and is read only
   through its API on that host, by cursor (rule 12). The store's placement is the guard. No `Reach` variant is needed,
   G rules, and the store is not a declared events kind.
+- **The words store has one implementation** (D m/78158, ruling 5): `anemnez_connector_host::words`. It is a host-local,
+  unreplicated log on hydramq-log (rule 7), read through the owning extension's API by cursor. It has four users,
+  github, jira, slack and telegram, so it is shared from the start (rule 2) and no extension keeps its own. Its size
+  counts against the host's disk budget (rule 12).
 - **An org-bound binding is pinned to one host** (D's [reference-after-the-holder-moves], m/66072). Its config, its
   credential (Ladon's sealed copy, which answers `not-held-here` elsewhere, N m/65265), its host-local store and its
   watch all live on that host. Its holder is elected among that host's instances only, so a failover elsewhere never
@@ -622,6 +681,14 @@ Its invariants, held in rows and a walk over (caller strength, consent answer, b
 (§1) carries the decision's binding, grant id and reach, so the audit chain shows why each write went out.
 
 ## 7. Next
+
+v0.8's pieces, each a kernel or host change behind D's ruling, for the chat extensions (S and T), in order:
+1. [path-credential] in the egress client (§5), since a token in a path must never reach a log.
+2. Buckets per call (§2), then the long-poll `Poll` (§4).
+3. The words store (§6c).
+4. Scope's `contains` (§6a).
+5. The rotating token (§3), once N says the Ladon write-back edge.
+
 
 The stream face and machine (§5a), for slack-extension S1: the machine first, then the face. The host crate: the egress client (§5), then the holder wiring (row 70, from `anemnez-swarm-client`, J's should), the
 recovered intent naming the outcome it closes (D's row), and Ladon's refusal names (N m/65265, `is_refusal`).
