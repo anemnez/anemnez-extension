@@ -15,6 +15,19 @@ pub mod protos {
 
     /// Where each proto sits under an include root, as `import` names it.
     pub const FILES: [(&str, &str); 1] = [("anemnez/forge/v1/discovery.proto", DISCOVERY)];
+
+    /// Write every proto under `root`. Kept one release (J m/81079: its removal would break a patch); write with
+    /// `anemnez_extension::protos::write_files(root, &FILES)`, the one writer, which stamps what it writes.
+    ///
+    /// # Errors
+    /// The filesystem's.
+    #[deprecated(note = "write with anemnez_extension::protos::write_files(root, &FILES), the one writer")]
+    pub fn write_all(root: &std::path::Path) -> std::io::Result<()> {
+        FILES.iter().try_for_each(|(path, text)| {
+            let file = root.join(path);
+            file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, text))
+        })
+    }
 }
 
 #[cfg(test)]
