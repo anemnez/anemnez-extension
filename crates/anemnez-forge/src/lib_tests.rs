@@ -8,6 +8,11 @@ use anemnez_extension::descriptor::check_descriptor;
 
 /// forge.v1's FileDescriptorSet, imports included, as protoc builds it from what `write_all` writes.
 fn descriptor_set() -> Vec<u8> {
+    descriptor_set_with(&[])
+}
+
+/// As [`descriptor_set`], with a product's own protos (`(path, text)`) compiled beside forge.v1's.
+fn descriptor_set_with(own: &[(&str, &str)]) -> Vec<u8> {
     let dir = tempfile::tempdir().expect("a temp dir");
     let root = dir.path().join("proto");
     super::protos::write_all(&root).expect("forge's protos written");
@@ -19,6 +24,12 @@ fn descriptor_set() -> Vec<u8> {
         .arg(format!("-I{}", root.display()))
         .arg("--include_imports")
         .arg(format!("--descriptor_set_out={}", out.display()));
+    for (path, text) in own {
+        let at = root.join(path);
+        std::fs::create_dir_all(at.parent().expect("a parent")).expect("its directory");
+        std::fs::write(&at, text).expect("the product's own proto");
+        command.arg(at);
+    }
     for (path, _) in super::protos::FILES {
         command.arg(root.join(path));
     }
@@ -27,11 +38,33 @@ fn descriptor_set() -> Vec<u8> {
     std::fs::read(&out).expect("the descriptor set")
 }
 
+/// A product's own contract, served beside forge.v1 as github-extension serves it (S m/80443).
+const OWN: &str = r#"syntax = "proto3";
+package tested.v1;
+import "anemnez/extension/v1/options.proto";
+service Tested {
+  option (anemnez.extension.v1.anemnez_service) = {
+    contract: "tested" version: "1.0.0" cursor_scope: INSTANCE guidance: "A product serving forge.v1 beside its own."
+  };
+  rpc Ping(PingRequest) returns (PingReply) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "Answers."
+      result: { bound: 1 }
+      effect: READ presence: FULL permission: ALLOW callers: AGENT
+    };
+  }
+}
+message PingRequest {}
+message PingReply {}
+"#;
+
+/// CONTRACT.md one-describe-serves-several-contracts: forge.v1 is shared in its own proto, so a product serves it beside
+/// its own contract with nothing set by hand, and every method of both is offered (S m/80443: own-twice before).
 #[test]
 fn every_forge_method_passes_the_extension_contracts_descriptor_check() {
-    let methods = match check_descriptor(&descriptor_set()) {
+    let methods = match check_descriptor(&descriptor_set_with(&[("tested/v1/tested.proto", OWN)])) {
         Ok(methods) => methods,
-        Err(refusals) => panic!("forge.v1 refused: {refusals:#?}"),
+        Err(refusals) => panic!("forge.v1 beside a product's own refused: {refusals:#?}"),
     };
     let mut paths: Vec<&str> = methods.iter().map(|m| m.path.as_str()).collect();
     paths.sort_unstable();
@@ -42,9 +75,17 @@ fn every_forge_method_passes_the_extension_contracts_descriptor_check() {
             "/anemnez.forge.v1.Discovery/Orgs",
             "/anemnez.forge.v1.Discovery/Repo",
             "/anemnez.forge.v1.Discovery/Repos",
+            "/tested.v1.Tested/Ping",
         ],
-        "every Discovery method is offered"
+        "every Discovery method is offered, beside the product's own"
     );
+}
+
+/// forge.v1 alone is no product: with no own service beside it, it's refused as own-missing, never served as one.
+#[test]
+fn forge_alone_is_refused_as_no_products_own() {
+    let refusals = check_descriptor(&descriptor_set()).expect_err("refused alone");
+    assert!(format!("{refusals:?}").contains("OwnMissing"), "{refusals:#?}");
 }
 
 #[test]
