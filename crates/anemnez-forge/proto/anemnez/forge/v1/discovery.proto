@@ -11,11 +11,13 @@ package anemnez.forge.v1;
 import "anemnez/extension/v1/options.proto";
 
 service Discovery {
+  // A contract served by many products, beside each one's own (CONTRACT.md one-describe-serves-several-contracts):
+  // shared, so no product sets it by hand. Guidance and cursor scope are the serving product's own
+  // (shared-carries-own-option), said on its own service.
   option (anemnez.extension.v1.anemnez_service) = {
     contract: "forge"
     version: "1.0.0"
-    cursor_scope: INSTANCE
-    guidance: "Which forge accounts you act through, the orgs each sees and their repos, from any forge.\nStart with Accounts; Repo finds a repo by name and answers every match, so pick by url when there are several."
+    shared: true
   };
 
   rpc Accounts(AccountsRequest) returns (AccountsReply) {
