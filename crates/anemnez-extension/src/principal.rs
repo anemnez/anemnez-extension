@@ -278,7 +278,13 @@ impl<E: std::fmt::Debug + std::fmt::Display> std::error::Error for Unminted<E> {
 /// [`Unminted::Malformed`] for claims a product would refuse for their shape, before `sign` is asked;
 /// [`Unminted::Unsigned`] with `sign`'s own refusal.
 pub fn mint_by<E>(claims: &Claims, sign: impl FnOnce(&[u8]) -> Result<[u8; 64], E>) -> Result<String, Unminted<E>> {
-    let malformed = |r: Refusal| Unminted::Malformed(r.to_string());
+    // The reason itself, never Refusal's Display, which says "malformed: " again (M m/81755).
+    let malformed = |r: Refusal| {
+        Unminted::Malformed(match r {
+            Refusal::Malformed(why) => why,
+            other => other.to_string(),
+        })
+    };
     plausible("issued_ms", claims.issued_ms).map_err(malformed)?;
     plausible("expires_ms", claims.expires_ms).map_err(malformed)?;
     let life_ms = claims
@@ -552,6 +558,15 @@ mod tests {
         let by = mint_by(&claims(), |message| Ok::<_, String>(key.sign(message).to_bytes())).unwrap();
         assert_eq!(by, mint(&claims(), &SEED).unwrap());
         decode(&by).unwrap().verify(&signed::public_key(Alg::Ed25519, &SEED)).unwrap();
+    }
+
+    /// M m/81755 (mint-errors-unchanged): `mint`'s refusal is the reason itself, never a Display wrapped again.
+    #[test]
+    fn mint_refuses_an_implausible_time_by_its_reason_alone() {
+        let seconds = Claims { issued_ms: NOW_MS / 1_000, ..claims() };
+        let refused = mint(&seconds, &SEED).expect_err("a time in seconds is refused");
+        let why = format!("issued_ms {} is not a Unix millisecond between 2020 and 2100", NOW_MS / 1_000);
+        assert_eq!(refused, Refusal::Malformed(why));
     }
 
     /// A signer that can't sign (a locked keychain, a key gone) is refused by its own cause, never a panic or an empty
