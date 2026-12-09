@@ -168,6 +168,19 @@ attempt never exceeds `policy.attempts`; no deadline is later than `total_until`
 `Done` from an `Ok` answer or a read-back of `Ours`; a not-read-backable Write never resends after `Unclear`;
 a `Lagging` Write never resends on `Absent` inside its settle window; a Read never enters `Unclear` or `Reading`; settled states take no event.
 
+**The host** (`anemnez_connector_host::call_host::run`): the call machine run to its end for one call, through the
+adapter's and the product's `Calls` (its fence, the intent's append, the send, the read-back and the outcome's append),
+so no extension hosts the machine itself (rule 2). Every action is raced against the machine's one deadline, inside
+`total_until`, and a stuck one is a `Tick` the machine decides on (rule 4). The fence is read from `Calls` with every
+event, so a lease lost mid-call stops the next send. The outcome's append, the one write the machine doesn't time, is
+bounded by `OUTCOME_WITHIN` (5 s); one that doesn't land leaves the intent unanswered, for the next settle by
+read-back. Buckets are asked inside the adapter's `send` until the rate host lands (§7, item 2).
+
+<!-- claim: the-call-host-runs-the-machine-to-its-end -->
+**The call host runs the machine to its end.** A Write is fenced by its intent before it leaves, a silent send is the
+machine's to call at its bound and settles by read-back, the fence is asked again before every send, a Write that
+may have landed past its bound leaves its intent unanswered, and a Read writes no intent and one outcome.
+
 ## 2. rate
 
 <!-- claim: a-rate-wait-is-capped -->
