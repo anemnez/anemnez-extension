@@ -61,6 +61,10 @@ struct Wire {
     publisher: String,
     proof: Strength,
     cause: Cause,
+    /// Read since 12-09 (rule 8's first step), written only once every reader takes it: a reader before it refuses
+    /// an unknown field, so the stamp would read as malformed there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hops: Option<u32>,
 }
 
 /// What a router stamps on a route's call.
@@ -72,6 +76,9 @@ pub struct RouteStamp {
     pub publisher: Name,
     pub proof: Proof,
     pub cause: Cause,
+    /// How many route calls led to this one, as the router kernel counted them: what the router host's loop bound
+    /// reads (ergon:M/route-stamp-hops). `None` when the stamp doesn't say, as every stamp before it doesn't.
+    pub hops: Option<u32>,
 }
 
 impl RouteStamp {
@@ -79,7 +86,14 @@ impl RouteStamp {
     /// above it.
     #[must_use]
     pub fn new(route: impl Into<String>, version: u32, publisher: Name, proof: Proof, cause: Cause) -> RouteStamp {
-        RouteStamp { route: route.into(), version, publisher, proof: proof.min(Proof::Placed), cause }
+        RouteStamp { route: route.into(), version, publisher, proof: proof.min(Proof::Placed), cause, hops: None }
+    }
+
+    /// The stamp saying the call's `hops`. Rule 8's second step: a router sets it only once every reader of its
+    /// product takes it (this crate from 12-09's release on), since a reader before it refuses the stamp.
+    #[must_use]
+    pub fn with_hops(self, hops: u32) -> RouteStamp {
+        RouteStamp { hops: Some(hops), ..self }
     }
 
     /// The stamp as [`ROUTE_METADATA_KEY`] carries it.
@@ -92,6 +106,7 @@ impl RouteStamp {
             publisher: self.publisher.as_str().to_owned(),
             proof,
             cause: self.cause.clone(),
+            hops: self.hops,
         };
         serde_json::to_vec(&wire).unwrap_or_default()
     }
@@ -111,7 +126,14 @@ impl RouteStamp {
             Strength::Claimed => Proof::Claimed,
             Strength::Placed => Proof::Placed,
         };
-        Ok(RouteStamp { route: wire.route, version: wire.version, publisher, proof, cause: wire.cause })
+        Ok(RouteStamp {
+            route: wire.route,
+            version: wire.version,
+            publisher,
+            proof,
+            cause: wire.cause,
+            hops: wire.hops,
+        })
     }
 }
 
@@ -124,6 +146,8 @@ pub struct Acting {
     pub publisher: Name,
     pub proof: Proof,
     pub cause: Cause,
+    /// The call's hops, as its believed stamp said them; `None` when it didn't.
+    pub hops: Option<u32>,
 }
 
 /// Read a call's route stamp onto its judged `caller`: believed, as [`Subject::route`], only when the peer's code is
@@ -152,8 +176,8 @@ pub fn read_route(caller: &mut Caller, stamp: Option<&[u8]>, own: Option<&Code>)
         caller.noted.push((ROUTE_STAMP_NOT_BELIEVED, why));
         return;
     }
-    let RouteStamp { route, version, publisher, proof, cause } = stamp;
-    caller.on_behalf.route = Some(Acting { route, version, publisher, proof, cause });
+    let RouteStamp { route, version, publisher, proof, cause, hops } = stamp;
+    caller.on_behalf.route = Some(Acting { route, version, publisher, proof, cause, hops });
 }
 
 impl Caller {
