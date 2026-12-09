@@ -7,7 +7,7 @@ github-extension `docs/plans/INIT.md` §2a-b and §4. Where it lives is M's ruli
 ## 1. Shape (M's ruling)
 
 - **The protos are text.** They live under `crates/anemnez-forge/proto/anemnez/forge/v1/` and are exported as `protos::*`
-  with `protos::write_all`, the way anemnez-extension exports its own. A consumer writes them beside anemnez-extension's
+  as `protos::FILES`, written by `anemnez_extension::protos::write_files`, the one writer (rule 2). A consumer writes them beside anemnez-extension's
   and generates its own stubs. Generated stubs ship here only once two consumers want the same ones, as a feature of
   this crate, never as a second copy (rule 2).
 - **Every method carries extension.v1's options** (effect, callers, permission, result and, where it matters, route).

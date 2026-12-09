@@ -21,7 +21,7 @@ prova.test("token-level clone count does not regress past the baseline", {
 
 	local out = prova.root .. "/target/jscpd"
 	fs.remove_all(out)
-	local cmd = { "jscpd", "--min-tokens", "100", "--reporters", "json", "--output", out }
+	local cmd = { "jscpd", "--absolute", "--min-tokens", "100", "--reporters", "json", "--output", out }
 	for _, root in ipairs(roots) do
 		cmd[#cmd + 1] = root
 	end
@@ -29,5 +29,18 @@ prova.test("token-level clone count does not regress past the baseline", {
 	local report = json.decode(fs.read(out .. "/jscpd-report.json"))
 	local clones = report.statistics.total.clones
 	t:expect(clones, "the report carries a clone total"):gte(0)
+	-- A red names what it counted (E m/81040): each clone's two files and lines, and the roots scanned, so a real copy
+	-- reads apart from a host's stray root at once, with no report left to fetch from a lent gate.
+	local base = json.decode(fs.read(prova.root .. "/.prova/baselines/quality.json"))
+	local floor = (base.metrics["rust.duplication.clones"] or {}).value
+	if floor ~= nil and clones > floor then
+		local said = {}
+		for _, d in ipairs(report.duplicates or {}) do
+			said[#said + 1] = string.format("%s:%d-%d = %s:%d-%d", d.firstFile.name, d.firstFile.start, d.firstFile["end"],
+				d.secondFile.name, d.secondFile.start, d.secondFile["end"])
+		end
+		error(string.format("rust.duplication.clones %d past its floor %d: %s (roots scanned: %s)", clones, floor,
+			table.concat(said, "; "), table.concat(roots, ", ")), 0)
+	end
 	measure.ratchet(t, "rust.duplication.clones", clones, { set = "quality" })
 end)

@@ -17,7 +17,8 @@ ruling on m/79215: here, beside `anemnez-forge` (FORGE.md), with M as steward.
 ## 1. Shape (as FORGE.md §1)
 
 - **The protos are text.** They live under `crates/anemnez-tracker/proto/anemnez/tracker/v1/` and are exported as
-  `protos::*` with `protos::write_all`, the way anemnez-forge exports its own. A consumer writes them beside
+  `protos::FILES`, the way anemnez-forge exports its own, and written by `anemnez_extension::protos::write_files`, the
+  one writer (never a `write_all` of its own: rule 2). A consumer writes them beside
   anemnez-extension's and generates its own stubs. Generated stubs ship here only once two consumers want the same
   ones, as a feature of this crate, never as a second copy (rule 2).
 - **Every method carries extension.v1's options** (effect, callers, permission, result and, where it matters, route).

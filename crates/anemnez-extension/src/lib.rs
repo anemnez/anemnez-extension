@@ -59,7 +59,24 @@ pub mod protos {
     /// // then: tonic_build / prost_build with `root` among the include paths
     /// ```
     pub fn write_all(root: &std::path::Path) -> std::io::Result<()> {
-        for (path, text) in FILES {
+        write_files(root, &FILES)
+    }
+
+    /// Write each `(path, text)` of `files` under `root`, only when its bytes differ, stamped with the epoch: the one
+    /// writer for every crate that ships its protos as text (anemnez-forge's and anemnez-chat's `FILES`, and this
+    /// crate's own through [`write_all`]), so none keeps a copy and every one gets the stamp below.
+    ///
+    /// ```no_run
+    /// // build.rs: the contract's protos, then forge's beside them.
+    /// let root = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("proto");
+    /// anemnez_extension::protos::write_all(&root).unwrap();
+    /// // anemnez_extension::protos::write_files(&root, &anemnez_forge::protos::FILES).unwrap();
+    /// ```
+    ///
+    /// # Errors
+    /// The filesystem's.
+    pub fn write_files(root: &std::path::Path, files: &[(&str, &str)]) -> std::io::Result<()> {
+        for (path, text) in files {
             let file = root.join(path);
             if let Some(dir) = file.parent() {
                 std::fs::create_dir_all(dir)?;

@@ -6,7 +6,7 @@ use std::process::Command;
 
 use anemnez_extension::descriptor::check_descriptor;
 
-/// forge.v1's FileDescriptorSet, imports included, as protoc builds it from what `write_all` writes.
+/// forge.v1's FileDescriptorSet, imports included, as protoc builds it from what `write_files` writes.
 fn descriptor_set() -> Vec<u8> {
     descriptor_set_with(&[])
 }
@@ -15,7 +15,7 @@ fn descriptor_set() -> Vec<u8> {
 fn descriptor_set_with(own: &[(&str, &str)]) -> Vec<u8> {
     let dir = tempfile::tempdir().expect("a temp dir");
     let root = dir.path().join("proto");
-    super::protos::write_all(&root).expect("forge's protos written");
+    anemnez_extension::protos::write_files(&root, &super::protos::FILES).expect("forge's protos written");
     anemnez_extension::protos::write_all(&root).expect("extension's protos written");
     let out = dir.path().join("forge.fds");
     let protoc = std::env::var_os("PROTOC").unwrap_or_else(|| "protoc".into());
@@ -91,7 +91,7 @@ fn forge_alone_is_refused_as_no_products_own() {
 #[test]
 fn every_proto_is_written_where_its_import_names_it() {
     let dir = tempfile::tempdir().expect("a temp dir");
-    super::protos::write_all(dir.path()).expect("written");
+    anemnez_extension::protos::write_files(dir.path(), &super::protos::FILES).expect("written");
     for (path, text) in super::protos::FILES {
         assert_eq!(std::fs::read_to_string(dir.path().join(path)).expect("read"), text, "{path}");
     }

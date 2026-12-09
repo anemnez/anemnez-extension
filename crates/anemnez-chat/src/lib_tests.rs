@@ -18,12 +18,12 @@ service Fixture {
 }
 "#;
 
-/// chat.v1's FileDescriptorSet as a product serves it, imports included, as protoc builds it from what `write_all`
+/// chat.v1's FileDescriptorSet as a product serves it, imports included, as protoc builds it from what `write_files`
 /// writes.
 fn descriptor_set() -> Vec<u8> {
     let dir = tempfile::tempdir().expect("a temp dir");
     let root = dir.path().join("proto");
-    super::protos::write_all(&root).expect("chat's protos written");
+    anemnez_extension::protos::write_files(&root, &super::protos::FILES).expect("chat's protos written");
     anemnez_extension::protos::write_all(&root).expect("extension's protos written");
     let own = root.join("chat/fixture/v1/fixture.proto");
     std::fs::create_dir_all(own.parent().expect("a parent")).expect("its dir");
@@ -70,7 +70,7 @@ fn every_chat_method_passes_the_extension_contracts_descriptor_check() {
 #[test]
 fn every_chat_proto_is_written_where_its_import_names_it() {
     let dir = tempfile::tempdir().expect("a temp dir");
-    super::protos::write_all(dir.path()).expect("written");
+    anemnez_extension::protos::write_files(dir.path(), &super::protos::FILES).expect("written");
     for (path, text) in super::protos::FILES {
         assert_eq!(std::fs::read_to_string(dir.path().join(path)).expect("read"), text, "{path}");
     }

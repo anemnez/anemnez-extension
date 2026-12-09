@@ -12,7 +12,7 @@ asked for it is SLACK.md §2. It lives beside anemnez-forge and anemnez-tracker,
 ## 1. Shape (as FORGE.md §1)
 
 - **The protos are text**, under `crates/anemnez-chat/proto/anemnez/chat/v1/`, exported as `protos::*` with
-  `protos::write_all`. A consumer generates its own stubs. Generated stubs ship here only once two consumers want the
+  `protos::FILES`, written by `anemnez_extension::protos::write_files`, the one writer. A consumer generates its own stubs. Generated stubs ship here only once two consumers want the
   same ones, as a feature of this crate (rule 2).
 - **Every method carries extension.v1's options** (effect, callers, permission, result, repeat and, where it
   matters, route and causes). The protos import `anemnez/extension/v1/options.proto` and never copy it. The service
