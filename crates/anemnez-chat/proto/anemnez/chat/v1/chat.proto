@@ -44,6 +44,7 @@ service Chat {
       description: "Replace the text of a message your bot sent. Another party's message is refused NotYours. The same intent again is the same edit."
       result: { one: {} } effect: ACT presence: FULL permission: ASK callers: AGENT
       repeat: { same_by: { field: "intent" } }
+      examples: { args_json: '{"message": "m1", "text": "Built and green, with the logs.", "intent": "m/42-edit"}' caption: "Replace it once" }
     };
   }
   rpc Outcome(OutcomeRequest) returns (OutcomeReply) {
