@@ -17,3 +17,9 @@ reviewers = ["E", "J"]
 [[paths]]
 glob = "crates/anemnez-forge/**"
 reviewers = ["E", "J", "M"]
+
+# The chat-neutral contract (anemnez.chat.v1, docs/specs/CHAT.md; D m/79390): M stewards it, and E and J sit its seats as
+# forge's. Its servers are slack-extension and telegram-extension, and Stoa's bridge calls it.
+[[paths]]
+glob = "crates/anemnez-chat/**"
+reviewers = ["E", "J", "M"]

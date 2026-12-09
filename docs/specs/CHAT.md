@@ -118,7 +118,7 @@ as TRACKER's `Apply`. K adds it to CONNECTOR.
   own. `cursor_scope: INSTANCE`, since an org-bound bot's log is host-local (CONNECTOR §6c). A cursor read on another
   host answers `OnHost { host }`.
 - **A bridge reads through one bot** (D m/79470, §7.1). A Stoa bridge binds a channel to one (bot, chat) and reads
-  that channel's `Inbox` through that one bot. Its read is `callers: PRODUCT`, Stoa allow-listed and confined, and
+  that channel's inbound through that one bot, as `ChannelInbox(channel, after, kinds?)`. Its read is `callers: PRODUCT`, Stoa allow-listed and confined, and
   read only. Posts still leave through each lane's own bot, never the reading bot. A owns the bridge side.
 <!-- claim: a-chat-fact-carries-no-words -->
 - **Facts carry no words.** The server's events (`chat.message.received`, `chat.message.edited`, `chat.mentioned`)
