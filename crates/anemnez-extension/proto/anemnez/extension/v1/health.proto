@@ -20,6 +20,34 @@ message HealthReply {
   // What restarting this instance would cost now, in its own words (D, 2026-11-10: Herald's announce
   // names it for every train that would reload it). Absent: say the product's name only; nobody guesses.
   RestartCost restart_cost = 5;
+  // Each replica group this instance is a member of, by its own view (J m/39914, D m/39835; CONTRACT.md
+  // #health-says-each-replica-groups-view): how a rollout reads a replicated product's leader and whether its group is
+  // whole, by value. Empty when it keeps no replica group. A reader older than this field reads past it; a reply
+  // without it reads as unsaid, never as whole.
+  repeated GroupView groups = 6;
+}
+
+// One member's own view of one replica group.
+message GroupView {
+  // The group's name, as the product names it ("rooms/3").
+  string group = 1;
+  // This instance's node id, as discovery names it.
+  string member = 2;
+  // The term of the leader it knows; 0 = none known.
+  uint64 term = 3;
+  // The leader's node id; empty = none known.
+  string leader = 4;
+  GroupWhole whole = 5;
+  // The members not yet caught up to the leader's commit: said with GROUP_WHOLE_BEHIND.
+  repeated string behind = 6;
+}
+
+// Whether a group is whole by this member's view. Unset (0) reads as GROUP_WHOLE_UNKNOWN: never whole.
+enum GroupWhole {
+  GROUP_WHOLE_UNSPECIFIED = 0;
+  GROUP_WHOLE_WHOLE = 1;
+  GROUP_WHOLE_BEHIND = 2;
+  GROUP_WHOLE_UNKNOWN = 3;
 }
 
 // What a restart costs: live state (which models are warm, how many sessions are attached), so it is
