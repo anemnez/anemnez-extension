@@ -230,29 +230,72 @@ pub fn grpc_body(request_bytes: &[u8]) -> [u8; 32] {
     sha2::Sha256::digest(request_bytes).into()
 }
 
-/// Mint a token for `claims`, signed with the instance's principal key `seed` (the minting
-/// Substrate only).
+/// Mint a token for `claims` from a raw principal key `seed`: for tests and tools only. A product's key is held in
+/// custody (anemnez-secret's signer) and never handed out as bytes, so production code mints through [`mint_by`]; this
+/// is that, with the seed signing inside the closure, so a token's bytes have one writer (D m/81608).
 ///
 /// # Errors
-/// [`Refusal::Malformed`] for claims whose life exceeds [`MAX_TTL_MS`] or runs backwards, or that
-/// encode past [`MAX_ENCODED`]: nothing is minted that a product would refuse for its shape.
+/// [`mint_by`]'s [`Unminted::Malformed`], as a [`Refusal::Malformed`]; a seed in hand never fails to sign.
 pub fn mint(claims: &Claims, seed: &[u8; 32]) -> Result<String, Refusal> {
-    plausible("issued_ms", claims.issued_ms)?;
-    plausible("expires_ms", claims.expires_ms)?;
+    use ed25519_dalek::Signer as _;
+    let key = ed25519_dalek::SigningKey::from_bytes(seed);
+    mint_by(claims, |message| Ok::<_, std::convert::Infallible>(key.sign(message).to_bytes())).map_err(|unminted| {
+        match unminted {
+            Unminted::Malformed(why) => Refusal::Malformed(why),
+            Unminted::Unsigned(never) => match never {},
+        }
+    })
+}
+
+/// Why a token wasn't minted: its claims are no token a product would take, or its signer couldn't sign. Named, never
+/// a panic or an empty token (D m/81608).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Unminted<E> {
+    /// The claims' life exceeds [`MAX_TTL_MS`] or runs backwards, a time isn't plausible, or the token would encode past
+    /// [`MAX_ENCODED`]: nothing is minted that a product would refuse for its shape.
+    Malformed(String),
+    /// The signer refused: a locked keychain, a key gone from custody. Its own cause.
+    Unsigned(E),
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for Unminted<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Malformed(why) => write!(f, "unminted: malformed: {why}"),
+            Self::Unsigned(why) => write!(f, "unminted: the principal key didn't sign: {why}"),
+        }
+    }
+}
+
+impl<E: std::fmt::Debug + std::fmt::Display> std::error::Error for Unminted<E> {}
+
+/// Mint a token for `claims`, signed by `sign`: the instance's principal key, wherever it is held (the minting
+/// Substrate only). `sign` is handed the whole Ed25519 signing message (domain, alg and fields, as
+/// [`signed::message`] frames them) and answers the 64-byte signature, or why it couldn't.
+///
+/// # Errors
+/// [`Unminted::Malformed`] for claims a product would refuse for their shape, before `sign` is asked;
+/// [`Unminted::Unsigned`] with `sign`'s own refusal.
+pub fn mint_by<E>(claims: &Claims, sign: impl FnOnce(&[u8]) -> Result<[u8; 64], E>) -> Result<String, Unminted<E>> {
+    let malformed = |r: Refusal| Unminted::Malformed(r.to_string());
+    plausible("issued_ms", claims.issued_ms).map_err(malformed)?;
+    plausible("expires_ms", claims.expires_ms).map_err(malformed)?;
     let life_ms = claims
         .expires_ms
         .checked_sub(claims.issued_ms)
-        .ok_or_else(|| Refusal::Malformed("expires before issued".into()))?;
+        .ok_or_else(|| Unminted::Malformed("expires before issued".into()))?;
     if life_ms > MAX_TTL_MS {
-        return Err(Refusal::Malformed(format!("a {life_ms} ms life is over MAX_TTL")));
+        return Err(Unminted::Malformed(format!("a {life_ms} ms life is over MAX_TTL")));
     }
     let parts = claims.parts();
-    let sig = signed::sign(DOMAIN, Alg::Ed25519, &parts, seed)?;
-    let mut framed = frame(&parts)?;
-    framed.extend_from_slice(&frame(&[Part::Bytes(&sig)])?);
+    let message = signed::message(DOMAIN, Alg::Ed25519, &parts).map_err(|r| malformed(r.into()))?;
+    let mut framed = frame(&parts).map_err(malformed)?;
+    let sig = sign(&message).map_err(Unminted::Unsigned)?;
+    framed.extend_from_slice(&frame(&[Part::Bytes(&sig)]).map_err(malformed)?);
     let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(framed);
     if token.len() > MAX_ENCODED {
-        return Err(Refusal::Malformed(format!("{} encoded bytes is over {MAX_ENCODED}", token.len())));
+        return Err(Unminted::Malformed(format!("{} encoded bytes is over {MAX_ENCODED}", token.len())));
     }
     Ok(token)
 }
@@ -498,6 +541,34 @@ mod tests {
         let message = signed::message(DOMAIN, Alg::Ed25519, &c.parts()).unwrap();
         let head = signed::message(DOMAIN, Alg::Ed25519, &[]).unwrap().len();
         assert_eq!(&bytes[..message.len() - head], &message[head..]);
+    }
+
+    /// D m/81608, M m/81609: `mint` is `mint_by` over the seed, so a token has one writer: a custody signer handed the
+    /// message mints the very bytes the raw seed does.
+    #[test]
+    fn mint_and_mint_by_give_byte_equal_tokens_for_one_seed() {
+        use ed25519_dalek::Signer as _;
+        let key = ed25519_dalek::SigningKey::from_bytes(&SEED);
+        let by = mint_by(&claims(), |message| Ok::<_, String>(key.sign(message).to_bytes())).unwrap();
+        assert_eq!(by, mint(&claims(), &SEED).unwrap());
+        decode(&by).unwrap().verify(&signed::public_key(Alg::Ed25519, &SEED)).unwrap();
+    }
+
+    /// A signer that can't sign (a locked keychain, a key gone) is refused by its own cause, never a panic or an empty
+    /// token; malformed claims are refused before the signer is asked.
+    #[test]
+    fn a_signer_that_cant_sign_is_refused_by_its_cause() {
+        let locked = mint_by(&claims(), |_| Err::<[u8; 64], _>("the keychain is locked"));
+        assert_eq!(locked, Err(Unminted::Unsigned("the keychain is locked")));
+        assert_eq!(locked.unwrap_err().to_string(), "unminted: the principal key didn't sign: the keychain is locked");
+        let backwards = Claims { expires_ms: NOW_MS - 1, ..claims() };
+        let asked = std::cell::Cell::new(false);
+        let refused = mint_by(&backwards, |_| {
+            asked.set(true);
+            Ok::<_, String>([0; 64])
+        });
+        assert_eq!(refused, Err(Unminted::Malformed("expires before issued".into())));
+        assert!(!asked.get(), "the signer is never asked for claims a product would refuse");
     }
 
     #[test]
