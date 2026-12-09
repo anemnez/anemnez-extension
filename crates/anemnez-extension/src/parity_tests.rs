@@ -109,6 +109,9 @@ fn health_and_restart_cost_carry_the_protos_fields() {
         restart_cost: Some(cost),
     };
     let mut ours = keys(&health);
+    // `groups` is read by `health::groups_of` over the same bytes (wire::HealthGroups, J m/39914), as DescribeEvents
+    // reads DescribeReply's registry: Health holds every other field.
+    ours.push("groups".into());
     ours.sort();
     let mut theirs = proto_fields(protos::HEALTH, "HealthReply");
     theirs.sort();

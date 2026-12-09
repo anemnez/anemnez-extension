@@ -93,6 +93,89 @@ pub struct Health {
     pub restart_cost: Option<RestartCost>,
 }
 
+/// Whether a replica group is whole, by one member's own view (`GroupView.whole`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum Whole {
+    /// Every current member is caught up to the leader's commit.
+    Whole,
+    /// These members aren't yet: never empty.
+    Behind(Vec<String>),
+    /// Not known here (a member just started, or the view said nothing it could be read as): never whole.
+    Unknown,
+}
+
+/// One member's own view of one replica group (`HealthReply.groups`; J m/39914, D m/39835): how a rollout reads a
+/// replicated product's leader and whether its group is whole, by value, never inferred.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct GroupView {
+    /// The group's name, as the product names it.
+    pub group: String,
+    /// This instance's node id, as discovery names it.
+    pub member: String,
+    /// The leader it knows, with its term; `None` when it knows none.
+    pub leader: Option<(u64, String)>,
+    pub whole: Whole,
+}
+
+impl GroupView {
+    /// `member`'s view of `group`.
+    #[must_use]
+    pub fn new(
+        group: impl Into<String>,
+        member: impl Into<String>,
+        leader: Option<(u64, String)>,
+        whole: Whole,
+    ) -> Self {
+        GroupView { group: group.into(), member: member.into(), leader, whole }
+    }
+}
+
+/// What the wire's `GroupWhole` numbers are; 0, unset, reads as [`Whole::Unknown`].
+pub mod group_whole {
+    pub const UNSPECIFIED: i32 = 0;
+    pub const WHOLE: i32 = 1;
+    pub const BEHIND: i32 = 2;
+    pub const UNKNOWN: i32 = 3;
+}
+
+impl From<wire::GroupView> for GroupView {
+    /// Read by value, never as whole on a doubt: a leader with term 0 or no name is none known; `WHOLE` with members
+    /// behind, `BEHIND` with none, or a number this build doesn't know, is [`Whole::Unknown`].
+    fn from(view: wire::GroupView) -> GroupView {
+        let leader = (view.term > 0 && !view.leader.is_empty()).then_some((view.term, view.leader));
+        let whole = match view.whole {
+            group_whole::WHOLE if view.behind.is_empty() => Whole::Whole,
+            group_whole::BEHIND if !view.behind.is_empty() => Whole::Behind(view.behind),
+            _ => Whole::Unknown,
+        };
+        GroupView { group: view.group, member: view.member, leader, whole }
+    }
+}
+
+impl From<&GroupView> for wire::GroupView {
+    fn from(view: &GroupView) -> wire::GroupView {
+        let (term, leader) = view.leader.clone().unwrap_or_default();
+        let (whole, behind) = match &view.whole {
+            Whole::Whole => (group_whole::WHOLE, Vec::new()),
+            Whole::Behind(behind) => (group_whole::BEHIND, behind.clone()),
+            Whole::Unknown => (group_whole::UNKNOWN, Vec::new()),
+        };
+        wire::GroupView { group: view.group.clone(), member: view.member.clone(), term, leader, whole, behind }
+    }
+}
+
+/// The replica groups' views a `Health/Get` answer's bytes carry: empty when it says none (an older product's answer
+/// reads as unsaid, never as whole).
+///
+/// # Errors
+/// The bytes aren't a `HealthReply`.
+pub fn groups_of(reply: &[u8]) -> Result<Vec<GroupView>, prost::DecodeError> {
+    use prost::Message;
+    Ok(wire::HealthGroups::decode(reply)?.groups.into_iter().map(GroupView::from).collect())
+}
+
 impl Health {
     /// The part at `path`, if the component reported it.
     pub fn part(&self, path: &str) -> Option<&Part> {
@@ -143,6 +226,31 @@ pub mod wire {
         pub since: i64,
     }
 
+    /// `HealthReply.groups` alone: decoded from the same bytes as [`HealthReply`], which reads past it, so adding the
+    /// field changed no struct a reader builds.
+    #[derive(Clone, PartialEq, Message)]
+    pub struct HealthGroups {
+        #[prost(message, repeated, tag = "6")]
+        pub groups: Vec<GroupView>,
+    }
+
+    /// `anemnez.extension.v1.GroupView`.
+    #[derive(Clone, PartialEq, Message)]
+    pub struct GroupView {
+        #[prost(string, tag = "1")]
+        pub group: String,
+        #[prost(string, tag = "2")]
+        pub member: String,
+        #[prost(uint64, tag = "3")]
+        pub term: u64,
+        #[prost(string, tag = "4")]
+        pub leader: String,
+        #[prost(int32, tag = "5")]
+        pub whole: i32,
+        #[prost(string, repeated, tag = "6")]
+        pub behind: Vec<String>,
+    }
+
     /// `anemnez.extension.v1.RestartCost`.
     #[derive(Clone, PartialEq, Message)]
     pub struct RestartCost {
@@ -168,6 +276,10 @@ impl From<wire::HealthReply> for Health {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "health_groups_tests.rs"]
+mod health_groups_tests;
 
 /// The most a part's name may be, in bytes.
 pub const PART_NAME_MAX: usize = 128;

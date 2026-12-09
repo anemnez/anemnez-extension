@@ -210,6 +210,8 @@ mod tests {
             as_of: "a1b2c3d4.boot1:9".into(),
             detail: "the index is rebuilding".into(),
             restart_cost: Some(pb::RestartCost { line: "warm".into(), secs: Some(0) }),
+            // Whatever the contract adds later (groups, 6): this row builds against the kernel it's packaged with.
+            ..Default::default()
         };
         let ours = wire::HealthReply {
             state: 3,
