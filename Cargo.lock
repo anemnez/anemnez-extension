@@ -12,6 +12,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "anemnez-chat"
+version = "0.12.0"
+dependencies = [
+ "anemnez-extension",
+ "tempfile",
+]
+
+[[package]]
 name = "anemnez-clock"
 version = "0.1.48+f46ad2c887fc"
 source = "sparse+http://127.0.0.1:7787/crates/index/"

@@ -1,0 +1,15 @@
+[package]
+name = "anemnez-chat"
+description = "The chat-neutral contract (anemnez.chat.v1): its protos as text, for each chat extension to serve and each consumer to call, every method under extension.v1's options"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# No dependencies: the protos are text, as forge's are (CHAT.md §1). A consumer writes them beside anemnez-extension's
+# own options.proto, which every method here imports and this crate never copies, and generates its own stubs.
+
+[dev-dependencies]
+anemnez-extension.workspace = true
+tempfile.workspace = true

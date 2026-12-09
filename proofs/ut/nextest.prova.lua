@@ -442,6 +442,9 @@ spoken_for("decide-never-allows-a-claimed-work-write (an unchecked title is refu
 -- The forge-neutral contract (FORGE.md): forge.v1 passes extension.v1's descriptor check.
 spoken_for("every-forge-method-passes-the-descriptor-check", "tests::every_forge_method_passes_the_extension_contracts_descriptor_check")
 
+-- The chat-neutral contract (CHAT.md §1): chat.v1 passes extension.v1's descriptor check, served beside a product's own.
+spoken_for("every-chat-method-passes-the-descriptor-check", "tests::every_chat_method_passes_the_extension_contracts_descriptor_check")
+
 -- The stream machine (CONNECTOR.md §5a): anemnez_connector::stream, its rows and its walk.
 spoken_for("one-stream-open-and-bounded-by-progress", "stream::tests::a_stream_asks_then_opens_then_is_steady_until_its_silence")
 spoken_for("one-stream-open-and-bounded-by-progress", "stream::tests::only_the_ask_in_flight_opens_a_socket")
