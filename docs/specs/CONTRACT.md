@@ -358,6 +358,19 @@ each part, `as_of`, `detail`, `restart_cost`), decoded by the kernel's `health::
 unknown and why. A state number this build doesn't know reads as `UNKNOWN`. Every reader of another product's Health
 takes it: the SDK's swarm read (`discover::Fabric::health_of`), Fabric's `fabric health`, a rollout's checks.
 
+<!-- claim: health-says-each-replica-groups-view -->
+**Health says each replica group's view** (J m/39914, D m/39835). `groups`, repeated, is this instance's own view of each
+replica group it is a member of: `{group, member, term, leader, whole, behind}`. `member` is this instance's node id as
+discovery names it. `term` 0 or `leader` empty means no leader is known. `whole` is `GROUP_WHOLE_WHOLE`,
+`GROUP_WHOLE_BEHIND` (naming the members in `behind`) or `GROUP_WHOLE_UNKNOWN`, and its unset 0 reads as unknown. It is
+how a rollout reads a replicated product's leader and whether its group is whole, by value, never inferred (a rollout
+moves the leader last and the next member only once the group is whole). A reader reads it by value and never as whole
+on a doubt: WHOLE with members behind, BEHIND naming none, or a number it doesn't know, is unknown. A product keeping no
+replica group says none. A reply from a product older than the field says none too, so it is unsaid, never whole. The
+one asker reads it beside Health in the same ask (`anemnez_extension_client::health_and_groups`, typed
+`health::GroupView`), and -serve's `Board::set_groups` publishes it only on a change. A product fills it from its
+replication library's own view (hydramq-replication's `group_view`).
+
 <!-- claim: health-may-say-what-a-restart-costs -->
 **Health may say what a restart costs** (D, 2026-11-10). `restart_cost`, optional, is `{line, secs}`:
 `line` one sentence a person reads ("qwen-35b-mlx warm (35B, about 40 s to reload) and the embedder"),

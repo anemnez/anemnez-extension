@@ -6,7 +6,7 @@ use anemnez_clock::ManualClock;
 use anemnez_extension::health::{RestartCost, State};
 use anemnez_extension_serve::{Board, Journal, pb};
 
-use super::{HealthUnread, health};
+use super::{HealthUnread, health, health_and_groups};
 
 use crate::test_socket::channel;
 
@@ -95,4 +95,36 @@ async fn a_refused_health_ask_is_said_refused_by_its_name() {
     let Err(HealthUnread::Refused(why)) = &got else { panic!("refused: {got:?}") };
     assert!(why.starts_with("product-caller-unproven: "), "{why}");
     assert!(got.expect_err("refused").to_string().starts_with("health-refused: product-caller-unproven"));
+}
+
+/// J m/39914 through the reader's path: a member's replica-group views, set on its Board, read back by value with its
+/// Health in the one ask; a product that sets none reads as none, never as a whole group.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_members_group_views_read_back_with_its_health_in_one_ask() {
+    use anemnez_extension::health::{GroupView, Whole};
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let manual = ManualClock::new();
+    let board = Board::new(Journal::new("a1b2c3d4.boot1", 8, manual.clock()));
+    board.set(State::Serving, "");
+    let views = vec![
+        GroupView::new("rooms/1", "mb14", Some((7, "studio".to_owned())), Whole::Whole),
+        GroupView::new("rooms/2", "mb14", Some((3, "mb14".to_owned())), Whole::Behind(vec!["mb16".to_owned()])),
+        GroupView::new("rooms/3", "mb14", None, Whole::Unknown),
+    ];
+    assert!(board.set_groups(&views));
+    let quiet = Board::new(Journal::new("a1b2c3d4.boot2", 8, manual.clock()));
+    let channel = serving(dir.path(), board).await;
+    let (got, groups) =
+        health_and_groups(channel.clone(), &manual.clock(), Duration::from_secs(5)).await.expect("answered");
+    assert_eq!(got.state, State::Serving);
+    assert_eq!(groups, views);
+    assert_eq!(
+        health(channel, &manual.clock(), Duration::from_secs(5)).await.expect("answered"),
+        got,
+        "health unchanged"
+    );
+    let other = tempfile::tempdir().expect("a temp dir");
+    let channel = serving(other.path(), quiet).await;
+    let (_, none) = health_and_groups(channel, &manual.clock(), Duration::from_secs(5)).await.expect("answered");
+    assert!(none.is_empty(), "unsaid, never whole");
 }

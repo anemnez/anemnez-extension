@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use anemnez_clock::Clock;
-use anemnez_extension::health::{Health, wire};
+use anemnez_extension::health::{GroupView, Health, groups_of, wire};
 use prost::Message;
 
 /// The method path Health is asked on.
@@ -54,6 +54,20 @@ impl std::error::Error for HealthUnread {}
 /// # Errors
 /// [`HealthUnread`], by name: unanswered within the bound or unreachable, refused, or not a `HealthReply`.
 pub async fn health(channel: impl crate::Carries, clock: &Clock, within: Duration) -> Result<Health, HealthUnread> {
+    health_and_groups(channel, clock, within).await.map(|(health, _)| health)
+}
+
+/// [`health`], with each replica group's view the answer carries (`HealthReply.groups`; J m/39914): the same one ask,
+/// for a reader that judges a replicated product's leader and whether its group is whole (Fabric's rollout). Empty
+/// when the product says none, an older product's answer included: unsaid, never whole.
+///
+/// # Errors
+/// As [`health`].
+pub async fn health_and_groups(
+    channel: impl crate::Carries,
+    clock: &Clock,
+    within: Duration,
+) -> Result<(Health, Vec<GroupView>), HealthUnread> {
     // `HealthRequest` has no fields: its encoding is empty.
     let call = crate::unary(channel, HEALTH_PATH, Vec::new(), tonic::metadata::MetadataMap::new());
     let answered = clock
@@ -66,9 +80,11 @@ pub async fn health(channel: impl crate::Carries, clock: &Clock, within: Duratio
         }
         _ => HealthUnread::Refused(status.message().to_owned()),
     })?;
-    let reply = wire::HealthReply::decode(bytes.as_slice())
-        .map_err(|e| HealthUnread::Malformed(format!("Health/Get's answer isn't a HealthReply: {e}")))?;
-    Ok(reply.into())
+    let malformed =
+        |e: prost::DecodeError| HealthUnread::Malformed(format!("Health/Get's answer isn't a HealthReply: {e}"));
+    let reply = wire::HealthReply::decode(bytes.as_slice()).map_err(malformed)?;
+    let groups = groups_of(&bytes).map_err(malformed)?;
+    Ok((reply.into(), groups))
 }
 
 #[cfg(test)]

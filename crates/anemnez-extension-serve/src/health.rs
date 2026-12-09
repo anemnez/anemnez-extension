@@ -109,6 +109,33 @@ impl Board {
         true
     }
 
+    /// Make the replica groups' views exactly `groups`, this instance's own view of each group it is a member of
+    /// (`HealthReply.groups`; J m/39914): what a rollout reads its leader and wholeness by. Publishes only on a
+    /// change, answering whether there was one, so a product may set it on every look at its groups.
+    pub fn set_groups(&self, groups: &[anemnez_extension::health::GroupView]) -> bool {
+        let want: Vec<pb::GroupView> = groups
+            .iter()
+            .map(|view| {
+                let wire = anemnez_extension::health::wire::GroupView::from(view);
+                pb::GroupView {
+                    group: wire.group,
+                    member: wire.member,
+                    term: wire.term,
+                    leader: wire.leader,
+                    whole: wire.whole,
+                    behind: wire.behind,
+                }
+            })
+            .collect();
+        let mut reply = self.reply();
+        if reply.groups == want {
+            return false;
+        }
+        reply.groups = want;
+        self.publish(&mut reply);
+        true
+    }
+
     /// The snapshot, with the cursor it is true as of.
     pub fn get(&self) -> pb::HealthReply {
         let reply = self.reply();
@@ -210,6 +237,7 @@ mod tests {
             as_of: "a1b2c3d4.boot1:9".into(),
             detail: "the index is rebuilding".into(),
             restart_cost: Some(pb::RestartCost { line: "warm".into(), secs: Some(0) }),
+            groups: Vec::new(),
         };
         let ours = wire::HealthReply {
             state: 3,
@@ -232,6 +260,63 @@ mod tests {
         .expect("decodes");
         assert_eq!(unset.restart_cost.and_then(|c| c.secs), None, "an unmeasured cost stays unset, never 0");
         assert_eq!(anemnez_extension::health::State::from_wire(99), anemnez_extension::health::State::Unknown);
+    }
+
+    /// J m/39914: the kernel's GroupView wire is the generated one byte for byte, `GROUP_WHOLE_UNSPECIFIED` is 0, and
+    /// a reader older than `groups` reads the same reply past them: the reply's other fields as they were.
+    #[test]
+    fn the_kernels_group_wire_is_the_served_reply_byte_for_byte() {
+        use anemnez_extension::health::{group_whole, wire};
+        use prost::Message;
+        let served = pb::GroupView {
+            group: "rooms/2".into(),
+            member: "mb14".into(),
+            term: 3,
+            leader: "studio".into(),
+            whole: pb::GroupWhole::Behind as i32,
+            behind: vec!["mb16".into(), "mb14".into()],
+        };
+        let ours = wire::GroupView {
+            group: "rooms/2".into(),
+            member: "mb14".into(),
+            term: 3,
+            leader: "studio".into(),
+            whole: group_whole::BEHIND,
+            behind: vec!["mb16".into(), "mb14".into()],
+        };
+        assert_eq!(served.encode_to_vec(), ours.encode_to_vec(), "the same bytes");
+        let numbers = [
+            (pb::GroupWhole::Unspecified, group_whole::UNSPECIFIED),
+            (pb::GroupWhole::Whole, group_whole::WHOLE),
+            (pb::GroupWhole::Behind, group_whole::BEHIND),
+            (pb::GroupWhole::Unknown, group_whole::UNKNOWN),
+        ];
+        for (generated, kernel) in numbers {
+            assert_eq!(generated as i32, kernel, "{generated:?}");
+        }
+        let reply = pb::HealthReply { state: pb::State::Serving as i32, groups: vec![served], ..Default::default() };
+        let bytes = reply.encode_to_vec();
+        let older = wire::HealthReply::decode(bytes.as_slice()).expect("an older reader reads past groups");
+        assert_eq!(older.state, 2);
+        let groups = wire::HealthGroups::decode(bytes.as_slice()).expect("decodes").groups;
+        assert_eq!(groups, vec![ours]);
+    }
+
+    /// Set as often as a product looks: only a change publishes.
+    #[test]
+    fn setting_the_same_groups_again_publishes_nothing() {
+        use anemnez_extension::health::{GroupView, Whole};
+        let (board, journal) = board();
+        let whole = [GroupView::new("rooms/1", "mb14", Some((7, "studio".to_owned())), Whole::Whole)];
+        assert!(board.set_groups(&whole));
+        let head = journal.head();
+        assert!(!board.set_groups(&whole), "the same views publish nothing");
+        assert_eq!(journal.head(), head);
+        let behind =
+            [GroupView::new("rooms/1", "mb14", Some((7, "studio".to_owned())), Whole::Behind(vec!["mb16".into()]))];
+        assert!(board.set_groups(&behind));
+        assert!(board.set_groups(&[]), "and none at all is a change");
+        assert!(board.get().groups.is_empty());
     }
     use super::*;
     use anemnez_clock::ManualClock;
