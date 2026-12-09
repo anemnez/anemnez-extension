@@ -109,3 +109,21 @@ fn a_route_stamp_reads_back_as_written() {
     assert_eq!(RouteStamp::from_metadata(&written.to_metadata()), Ok(written));
     assert!(RouteStamp::from_metadata(b"{\"route\":\"\"}").is_err());
 }
+
+/// ergon:M/route-stamp-hops: a stamp's hops are written only when set, read back as written, believed with the rest,
+/// and a stamp written before them (no hops) still reads, as `None`. Rule 8's first step: readers take the field
+/// before any router writes it.
+#[test]
+fn a_stamps_hops_are_read_with_the_rest_and_an_older_stamp_still_reads() {
+    let cause = Cause::new("ergon:item/7#12", "item/7", 12);
+    let plain = RouteStamp::new("themis-follows", 3, name("G"), Proof::Placed, cause);
+    assert!(!String::from_utf8_lossy(&plain.to_metadata()).contains("hops"), "unset, never written");
+    let hopped = plain.clone().with_hops(4);
+    assert_eq!(RouteStamp::from_metadata(&hopped.to_metadata()).map(|s| s.hops), Ok(Some(4)));
+    let older = br#"{"route":"r","version":1,"publisher":"G","proof":"placed","cause":{"address":"p:s#1","subject":"s","offset":1}}"#;
+    assert_eq!(RouteStamp::from_metadata(older).map(|s| s.hops), Ok(None), "a stamp from before hops still reads");
+    let themis = code("ai.anemnez.themisd");
+    let mut caller = local(&Ok(themis.clone()));
+    read_route(&mut caller, Some(&hopped.to_metadata()), Some(&themis));
+    assert_eq!(caller.route().map(|a| a.hops), Some(Some(4)), "believed with the rest");
+}
