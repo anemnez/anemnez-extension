@@ -75,9 +75,16 @@ fn every_forge_method_passes_the_extension_contracts_descriptor_check() {
             "/anemnez.forge.v1.Discovery/Orgs",
             "/anemnez.forge.v1.Discovery/Repo",
             "/anemnez.forge.v1.Discovery/Repos",
+            "/anemnez.forge.v1.PullRequests/Comment",
+            "/anemnez.forge.v1.PullRequests/Comments",
+            "/anemnez.forge.v1.PullRequests/Get",
+            "/anemnez.forge.v1.PullRequests/List",
+            "/anemnez.forge.v1.PullRequests/Open",
+            "/anemnez.forge.v1.PullRequests/RequestReview",
+            "/anemnez.forge.v1.PullRequests/Update",
             "/tested.v1.Tested/Ping",
         ],
-        "every Discovery method is offered, beside the product's own"
+        "every Discovery and PullRequests method is offered, beside the product's own"
     );
 }
 
@@ -94,5 +101,34 @@ fn every_proto_is_written_where_its_import_names_it() {
     anemnez_extension::protos::write_files(dir.path(), &super::protos::FILES).expect("written");
     for (path, text) in super::protos::FILES {
         assert_eq!(std::fs::read_to_string(dir.path().join(path)).expect("read"), text, "{path}");
+    }
+}
+
+/// FORGE.md a-forge-write-is-settled-by-its-call: Open and Comment are the same call by their `call` id, so an answer lost
+/// on the way is read back by it rather than sent blind; every PullRequests write changes the forge (ACT) and asks
+/// (ASK), and every read is READ and ALLOW.
+#[test]
+fn a_forge_write_is_settled_by_its_call() {
+    use anemnez_extension::options::{Effect, Permission, Repeat};
+    let methods = check_descriptor(&descriptor_set_with(&[("tested/v1/tested.proto", OWN)])).expect("served");
+    let of = |op: &str| {
+        methods
+            .iter()
+            .find(|m| m.path == format!("/anemnez.forge.v1.PullRequests/{op}"))
+            .unwrap_or_else(|| panic!("{op} is offered"))
+    };
+    for op in ["Open", "Comment"] {
+        assert!(
+            matches!(&of(op).options.repeat, Repeat::SameBy { field, .. } if field == "call"),
+            "{op} is the same call by its call id: {:?}",
+            of(op).options.repeat
+        );
+    }
+    for op in ["Open", "Update", "Comment", "RequestReview"] {
+        assert_eq!((of(op).options.effect, of(op).options.permission), (Effect::Act, Permission::Ask), "{op}");
+    }
+    for op in ["Get", "List", "Comments"] {
+        assert_eq!((of(op).options.effect, of(op).options.permission), (Effect::Read, Permission::Allow), "{op}");
+        assert_eq!(of(op).options.repeat, Repeat::None, "{op}");
     }
 }

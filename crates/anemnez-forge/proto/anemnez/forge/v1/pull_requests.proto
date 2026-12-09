@@ -1,0 +1,268 @@
+// anemnez.forge.v1.PullRequests: open, read, update and comment on a forge's pull requests (merge requests on GitLab),
+// from any forge (github-extension INIT.md §4, phase 2). Its readers never learn which forge answered.
+//
+// Every write is settled by value (house rule 5). Open and Comment take a `call` id, the caller's own, which the serving
+// product writes into the body as a hidden marker: a call whose answer never came is read back from the forge by it,
+// never sent blind, and a second call with the same id is the same call. Agents never approve or merge here: approval
+// is a person's review on the forge, and Merge comes in its own change, a person's act.
+syntax = "proto3";
+
+package anemnez.forge.v1;
+
+import "anemnez/extension/v1/options.proto";
+import "anemnez/forge/v1/discovery.proto";
+
+service PullRequests {
+  // Shared beside each serving product's own (CONTRACT.md one-describe-serves-several-contracts), a contract of its
+  // own so it never meets Discovery's as contract-twice; its tools flatten to forge_prs_<op>.
+  option (anemnez.extension.v1.anemnez_service) = {
+    contract: "forge_prs"
+    version: "1.0.0"
+    shared: true
+  };
+
+  rpc Open(OpenRequest) returns (OpenReply) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "Open a pull request from head into base. Pass a call id of your own: an answer lost on the way is read back by it, and the same call id again is the same call, so asking again never opens a second."
+      result: { one: {} } effect: ACT presence: FULL permission: ASK callers: AGENT
+      bound_secs: 60
+      repeat: { same_by: { field: "call" } }
+      examples: { args_json: '{"account": "personal", "owner": "anemnez", "repo": "horai", "head": "s/fix-walk", "base": "main", "title": "Fix the walk", "body": "Why and what.", "call": "s-fix-walk-1"}' caption: "Open one" }
+    };
+  }
+  rpc Get(GetRequest) returns (PullRequest) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "One pull request by its number: its state, head and base, and who opened it."
+      result: { one: {} } effect: READ presence: FULL permission: ALLOW callers: AGENT
+      bound_secs: 30
+    };
+  }
+  rpc List(ListRequest) returns (ListReply) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "A repo's pull requests, a page at a time, newest first; by head to find the one from a branch. Pass the reply's next as cursor until it is empty."
+      result: { cursor: {} } effect: READ presence: FULL permission: ALLOW callers: AGENT
+      bound_secs: 30
+      examples: { args_json: '{"account": "personal", "owner": "anemnez", "repo": "horai", "head": "s/fix-walk", "cursor": ""}' caption: "The pull requests from one branch" }
+    };
+  }
+  rpc Update(UpdateRequest) returns (PullRequest) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "Change a pull request's title, body or base, or close or reopen it. Only the fields you set change; its marker stays in the body."
+      result: { one: {} } effect: ACT presence: FULL permission: ASK callers: AGENT
+      bound_secs: 30
+    };
+  }
+  rpc Comment(CommentRequest) returns (CommentReply) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "Comment on a pull request. Pass a call id of your own, as Open takes: the same call id again is the same comment."
+      result: { one: {} } effect: ACT presence: FULL permission: ASK callers: AGENT
+      bound_secs: 60
+      repeat: { same_by: { field: "call" } }
+    };
+  }
+  rpc Comments(CommentsRequest) returns (CommentsReply) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "A pull request's comments and review comments, oldest first, a page at a time: pass the reply's next as cursor until it is empty."
+      result: { cursor: {} } effect: READ presence: FULL permission: ALLOW callers: AGENT
+      bound_secs: 30
+    };
+  }
+  rpc RequestReview(RequestReviewRequest) returns (RequestReviewReply) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "Ask people or teams to review a pull request. Asking someone already asked changes nothing."
+      result: { bound: 64 } effect: ACT presence: FULL permission: ASK callers: AGENT
+      bound_secs: 30
+    };
+  }
+}
+
+// Where a pull request stands.
+enum PullState {
+  PULL_STATE_UNSPECIFIED = 0;
+  OPEN = 1;
+  CLOSED = 2;
+  MERGED = 3;
+}
+
+// Which pull requests a listing answers.
+enum PullFilter {
+  // Every state: what a read-back by head asks, so a call's PR closed since is still found.
+  ALL = 0;
+  ONLY_OPEN = 1;
+  ONLY_CLOSED = 2;
+}
+
+// Where a comment sits.
+enum CommentKind {
+  COMMENT_KIND_UNSPECIFIED = 0;
+  // On the conversation.
+  CONVERSATION = 1;
+  // On a line of the diff, in a review.
+  REVIEW = 2;
+}
+
+// The repo a call is about, and the account it acts through.
+message RepoRef {
+  // The binding's id, as Discovery's Accounts answers it.
+  string account = 1;
+  string owner = 2;
+  string repo = 3;
+}
+
+message PullRequest {
+  RepoRef repo = 1;
+  // Discovery's Account.host: the forge it lives on.
+  string host = 2;
+  uint64 number = 3;
+  string title = 4;
+  // As the forge holds it, the marker included.
+  string body = 5;
+  string head = 6;
+  string base = 7;
+  // The commit the head names now.
+  string head_sha = 8;
+  PullState state = 9;
+  bool draft = 10;
+  // Its author's login on the forge: the App's for an agent's, so `call` says whose call opened it.
+  string author = 11;
+  // The call id its body's marker names, empty when it carries none (one a person opened).
+  string call = 12;
+  string url = 13;
+}
+
+message OpenRequest {
+  string account = 1;
+  string owner = 2;
+  string repo = 3;
+  // The branch with the change. Another owner's fork as `owner:branch`.
+  string head = 4;
+  string base = 5;
+  string title = 6;
+  // The caller's text; the marker is written after it.
+  string body = 7;
+  bool draft = 8;
+  // The caller's own id for this call: non-empty, no whitespace. The same id again is the same call.
+  string call = 9;
+}
+
+// A pull request from the head that isn't this call's.
+message Theirs {
+  uint64 number = 1;
+  string author = 2;
+  string url = 3;
+}
+
+message OpenReply {
+  oneof outcome {
+    // The pull request this call opened.
+    PullRequest opened = 1;
+    // The head already has an open pull request into this base that isn't this call's: each one. Nothing was opened.
+    Lost lost = 2;
+    // Unsettled at the call's bound: why. Never a loss; List by head with the same call id settles it.
+    string unclear = 3;
+  }
+  // Opened, found by its marker after an answer was lost, rather than answered.
+  bool read_back = 4;
+}
+
+message Lost {
+  repeated Theirs theirs = 1;
+}
+
+message GetRequest {
+  string account = 1;
+  string owner = 2;
+  string repo = 3;
+  uint64 number = 4;
+}
+
+message ListRequest {
+  string account = 1;
+  string owner = 2;
+  string repo = 3;
+  // Only those from this branch (`owner:branch` for a fork), when given.
+  string head = 4;
+  PullFilter filter = 5;
+  string cursor = 6;
+}
+message ListReply {
+  repeated PullRequest pulls = 1;
+  repeated Unread unread = 2;
+  // Everything that kept this page from being whole (empty: whole).
+  repeated string said = 3;
+  string next = 4;
+}
+
+message UpdateRequest {
+  string account = 1;
+  string owner = 2;
+  string repo = 3;
+  uint64 number = 4;
+  optional string title = 5;
+  // The caller's text; the marker the pull request carries is kept after it.
+  optional string body = 6;
+  optional string base = 7;
+  // OPEN to reopen, CLOSED to close; MERGED is refused (merge is a person's act, not this).
+  optional PullState state = 8;
+}
+
+message Comment {
+  uint64 id = 1;
+  CommentKind kind = 2;
+  string author = 3;
+  // As the forge holds it, the marker included.
+  string body = 4;
+  // The call id its marker names, empty when it carries none.
+  string call = 5;
+  // RFC 3339, as the forge said it.
+  string created_at = 6;
+  string url = 7;
+}
+
+message CommentRequest {
+  string account = 1;
+  string owner = 2;
+  string repo = 3;
+  uint64 number = 4;
+  string body = 5;
+  // As OpenRequest's call.
+  string call = 6;
+}
+message CommentReply {
+  oneof outcome {
+    Comment commented = 1;
+    // Unsettled at the call's bound: why. Comments, read for the same call id, settles it.
+    string unclear = 2;
+  }
+  bool read_back = 3;
+}
+
+message CommentsRequest {
+  string account = 1;
+  string owner = 2;
+  string repo = 3;
+  uint64 number = 4;
+  string cursor = 5;
+}
+message CommentsReply {
+  repeated Comment comments = 1;
+  repeated Unread unread = 2;
+  repeated string said = 3;
+  string next = 4;
+}
+
+message RequestReviewRequest {
+  string account = 1;
+  string owner = 2;
+  string repo = 3;
+  uint64 number = 4;
+  // Logins on the forge.
+  repeated string reviewers = 5;
+  // Team slugs, in the repo's org.
+  repeated string teams = 6;
+}
+message RequestReviewReply {
+  // Everyone asked now, as the forge says it: at most 64 of each, which no forge's review request exceeds.
+  repeated string reviewers = 1;
+  repeated string teams = 2;
+}

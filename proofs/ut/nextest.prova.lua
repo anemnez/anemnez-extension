@@ -441,6 +441,7 @@ spoken_for("decide-never-allows-a-claimed-work-write (an unchecked title is refu
 
 -- The forge-neutral contract (FORGE.md): forge.v1 passes extension.v1's descriptor check.
 spoken_for("every-forge-method-passes-the-descriptor-check", "tests::every_forge_method_passes_the_extension_contracts_descriptor_check")
+spoken_for("a-forge-write-is-settled-by-its-call", "tests::a_forge_write_is_settled_by_its_call")
 
 -- The chat-neutral contract (CHAT.md §1): chat.v1 passes extension.v1's descriptor check, served beside a product's own.
 spoken_for("every-chat-method-passes-the-descriptor-check", "tests::every_chat_method_passes_the_extension_contracts_descriptor_check")
