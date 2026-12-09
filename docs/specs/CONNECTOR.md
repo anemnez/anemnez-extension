@@ -61,6 +61,10 @@ Claims, each spoken for in `proofs/ut/nextest.prova.lua`:
 
 One outbound request, from built to settled. One machine per request; the adapter runs many.
 
+**The host's order on the API plane:** the product judges the caller (`caller::judge`, once), then
+`decide_host::decided` fills consent's answer and decides (§6d), and only an Allow builds this machine's `Request`;
+its `Start` appends the intent, which carries the Allow's binding and grant.
+
 **Input, at build:** `Request { kind: Read | Write(WriteKind), idempotency_key: Option<String>, policy, total_until }`,
 where `policy` holds `bound`, `attempts`, `margin`, `min_bound` and the method's `bound_secs`, and
 `total_until` (Host) is the whole bound the caller gave the call (D's [a-call-has-a-total-bound]). Past it,
@@ -699,6 +703,17 @@ Its invariants, held in rows and a walk over (caller strength, consent answer, b
 **Where it runs.** The API plane, after `caller::judge` and before the call kernel's `Start` (§1). The intent record
 (§1) carries the decision's binding, grant id and reach, so the audit chain shows why each write went out.
 
+<!-- claim: decide-host-fails-closed -->
+**Its host** is `anemnez-connector-host::decide_host` (M m/81853). The seam is `Consents` (grants read and judged for
+(subject, capability, resource); a card raised and awaited), defined in the host crate; its iris-client implementation
+lives outside the SDK, since iris-client depends on this crate's dependents. It does only the I/O: the caller's
+strength is `Verified` only when a token proved a principal, and the whole Request goes to `decide`, whose answer
+comes back unfiltered. It fails closed by value: a grants read unanswered within `read_within`, or answered an error,
+fills no grant (`NoGrant`); a card that couldn't be raised is the same; a card unanswered within the method's
+`ask_within` is `GrantAsks { card }`, left open for the person, and its await is dropped, so a late answer never
+reaches the ended call. What it couldn't read comes back beside the decision, by name, for the product's audit.
+call_host is unchanged: the product hands the Allow's binding and grant into its own `Calls::append_intent`.
+
 ## 7. Next
 
 v0.8's pieces, each a kernel or host change behind D's ruling, for the chat extensions (S and T), in order:
@@ -707,6 +722,8 @@ v0.8's pieces, each a kernel or host change behind D's ruling, for the chat exte
 3. The words store (§6c).
 4. Scope's `contains` (§6a).
 5. The rotating token (§3), once N's `rotate` edge lands.
+6. decide's host (§6d), for github-extension's PR writes and slack-extension's posts; Minion's own consent host folds
+   onto it later (I's call).
 
 
 The stream face and machine (§5a), for slack-extension S1: the machine first, then the face. The host crate: the egress client (§5), then the holder wiring (row 70, from `anemnez-swarm-client`, J's should), the
