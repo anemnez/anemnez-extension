@@ -63,6 +63,15 @@ pub struct StaticHalf {
 /// # Errors
 /// `Describe` didn't answer within its bound, refused, or answered a descriptor that declares no service.
 pub async fn static_half(channel: Channel, clock: &Clock) -> Result<StaticHalf, String> {
+    read(channel, clock).await.map(|(half, _)| half)
+}
+
+/// [`static_half`], with the flattened tools it was serialized from, when the descriptor has a face: the one bounded
+/// `Describe` read both this check and [`crate::mcp_face`] make (rule 2).
+pub(crate) async fn read(
+    channel: Channel,
+    clock: &Clock,
+) -> Result<(StaticHalf, Option<Vec<anemnez_extension::mcp::Tool>>), String> {
     let mut describe = pb::describe_client::DescribeClient::new(channel);
     let asked = clock.timeout(READ_WITHIN, describe.get(pb::DescribeRequest::default()));
     let reply = asked
@@ -82,18 +91,21 @@ pub async fn static_half(channel: Channel, clock: &Clock) -> Result<StaticHalf, 
         Some(registry) => anemnez_extension::describe::Registry::Declared(registry.entries.clone()),
     };
     // A descriptor with no face is said, as text, so it compares like any other: never silently an empty list.
-    let (tools, refused) = match anemnez_extension::descriptor::check_descriptor(fds) {
+    let (tools, refused, flattened) = match anemnez_extension::descriptor::check_descriptor(fds) {
         Err(refused) => {
             let why = format!("its descriptor is refused: {refused:?}");
-            (why.clone(), Some(why))
+            (why.clone(), Some(why), None)
         }
         Ok(methods) => match anemnez_extension::mcp::flatten_served(&contracts, &methods, &served) {
             Err(refused) => {
                 let why = format!("its descriptor has no face: {refused:?}");
-                (why.clone(), Some(why))
+                (why.clone(), Some(why), None)
             }
             // One tool's listing per line, in the descriptor's order: what tools/list says.
-            Ok(tools) => (tools.iter().map(|tool| tool.to_json().to_string()).collect::<Vec<_>>().join("\n"), None),
+            Ok(tools) => {
+                let listed = tools.iter().map(|tool| tool.to_json().to_string()).collect::<Vec<_>>().join("\n");
+                (listed, None, Some(tools))
+            }
         },
     };
     let registry = match &reply.registry {
@@ -105,7 +117,7 @@ pub async fn static_half(channel: Channel, clock: &Clock) -> Result<StaticHalf, 
             .collect::<Vec<_>>()
             .join("\n"),
     };
-    Ok(StaticHalf { instructions, tools, refused, registry })
+    Ok((StaticHalf { instructions, tools, refused, registry }, flattened))
 }
 
 /// The refusal of a check whose product's `down` didn't take it down: the instance still answers.
@@ -223,4 +235,4 @@ fn same(when: &str, first: &StaticHalf, now: &StaticHalf) -> Result<(), String> 
 
 #[cfg(test)]
 #[path = "stable_tests.rs"]
-mod stable_tests;
+pub(crate) mod stable_tests;

@@ -76,7 +76,7 @@ fn a_face_refused_on_the_first_read_fails_the_row_by_name() {
 
 /// A product whose Describe serves `fds`, each `up` a fresh server on a fresh socket, as a restart is, and whose
 /// `down` ends that server (gracefully, awaited), unless `stays_up` plants the abort-only bug (N m/41684).
-struct Serves {
+pub(crate) struct Serves {
     fds: Vec<u8>,
     dirs: Vec<tempfile::TempDir>,
     serving: Option<(tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<()>)>,
@@ -84,7 +84,7 @@ struct Serves {
 }
 
 impl Serves {
-    fn of(fds: Vec<u8>) -> Serves {
+    pub(crate) fn of(fds: Vec<u8>) -> Serves {
         Serves { fds, dirs: Vec::new(), serving: None, stays_up: false }
     }
 }
