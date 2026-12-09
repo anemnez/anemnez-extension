@@ -31,8 +31,12 @@ prova.test("token-level clone count does not regress past the baseline", {
 	t:expect(clones, "the report carries a clone total"):gte(0)
 	-- A red names what it counted (E m/81040): each clone's two files and lines, and the roots scanned, so a real copy
 	-- reads apart from a host's stray root at once, with no report left to fetch from a lent gate.
-	local base = json.decode(fs.read(prova.root .. "/.prova/baselines/quality.json"))
-	local floor = (base.metrics["rust.duplication.clones"] or {}).value
+	-- No floor yet (a fresh clone, a set not yet recorded) falls through to the ratchet, whose own red says so
+	-- (E m/81077); prova's measure has no read of a floor, and its ratchet records a red without raising.
+	local read, base = pcall(function()
+		return json.decode(fs.read(prova.root .. "/.prova/baselines/quality.json"))
+	end)
+	local floor = read and ((base.metrics or {})["rust.duplication.clones"] or {}).value or nil
 	if floor ~= nil and clones > floor then
 		local said = {}
 		for _, d in ipairs(report.duplicates or {}) do
