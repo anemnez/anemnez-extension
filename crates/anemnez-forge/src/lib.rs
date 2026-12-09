@@ -7,14 +7,17 @@
 //! every method imports, never copied here), and generates its own stubs. Generated stubs ship here only once two
 //! consumers want the same ones, as a feature of this crate, never a second copy (rule 2).
 //!
-//! Phase 1 is Discovery. PullRequests, Reviews, Checks and Statuses follow as their own reviewed changes.
+//! Phase 1 is Discovery; phase 2's PullRequests is its own contract, `forge_prs`. Reviews, Checks and Statuses follow as
+//! their own reviewed changes.
 
 /// The contract's protos, as text.
 pub mod protos {
     pub const DISCOVERY: &str = include_str!("../proto/anemnez/forge/v1/discovery.proto");
+    pub const PULL_REQUESTS: &str = include_str!("../proto/anemnez/forge/v1/pull_requests.proto");
 
     /// Where each proto sits under an include root, as `import` names it.
-    pub const FILES: [(&str, &str); 1] = [("anemnez/forge/v1/discovery.proto", DISCOVERY)];
+    pub const FILES: [(&str, &str); 2] =
+        [("anemnez/forge/v1/discovery.proto", DISCOVERY), ("anemnez/forge/v1/pull_requests.proto", PULL_REQUESTS)];
 
     /// Write every proto under `root`. Kept one release (J m/81079: its removal would break a patch); write with
     /// `anemnez_extension::protos::write_files(root, &FILES)`, the one writer, which stamps what it writes.

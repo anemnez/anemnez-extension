@@ -36,4 +36,25 @@ Discovery through the agent's own call (`horai home` run in the lane's session, 
 as horaid. A product caller (horaid asking on its own, for a sweep) is a change to this contract: `PRODUCT` with Horai
 named on the allow-list and confined (`ApiFaces::confined`), reviewed by these seats.
 
-PullRequests, Reviews, Checks and Statuses follow as their own reviewed changes, each against this check.
+## 3. PullRequests (phase 2)
+
+`pull_requests.proto`'s `PullRequests` is a contract of its own, `forge_prs` (shared, so it serves beside Discovery's
+`forge` and the product's own with no `contract-twice`; its tools flatten to `forge_prs_<op>`). `Open`, `Get`, `List`
+(cursor, by head), `Update`, `Comment`, `Comments` (cursor) and `RequestReview`; `Merge` comes in its own change, as a
+person's act (github-extension INIT §4 "Merge").
+
+<!-- claim: a-forge-write-is-settled-by-its-call -->
+**A forge write is settled by its call id, never sent blind** (house rule 5). `Open` and `Comment` take `call`, the
+caller's own id, which the serving product writes into the body as a hidden marker (github-extension's is
+`<!-- anemnez-call: <call> -->`), and each method says `repeat: same_by call`, so the same id again is the same call.
+An answer lost on the way is read back from the forge by it: a pull request (or comment) carrying it is the call's;
+none means it didn't land, and it is sent again; for `Open`, a pull request from the head that doesn't carry it is
+`lost`, each one named. Unsettled at the bound is `unclear`, never lost, and `List` by head (or `Comments`) with the
+same id settles it later. `read_back` says when the answer was found that way. Every pull request and comment a read
+answers carries the `call` its marker names, empty for one a person wrote.
+
+Writes are `effect: ACT` (they change the forge, which the serving product doesn't store; options.proto's Effect) and
+`permission: ASK`, under consent's `github` kind; reads are `READ`, `ALLOW`. Agents never approve here: approval is a
+person's review on the forge (INIT §4).
+
+Reviews, Checks and Statuses follow as their own reviewed changes, each against this check.
