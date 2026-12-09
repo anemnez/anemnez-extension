@@ -93,9 +93,12 @@ struct Memory {
 
 impl Inbox for Memory {
     fn keep<'a>(&'a self, key: &'a str, body: &'a str) -> Answer<'a, Result<Held, String>> {
-        self.appends.send_modify(|a| a.push(key.to_owned()));
         let hangs = self.hang.lock().expect("the hangs").iter().any(|k| k == key);
         Box::pin(async move {
+            // Counted when first polled, never when asked: the host builds its keep's timeout between the two, so a row
+            // that advances the clock on this count always finds that timeout's deadline already set (M m/81748: one
+            // advanced first, under load, set the deadline past the advance, and the row waited out nextest).
+            self.appends.send_modify(|a| a.push(key.to_owned()));
             if hangs {
                 return std::future::pending().await;
             }
