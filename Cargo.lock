@@ -21,9 +21,9 @@ dependencies = [
 
 [[package]]
 name = "anemnez-clock"
-version = "0.1.48+f46ad2c887fc"
+version = "0.1.49+c946e5b71006"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "2855ad62b411703a7e376dfad4f4455fb79c971341af94982d8a4e12945ca492"
+checksum = "ae3c417425c840cd6b9c52a586a290cbcf753f4373b0e883abc0c43ea98f7bdb"
 dependencies = [
  "libc",
  "tokio",
@@ -188,21 +188,28 @@ dependencies = [
 
 [[package]]
 name = "anemnez-sim"
-version = "0.1.74+5b716182f47c"
+version = "0.1.88+75328da6d1ba"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "ee909af1c6f3377d08854133b805ceaa7af110925f549f63cef4c141366e7ba3"
+checksum = "794cec64acce3f88e4b7f5859a9baf8355bc423cd7c2cbce87da8088fc0ec980"
 dependencies = [
  "anemnez-clock",
+ "anemnez-sim-draw",
  "anemnez-sim-io",
  "tokio",
  "tracing",
 ]
 
 [[package]]
-name = "anemnez-sim-io"
-version = "0.1.102+d32088d0db37"
+name = "anemnez-sim-draw"
+version = "0.1.88+75328da6d1ba"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "2e7b6663c7fd1564b4761526d7e96d848dfdfe9758506a512e5814c5c774070f"
+checksum = "c733116de64ebeabd9b0d09073c190ab507b136f931a29c76d24cca0f41129f1"
+
+[[package]]
+name = "anemnez-sim-io"
+version = "0.1.107+62bacd2e3188"
+source = "sparse+http://127.0.0.1:7787/crates/index/"
+checksum = "4f716bd6460aceb2ea98621f8ab4ae6288f4c0232d150c41aa615e834ff6b74e"
 dependencies = [
  "libc",
 ]
