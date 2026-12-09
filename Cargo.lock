@@ -200,9 +200,9 @@ dependencies = [
 
 [[package]]
 name = "anemnez-sim-io"
-version = "0.1.102+d32088d0db37"
+version = "0.1.105+92836684e235"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "2e7b6663c7fd1564b4761526d7e96d848dfdfe9758506a512e5814c5c774070f"
+checksum = "6359e7fcf9cd20bdb7d9c05676beb6d0cacfc355bd02577ea272287a0373e765"
 dependencies = [
  "libc",
 ]
