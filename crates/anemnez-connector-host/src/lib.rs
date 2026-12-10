@@ -48,6 +48,7 @@ pub mod idmap_host;
 pub mod stream;
 pub mod stream_host;
 pub mod token;
+pub mod watch_host;
 
 pub use stream::{Frame, Opening, Stream, StreamRequest};
 
