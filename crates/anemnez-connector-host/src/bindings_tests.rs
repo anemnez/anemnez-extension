@@ -154,7 +154,24 @@ fn a_chat_binding_overlaps_only_its_own_bot() {
     let egress = &["api.telegram.org"];
     let two_agents = format!("schema = 1\n{}{}", bot("one-bot", "telegram-one"), bot("two-bot", "telegram-two"));
     let loaded = load_per_bot(&two_agents, &CHAT, egress).expect("two agents' bots share a chat");
-    assert_eq!(loaded.bindings.len(), 2);
+    assert_eq!(loaded.each().count(), 2);
+    // Each caller decides through its own bot alone, so the chat both reach is one binding to each (E m/82571).
+    for (reference, id) in
+        [("secret://personal/telegram-one", "one-bot"), ("secret://personal/telegram-two", "two-bot")]
+    {
+        let own = loaded.bot(reference);
+        assert_eq!(own.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), [id]);
+        let request = decide::Request {
+            caller: decide::Caller { registry: "personal".into(), strength: decide::Strength::Verified },
+            method: decide::Method { name: "Send".into(), capability: "chat.send".into(), kind: decide::Kind::Write },
+            target: decide::Target { host: "api.telegram.org".into(), owner: "-100123".into() },
+            consent: decide::Consent::Allow { grant: "g".into() },
+            bindings: &own,
+            args: decide::Args::default(),
+        };
+        let decided = decide::decide(&request);
+        assert!(matches!(decided, decide::Decision::Allow { .. }), "{id}: {decided:?}");
+    }
     assert_eq!(load(&two_agents, &CHAT, egress).expect_err("by target").name(), "bindings-overlap");
     let one_bot_twice = format!("schema = 1\n{}{}", bot("one-bot", "telegram-one"), bot("one-again", "telegram-one"));
     assert_eq!(load_per_bot(&one_bot_twice, &CHAT, egress).expect_err("one bot").name(), "bindings-overlap");

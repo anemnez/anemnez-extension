@@ -618,7 +618,9 @@ scope, one binding per target).
 never picks a binding by its target: a call goes through the caller's own bot (CHAT.md §2). So two agents' bots may
 reach one chat or one workspace, and its overlap is judged per bot: `decide::check_bindings_by` with two bindings
 paired only when they name one credential. Every other check is `load`'s, unchanged, and `load` itself still refuses
-two bindings reaching one target, whoever's they are.
+two bindings reaching one target, whoever's they are. Its answer, `PerBot`, never hands out the whole list: `PerBot::bot(reference)` answers
+the caller's own bot's bindings, and that is what a chat adapter hands `decide`, so its by-target choice never sees two
+agents' bots (J m/82564, E m/82571). A `TwoBindings` there is one bot bound twice, and its fix says so.
 
 ### 6b. The id map (a fold over the registry's chain)
 

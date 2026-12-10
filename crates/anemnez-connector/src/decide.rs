@@ -116,7 +116,9 @@ pub enum Unmet {
         host: String,
         owner: String,
     },
-    /// Two bindings reach the target: config load refuses this, so it's never decided by order.
+    /// Two bindings reach the target: never decided by order. `load` refuses it at load for one target; a chat adapter
+    /// (`load_per_bot`, where two agents' bots may share a chat) hands decide only the caller's own bot's bindings, so
+    /// here it is one bot bound twice to the target.
     TwoBindings {
         ids: Vec<String>,
     },
@@ -151,7 +153,11 @@ impl Unmet {
             Unmet::NoBinding { host, owner } => {
                 format!("no credential serves {host}/{owner}: a person adds a binding in accounts.toml")
             }
-            Unmet::TwoBindings { ids } => format!("bindings {} overlap: a person narrows their scopes", ids.join(", ")),
+            Unmet::TwoBindings { ids } => format!(
+                "bindings {} both reach the target: a person narrows their scopes so one does (for a chat adapter, one \
+                 bot is bound twice here: take one binding out)",
+                ids.join(", ")
+            ),
             Unmet::CrossesRegistry { binding, caller_registry } => {
                 format!("binding {binding} is outside the {caller_registry} registry: refused by design")
             }
