@@ -9,7 +9,7 @@
 //! - a carried call (Aegis's peer) reaches a method only when its descriptor says `read`, or one of the contract's
 //!   own Describe or Health, else it is refused `carried-write-unbound` ([`carried_admits`]; K m/23155). The log's
 //!   Events/Watch is a read, bounded by progress, and its Events/Call is admitted by its request's kind, as
-//!   hydramq-events' own reader names it: read and latest reach, and anything else, a kind it can't name or bytes
+//!   hydramq-events' own reader names it: read, latest and extent reach, and anything else, a kind it can't name or bytes
 //!   it can't read included, is `carried-write-unbound`, fail closed ([`carried_call_admits`]; E m/38974, narrowing
 //!   E m/23165's "refused whole");
 //! - a carried call whose principal the SDK's carried verify bound ([`CarriedBound`] on the request, K m/29120) reaches
@@ -703,8 +703,8 @@ pub fn house_reads(path: &str) -> bool {
 }
 
 /// Whether a carried `Events/Call` whose buffered gRPC body is `body` may go on: only when it is one uncompressed
-/// frame holding a `CallRequest` whose request hydramq-events' own reader names a read or a latest (E m/38974, rule 2:
-/// the one reader, never a copy of its kind strings). Pure, so the rule has its rows.
+/// frame holding a `CallRequest` whose request hydramq-events' own reader names a read, a latest or an extent (E m/38974,
+/// ergon:M/serve-carries-extent; rule 2: the one reader, never a copy of its kind strings). Pure, so the rule has its rows.
 ///
 /// # Errors
 /// [`CARRIED_WRITE_UNBOUND`] for any other kind, one hydramq-events adds later included, and for anything it can't
@@ -712,7 +712,7 @@ pub fn house_reads(path: &str) -> bool {
 /// a request. Fail closed.
 pub fn carried_call_admits(body: &[u8]) -> Result<(), &'static str> {
     match call_kind(body) {
-        Some(RequestKind::Read | RequestKind::Latest) => Ok(()),
+        Some(RequestKind::Read | RequestKind::Latest | RequestKind::Extent) => Ok(()),
         _ => Err(PlaneRefusal::CarriedWriteUnbound.name()),
     }
 }

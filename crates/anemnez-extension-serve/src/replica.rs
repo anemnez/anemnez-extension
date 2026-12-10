@@ -132,6 +132,18 @@ impl Face for Reading {
         self.face.end()
     }
 
+    fn origin(&self) -> Option<u64> {
+        self.face.origin()
+    }
+
+    fn next_offset(&self) -> Option<u64> {
+        self.face.next_offset()
+    }
+
+    fn floor(&self) -> Option<u64> {
+        self.face.floor()
+    }
+
     fn wake(&self) {
         self.face.wake();
     }

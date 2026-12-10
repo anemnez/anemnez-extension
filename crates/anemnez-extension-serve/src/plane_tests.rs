@@ -972,7 +972,7 @@ async fn an_events_calls_kind_is_read_by_the_one_reader_and_its_body_handed_on_w
     assert_eq!(read_call(body, &clock).await.err(), Some(crate::digest::REQUEST_TOO_LARGE));
 }
 
-/// The kinds hydramq-events' own reader names a read reach; every other kind, and anything it can't read, is
+/// The kinds hydramq-events' own reader names a read (read, latest, extent) reach; every other kind, and anything it can't read, is
 /// carried-write-unbound, fail closed: a watch through Call, a commit or ack a later build may add, an empty request,
 /// bytes that aren't a request, a compressed frame, two frames, a short body, a message that isn't a CallRequest.
 #[test]
@@ -985,10 +985,12 @@ fn a_carried_call_is_admitted_by_its_requests_kind_and_nothing_else() {
     assert_eq!(carried_call_admits(&call_body(latest_request("train/").expect("asks"))), Ok(()), "a latest");
     let latest_in = call_body(latest_request_in(Some("horaid@studio"), "train/").expect("asks"));
     assert_eq!(carried_call_admits(&latest_in), Ok(()), "a latest in a named log");
+    let extent = call_body(hydramq_events::wire::extent_request(Some("horaid@studio")).expect("asks"));
+    assert_eq!(carried_call_admits(&extent), Ok(()), "an extent only reads (ergon:M/serve-carries-extent)");
 
     let watch = call_body(watch_request(&at, 10, std::time::Duration::from_secs(5)).expect("asks"));
     assert_eq!(carried_call_admits(&watch), Err(CARRIED_WRITE_UNBOUND), "a watch belongs on Watch, not Call");
-    for kind in ["hydramq.events.commit", "hydramq.events.ack", "hydramq.events.read2", ""] {
+    for kind in ["hydramq.events.commit", "hydramq.events.ack", "hydramq.events.read2", "hydramq.events.extent2", ""] {
         assert_eq!(carried_call_admits(&call_body(request_of_kind(kind))), Err(CARRIED_WRITE_UNBOUND), "{kind:?}");
     }
     let mut compressed = read.clone();

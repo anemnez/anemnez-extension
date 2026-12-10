@@ -1078,8 +1078,8 @@ allow-list, since a Health detail can name a product's internals and its readers
 before. **The log's face, carried, is read by its request's kind** (E m/38974, narrowing E m/23165's "refused
 whole"): `Events/Watch` is a read, bounded by progress as any watch is; `Events/Call` carries hydramq-events' request
 opaquely, so the plane reads that request's kind with hydramq-events' own reader (`wire::request_kind`, rule 2), the
-body buffered as the digest buffers it, and admits a read or a latest only (`plane::carried_call_admits`). Any other
-kind, one a later build adds included, and anything the reader can't read (a compressed, short or second frame, a
+body buffered as the digest buffers it, and admits a read, a latest or an extent only (`plane::carried_call_admits`;
+an extent, a log's head and floor, only reads: ergon:M/serve-carries-extent). Any other kind, one a later build adds included, and anything the reader can't read (a compressed, short or second frame, a
 message that isn't a `CallRequest`, bytes that aren't a request) is `carried-write-unbound`, fail closed, before any
 service sees it. The body is read through the one buffer the digest reads through (`digest::buffered`): at most
 `MAX_REQUEST`, and whole within `BODY_WITHIN` (10 s) of its headers on the server's clock, past which the call is

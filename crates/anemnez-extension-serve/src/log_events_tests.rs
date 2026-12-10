@@ -748,6 +748,40 @@ async fn a_compacted_logs_start_begins_past_its_floor_and_a_cursor_below_it_is_o
     assert!(below.message().ends_with(&format!("{LOG}:{}", floor.offset)), "names the floor: {}", below.message());
 }
 
+/// ergon:M/serve-carries-extent: an extent asked through Events/Call is the log's own head and floor, through the face a
+/// log held open serves and the one a log opened per read serves (rule 2: hydramq-events' one answer, each part only
+/// when the face says it). SEEN RED with -serve's faces forwarding neither: told no head and no floor.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extent_through_call_is_the_logs_own_head_and_floor() {
+    use hydramq_events::Face as _;
+    use hydramq_events::wire::{Extent, extent_reply, extent_request};
+    let (_dir, log, manual, floor) = compacted();
+    // The log's own face says both: its next offset, and the first offset past what compaction took.
+    let want = Extent::Told { log: LOG.into(), head: log.next_offset(), floor: log.floor() };
+    assert!(
+        matches!(want, Extent::Told { head: Some(h), floor: Some(f), .. } if h > f && f > floor.offset),
+        "a floor past the compacted, and a head past it: {want:?}"
+    );
+    let verifier = || crate::principal_tests::verifier(&manual, true);
+    let per_read = Arc::new(PerRead {
+        log: Arc::clone(&log),
+        opens: std::sync::atomic::AtomicUsize::new(0),
+        busy: AtomicBool::new(false),
+        within: std::sync::Mutex::new(Vec::new()),
+    });
+    let faces = [
+        ("held open", LogEvents::new(Arc::clone(&log), verifier(), Authorize::allow_all(), manual.clock())),
+        ("opened per read", LogEvents::over(per_read, verifier(), Authorize::allow_all(), manual.clock())),
+    ];
+    for (what, face) in faces {
+        for asked in [None, Some(LOG)] {
+            let request = tonic::Request::new(pb::CallRequest { request: extent_request(asked).unwrap() });
+            let reply = face.call(request).await.expect("served").into_inner();
+            assert_eq!(extent_reply(&reply.reply).expect("an extent"), want, "{what}, asked {asked:?}");
+        }
+    }
+}
+
 /// E m/40661: on a face of several logs, an empty `after` names no log, so it is read-needs-its-log, naming them; a
 /// log's own start, `<log>:`, reads that log.
 #[tokio::test(flavor = "multi_thread")]

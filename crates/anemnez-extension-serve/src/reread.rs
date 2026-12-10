@@ -198,6 +198,20 @@ impl Face for ReRead {
         self.opened(|events| Face::latest_all(events, prefix))
     }
 
+    // What the log says of itself, read under the same open as a read (ergon:M/serve-carries-extent): a log this face
+    // can't open says none, as a face that never said it.
+    fn origin(&self) -> Option<u64> {
+        self.opened(|events| Ok(Face::origin(events))).ok().flatten()
+    }
+
+    fn next_offset(&self) -> Option<u64> {
+        self.opened(|events| Ok(Face::next_offset(events))).ok().flatten()
+    }
+
+    fn floor(&self) -> Option<u64> {
+        self.opened(|events| Ok(Face::floor(events))).ok().flatten()
+    }
+
     fn wake(&self) {
         self.changes.notify();
     }
