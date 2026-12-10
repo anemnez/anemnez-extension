@@ -474,6 +474,7 @@ spoken_for("one-intent-is-one-call (retention)", "calls_log::tests::a_call_reten
 spoken_for("one-intent-is-one-call (retention, reopened)", "calls_log::tests::a_dropped_call_stays_dropped_after_a_restart")
 spoken_for("one-intent-is-one-call (aged intent)", "calls_log::tests::a_call_whose_intent_aged_out_is_still_settled")
 spoken_for("one-intent-is-one-call (bounded)", "calls_log::tests::an_ask_of_a_stalled_log_is_unclear_at_its_bound")
+spoken_for("one-intent-is-one-call (scan paged)", "calls_log::tests::the_recovery_scan_finds_every_unanswered_call_across_its_pages")
 spoken_for("bindings-load-whole-under-their-schema (unknown keys)", "bindings::tests::an_unknown_key_is_said_and_closes_the_binding_it_is_in")
 spoken_for("bindings-load-whole-under-their-schema (adapter table)", "bindings::tests::an_adapters_own_table_is_its_own_never_unknown")
 spoken_for("bindings-load-whole-under-their-schema (title rules)", "bindings::tests::a_title_rule_says_how_a_title_begins_and_one_ending_in_dollar_says_the_whole_title")
