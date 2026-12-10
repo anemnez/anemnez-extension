@@ -416,6 +416,25 @@ its own `Poll` and period, never a fork of this one.
   here). That holder is a lease, so it goes through `anemnez-swarm-client`'s holder (rule 6), as §5a's stream does,
   never a lock of the host's own (M's [one-holder-is-the-helper], m/78355).
 
+**Its host is `anemnez_connector_host::watch_host`** (placed by M m/82499; D m/82483). `WatchHost::start(policy, rate,
+poll, records, client, clock, resumed)` steps the kernel on the Clock's deadlines, each action its own task, its answer
+back as an event, under the caller's Holder lease. The vendor's half is a `Poll` (`ask(mark, bound)` answers `Changed
+{ facts, mark }`, `Unchanged`, `Failed` or `Gone`, each with the answer's rate `Signal`), and the product's half is
+`Records`, the chain's conditional append and its tail read by value. Each vendor and chain call gets `inner` of the
+kernel's bound and is timed out at it. Each ask and append carries a serial, so a late answer is dropped. Every ask is
+gated by the rate machine.
+
+<!-- claim: a-watch-mark-moves-only-once-recorded -->
+**A watch's mark moves only once its record is on the chain.** An answer's facts and new mark are held in the host
+until their record lands, by the append's answer or by the chain read finding it ours, and only then does the next ask
+carry the new mark. So a crash, a lost answer or a new holder asks again from the last recorded mark, and the vendor
+answers the same facts again, never fewer.
+
+<!-- claim: a-watch-settles-an-append-by-the-chain -->
+**An unanswered append is settled by the chain, never by the vendor.** The facts are in hand: found ours, the record
+stands; refused and absent, the same record with the same facts goes again on Backoff, never at once; the vendor is
+asked for them once.
+
 Slack's inbound is §5a's stream. Neither takes webhooks for now. If webhooks ever come, their signature checks have
 one home, in anemnez-connector-host.
 

@@ -49,6 +49,7 @@ pub mod stream;
 pub mod stream_host;
 pub mod streamed;
 pub mod token;
+pub mod watch_host;
 
 pub use stream::{Frame, Opening, Stream, StreamRequest};
 pub use streamed::{Answering, Chunk, StreamedRequest, Streaming};
