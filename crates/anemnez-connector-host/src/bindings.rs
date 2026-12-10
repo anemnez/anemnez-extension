@@ -274,6 +274,180 @@ impl PerBot {
     }
 }
 
+/// A chat adapter's own record of one binding: its `id` and its `[binding.<adapter>]` table, which names the agent the
+/// bot speaks for beside the adapter's own keys. The adapter declares the record (one serde derive, its table's key
+/// being its name); [`load_by_agent`] does the rest, so Slack and Telegram load their bots one way (rule 2; S's
+/// [one-bot-loader], M m/83391).
+pub trait AgentRecord: serde::de::DeserializeOwned {
+    /// The adapter's table, when the binding has one.
+    type Table: Clone;
+    /// The binding's id.
+    fn id(&self) -> &str;
+    /// The binding's adapter table, none when it has none.
+    fn table(&self) -> Option<&Self::Table>;
+    /// The agent `table` names.
+    fn agent(table: &Self::Table) -> &str;
+    /// What a binding without a table is told to write, after "add a [binding.<adapter>] table": the adapter's keys.
+    const NAMES: &'static str;
+}
+
+/// One agent's bot, as a chat adapter builds it: its binding, its token and its adapter table.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct AgentBot<T> {
+    pub id: String,
+    /// The agent this bot speaks for: the one whose caller reaches it.
+    pub agent: String,
+    pub scope: Vec<String>,
+    pub words: Vec<String>,
+    pub token: Credential,
+    pub table: T,
+}
+
+/// A chat adapter's bots, one per agent, keyed by agent, and the per-bot bindings `decide` reads.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct ByAgent<T> {
+    pub bots: BTreeMap<String, AgentBot<T>>,
+    pub per_bot: PerBot,
+}
+
+/// Why a chat adapter's bots didn't load, by name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BotRefused {
+    /// The shared loader refused the file.
+    Load(LoadError),
+    /// The file was read, but not as the adapter's record.
+    Unread { why: String },
+    /// A binding has no `[binding.<adapter>]` table.
+    NotABot { id: String, adapter: String, names: String },
+    /// A binding's table names no agent.
+    WithoutAgent { id: String },
+    /// A binding has no credential.
+    WithoutToken { id: String },
+    /// A binding names a token other than its agent's own.
+    TokenNotTheAgents { id: String, agent: String, named: String, own: String },
+    /// Two bindings speak for one agent.
+    AgentBoundTwice { first: String, second: String, agent: String },
+}
+
+/// A binding naming a token other than its agent's own (S's [token-is-its-agents]).
+pub const TOKEN_NOT_THE_AGENTS: &str = "token-not-the-agents";
+
+impl BotRefused {
+    /// The refusal's name.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            BotRefused::Load(refused) => refused.name(),
+            BotRefused::Unread { .. } => "bindings-unread",
+            BotRefused::NotABot { .. } => "binding-not-a-bot",
+            BotRefused::WithoutAgent { .. } => "bot-without-agent",
+            BotRefused::WithoutToken { .. } => "bot-without-token",
+            BotRefused::TokenNotTheAgents { .. } => TOKEN_NOT_THE_AGENTS,
+            BotRefused::AgentBoundTwice { .. } => "agent-bound-twice",
+        }
+    }
+
+    /// What it says: its name, what is wrong, and the fix.
+    #[must_use]
+    pub fn says(&self) -> String {
+        let what = match self {
+            BotRefused::Load(refused) => return refused.says(),
+            BotRefused::Unread { why } => why.clone(),
+            BotRefused::NotABot { id, adapter, names } => {
+                format!("binding {id:?} has no [binding.{adapter}] table; add one naming {names}")
+            }
+            BotRefused::WithoutAgent { id } => format!("binding {id:?} names no agent; set agent"),
+            BotRefused::WithoutToken { id } => format!("binding {id:?} has no credential"),
+            BotRefused::TokenNotTheAgents { id, agent, named, own } => format!(
+                "binding {id:?} speaks for {agent:?} but names {named:?}; a bot's token is its agent's own, so name \
+                 {own:?}"
+            ),
+            BotRefused::AgentBoundTwice { first, second, agent } => format!(
+                "bindings {first:?} and {second:?} both speak for {agent:?}; one bot per agent, so take one out"
+            ),
+        };
+        format!("{}: {what}", self.name())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(bound = "R: serde::de::DeserializeOwned")]
+struct Records<R> {
+    #[serde(default)]
+    binding: Vec<R>,
+}
+
+/// A chat adapter's bots, one per agent (CHAT.md §2; D m/78188): [`load_per_bot`] first, every shared check by name,
+/// then each binding's adapter table as `R` reads it. A binding without a table, or naming no agent, or two bindings for
+/// one agent, are refused by name. `token_of`, when given, is the one token reference an agent's bot may name: any
+/// other is `token-not-the-agents`, so no agent speaks with another's token.
+///
+/// # Errors
+/// The first refusal, by name, with its fix: the whole file acts for no one.
+pub fn load_by_agent<R: AgentRecord>(
+    text: &str,
+    adapter: &Adapter<'_>,
+    egress: &[&str],
+    token_of: Option<&dyn Fn(&str) -> String>,
+) -> Result<ByAgent<R::Table>, BotRefused> {
+    let per_bot = load_per_bot(text, adapter, egress).map_err(BotRefused::Load)?;
+    // The shared loader read the file whole under its schema, so this parse only finds each binding's adapter table.
+    let records = anemnez_config::parse::<Records<R>>(text, SCHEMA)
+        .map_err(|e| BotRefused::Unread { why: e.to_string() })?
+        .value
+        .binding;
+    let tables: BTreeMap<String, Option<R::Table>> =
+        records.iter().map(|r| (r.id().to_owned(), r.table().cloned())).collect();
+    let mut bots: BTreeMap<String, AgentBot<R::Table>> = BTreeMap::new();
+    for bound in per_bot.each() {
+        let Some(Some(table)) = tables.get(bound.id) else {
+            return Err(BotRefused::NotABot {
+                id: bound.id.to_owned(),
+                adapter: adapter.name.to_owned(),
+                names: R::NAMES.to_owned(),
+            });
+        };
+        let agent = R::agent(table).trim();
+        if agent.is_empty() {
+            return Err(BotRefused::WithoutAgent { id: bound.id.to_owned() });
+        }
+        let Some(token) = per_bot.credentials().get(bound.id).cloned() else {
+            return Err(BotRefused::WithoutToken { id: bound.id.to_owned() });
+        };
+        if let Some(token_of) = token_of {
+            let own = token_of(agent);
+            if token.reference != own {
+                return Err(BotRefused::TokenNotTheAgents {
+                    id: bound.id.to_owned(),
+                    agent: agent.to_owned(),
+                    named: token.reference,
+                    own,
+                });
+            }
+        }
+        if let Some(first) = bots.get(agent) {
+            return Err(BotRefused::AgentBoundTwice {
+                first: first.id.clone(),
+                second: bound.id.to_owned(),
+                agent: agent.to_owned(),
+            });
+        }
+        let bot = AgentBot {
+            id: bound.id.to_owned(),
+            agent: agent.to_owned(),
+            scope: bound.scope.to_vec(),
+            words: bound.words.to_vec(),
+            token,
+            table: table.clone(),
+        };
+        bots.insert(agent.to_owned(), bot);
+    }
+    Ok(ByAgent { bots, per_bot })
+}
+
 /// The file read and every binding checked alone; the checks across bindings are the caller's.
 fn read_all(text: &str, adapter: &Adapter<'_>, egress: &[&str]) -> Result<Loaded, LoadError> {
     let read = anemnez_config::parse::<File>(text, SCHEMA).map_err(|e| LoadError::Unread { why: e.to_string() })?;

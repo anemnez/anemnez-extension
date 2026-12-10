@@ -648,6 +648,16 @@ two bindings reaching one target, whoever's they are. Its answer, `PerBot`, neve
 the caller's own bot's bindings, and that is what a chat adapter hands `decide`, so its by-target choice never sees two
 agents' bots (J m/82564, E m/82571). A `TwoBindings` there is one bot bound twice, and its fix says so.
 
+<!-- claim: a-chat-adapters-bots-load-one-per-agent -->
+**A chat adapter's bots load one way, one per agent** (`bindings::load_by_agent`; S's [one-bot-loader], placed by M
+m/83391). Over `load_per_bot`, it reads each binding's `[binding.<adapter>]` table through the adapter's `AgentRecord`
+(its one serde record and the agent its table names) and answers `ByAgent`: each agent's `AgentBot` (its binding,
+token and table), and the `PerBot` decide reads. Refused by name, the whole file acting for no one:
+`binding-not-a-bot` (no table, its fix naming the adapter's keys), `bot-without-agent`, `bot-without-token`,
+`agent-bound-twice`, and, when the adapter gives its token rule, `token-not-the-agents`: an agent's bot names only its
+agent's own token, so no agent speaks with another's (S's [token-is-its-agents]). An adapter's other checks of its own
+table (Slack's app token) stay in the adapter.
+
 ### 6b. The id map (a fold over the registry's chain)
 
 Org-bound targets leave the host only as an opaque id (E m/63133). The map from `(host, vendor key)` to opaque id is
