@@ -1,0 +1,277 @@
+//! The calls log (CONNECTOR §1a): each write's intent and its outcome, by the caller's intent (CONNECTOR §1, the intent
+//! record; CHAT.md §4, `same_by intent`). A connector product's own embedded hydramq-log (rules 7 and 12;
+//! [`crate::owned`]), host-local, since a send's text is the vendor's words (CONNECTOR §6c). Lifted from Slack's
+//! `src/calls` (M m/83409): what a call is to say is the adapter's [`Intent::body`] and what it came to the adapter's
+//! [`Outcome::Sent`]; the rest is one implementation (rule 2).
+//!
+//! Each call is a stream of its own, named `<binding>/<intent>`: its intent first, then its outcome. An intent appends
+//! only to an empty stream, expecting position 0, so a second send with the same intent finds the first and is never
+//! sent again; an outcome appends only after an unanswered intent, expecting its position, so a call is settled once.
+//! An intent with no outcome is a call that may have landed unseen: it settles by read-back (or, for a write that
+//! can't be read back, as unsettleable) before anything resends it.
+
+use std::fmt;
+use std::path::Path;
+use std::time::Duration;
+
+use anemnez_clock::Clock;
+use hydramq_log::{Append, LogError, Partition, Retention, Settings};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::owned::{Owned, decode, encode, wall_ms};
+
+#[cfg(test)]
+#[path = "calls_log_tests.rs"]
+mod tests;
+
+/// The calls log's directory under the product's data.
+pub const CALLS_DIR: &str = "calls";
+/// How long a call is kept: far past any caller's asking for its outcome again.
+pub const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 3600);
+/// The most bytes the log keeps, whatever their age (rule 12: it counts against the host's disk budget).
+pub const KEPT_BYTES: u64 = 256 * 1024 * 1024;
+/// A segment's size: retention drops whole segments.
+pub const SEGMENT_BYTES: u64 = 8 * 1024 * 1024;
+/// The most records one call's stream is read for: an intent, the intents that superseded it, and an outcome.
+pub const RECORDS_READ: usize = 64;
+
+/// What an adapter keeps in a record: its intent's body, or what a sent call came to. Any serde record that compares
+/// and prints.
+pub trait Body: Serialize + DeserializeOwned + Clone + fmt::Debug + PartialEq + Send + 'static {}
+impl<T: Serialize + DeserializeOwned + Clone + fmt::Debug + PartialEq + Send + 'static> Body for T {}
+
+/// The calls log's settings: synced appends, and retention by [`KEPT_FOR`] and [`KEPT_BYTES`], enforced after each
+/// append.
+#[must_use]
+pub fn settings() -> Settings {
+    Settings {
+        segment_bytes: SEGMENT_BYTES,
+        retention: Retention {
+            max_age_ms: Some(i64::try_from(KEPT_FOR.as_millis()).unwrap_or(i64::MAX)),
+            max_bytes: Some(KEPT_BYTES),
+            max_segments: None,
+        },
+        ..Settings::default()
+    }
+}
+
+/// What a call is to do, written before it leaves. The adapter's `body` is written beside the shared keys, in one
+/// record, so a record Slack wrote before the lift reads the same.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(bound = "B: Body")]
+pub struct Intent<B> {
+    /// The vendor's method (`chat.postMessage`, `sendMessage`).
+    pub method: String,
+    /// What the adapter says the call is: its channel, thread and text.
+    #[serde(flatten)]
+    pub body: B,
+    /// The bot lease's fencing token it was written under.
+    pub term: u64,
+    /// When it was written, in Unix milliseconds: where a read-back starts looking.
+    pub wall_ms: i64,
+    /// It replaces an unanswered intent of the same call (a recovery).
+    pub supersedes: bool,
+    /// The consent grant it went out under (`decide_host`'s Allow, §6d), so the chain shows why each write left.
+    /// Absent in a record written before it was kept, and read as none, so an older reader skips it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<String>,
+}
+
+/// What a call came to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "came_to", rename_all = "snake_case", bound = "S: Body")]
+pub enum Outcome<S> {
+    /// It landed: what the vendor named of it (Slack's `ts`, Telegram's `message_id`).
+    Sent(S),
+    /// Nothing landed, or nothing can say it did: why, and what to do.
+    Refused { why: String, fix: String },
+}
+
+/// One entry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "record", rename_all = "snake_case", bound = "B: Body, S: Body")]
+pub enum Record<B, S> {
+    Intent(Intent<B>),
+    Outcome(Outcome<S>),
+}
+
+/// Where a call stands, read from its stream.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stands<B, S> {
+    /// No call has this intent.
+    Unknown,
+    /// Its newest intent has no outcome: it may have landed.
+    Unanswered(Intent<B>),
+    /// It came to `outcome`, under `intent`.
+    Settled(Intent<B>, Outcome<S>),
+}
+
+/// What writing an intent found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Intended<B, S> {
+    /// Written now: the call may go.
+    New,
+    /// The intent was there already: this is that call, standing as said.
+    Already(Stands<B, S>),
+}
+
+/// The calls log, shared by every bot an instance holds. `kind` names its entries (`slack.call`), so a log reads only
+/// as its own.
+pub struct CallsLog<B, S> {
+    log: Owned,
+    kind: &'static str,
+    clock: Clock,
+    of: std::marker::PhantomData<fn() -> (B, S)>,
+}
+
+impl<B, S> Clone for CallsLog<B, S> {
+    fn clone(&self) -> Self {
+        CallsLog { log: self.log.clone(), kind: self.kind, clock: self.clock.clone(), of: std::marker::PhantomData }
+    }
+}
+
+impl<B: Body, S: Body> CallsLog<B, S> {
+    /// Open (or create) the log at `<data>/calls`, its entries of `kind`, and start its owner; each torn tail cut is
+    /// said.
+    ///
+    /// # Errors
+    /// The log's own, said whole.
+    pub fn open(data: &Path, kind: &'static str, clock: Clock) -> Result<(Self, Vec<String>), String> {
+        let (log, cuts) = Owned::open(data, CALLS_DIR, settings())?;
+        Ok((CallsLog { log, kind, clock, of: std::marker::PhantomData }, cuts))
+    }
+
+    /// Write `intent` as call `key`'s first record: [`Intended::New`] when written now, else where the call with that
+    /// key already stands.
+    ///
+    /// # Errors
+    /// The log refused, said whole: nothing may be sent.
+    pub async fn intend(&self, key: &str, intent: Intent<B>) -> Result<Intended<B, S>, String> {
+        let (key, at, kind) = (key.to_owned(), wall_ms(&self.clock), self.kind);
+        self.log
+            .with(move |log| {
+                if log.stream_next(key.as_bytes()) > 0 {
+                    return stands(log, kind, &key).map(Intended::Already);
+                }
+                match append::<B, S>(log, kind, &key, &Record::Intent(intent), 0, at) {
+                    Ok(()) => Ok(Intended::New),
+                    Err(LogError::StreamNotAt { .. }) => stands(log, kind, &key).map(Intended::Already),
+                    Err(e) => Err(format!("calls: intend {key}: {e}")),
+                }
+            })
+            .await?
+    }
+
+    /// Write `intent` over call `key`'s unanswered one (a recovery, under this holder's term).
+    ///
+    /// # Errors
+    /// The call isn't unanswered (unknown, or settled), or the log refused.
+    pub async fn supersede(&self, key: &str, intent: Intent<B>) -> Result<(), String> {
+        self.after_unanswered(key, Record::Intent(intent)).await
+    }
+
+    /// Write call `key`'s outcome, once.
+    ///
+    /// # Errors
+    /// The call isn't unanswered (unknown, or settled already), or the log refused.
+    pub async fn settle(&self, key: &str, outcome: Outcome<S>) -> Result<(), String> {
+        self.after_unanswered(key, Record::Outcome(outcome)).await
+    }
+
+    /// Where call `key` stands.
+    ///
+    /// # Errors
+    /// The log's read, or a record that doesn't read, said whole.
+    pub async fn stands(&self, key: &str) -> Result<Stands<B, S>, String> {
+        let (key, kind) = (key.to_owned(), self.kind);
+        self.log.with(move |log| stands(log, kind, &key)).await?
+    }
+
+    /// Each of `binding`'s calls whose newest intent has no outcome, by its intent: what may have landed unseen, to be
+    /// settled before anything resends it (§1, new-holder-settles-first).
+    ///
+    /// # Errors
+    /// The log's read, or a record that doesn't read, said whole.
+    pub async fn unanswered(&self, binding: &str) -> Result<Vec<(String, Intent<B>)>, String> {
+        let (prefix, kind) = (format!("{binding}/"), self.kind);
+        self.log
+            .with(move |log| {
+                let mut found = Vec::new();
+                for (key, _) in log.streams() {
+                    let Some(intent) = std::str::from_utf8(&key).ok().and_then(|k| k.strip_prefix(&prefix)) else {
+                        continue;
+                    };
+                    let key = format!("{prefix}{intent}");
+                    if let Stands::<B, S>::Unanswered(written) = stands(log, kind, &key)? {
+                        found.push((intent.to_owned(), written));
+                    }
+                }
+                Ok(found)
+            })
+            .await?
+    }
+
+    /// Close the log: answered once the partition and its claim are dropped.
+    pub async fn close(&self) {
+        self.log.close().await;
+    }
+
+    async fn after_unanswered(&self, key: &str, record: Record<B, S>) -> Result<(), String> {
+        let (key, at, kind) = (key.to_owned(), wall_ms(&self.clock), self.kind);
+        self.log
+            .with(move |log| {
+                match stands::<B, S>(log, kind, &key)? {
+                    Stands::Unanswered(_) => {}
+                    other @ (Stands::Unknown | Stands::Settled(..)) => {
+                        return Err(format!("calls: {key} isn't unanswered: {other:?}"));
+                    }
+                }
+                let next = log.stream_next(key.as_bytes());
+                append(log, kind, &key, &record, next, at).map_err(|e| format!("calls: {key}: {e}"))
+            })
+            .await?
+    }
+}
+
+/// Append `record` to stream `key`, expecting position `at`, then enforce retention (a failure there is said, and
+/// never undoes the append).
+fn append<B: Body, S: Body>(
+    log: &mut Partition,
+    kind: &str,
+    key: &str,
+    record: &Record<B, S>,
+    at: u64,
+    timestamp_ms: i64,
+) -> Result<(), LogError> {
+    let io = |e: String| LogError::Io { what: format!("encode a record of {key}"), source: std::io::Error::other(e) };
+    let text = serde_json::to_string(record).map_err(|e| io(e.to_string()))?;
+    let entry = encode(kind, &text).map_err(io)?;
+    let how = Append { timestamp_ms, ..Append::default() };
+    log.append_stream_expecting(key.as_bytes(), &[entry.as_slice()], how, Some(at))?;
+    if let Err(e) = log.enforce_retention(timestamp_ms) {
+        tracing::warn!("calls: retention not enforced after {key}: {e}");
+    }
+    Ok(())
+}
+
+/// Where call `key` stands in `log`: its newest intent, and the outcome after it, if any.
+fn stands<B: Body, S: Body>(log: &Partition, kind: &str, key: &str) -> Result<Stands<B, S>, String> {
+    let read = match log.read_stream(key.as_bytes(), 0, RECORDS_READ) {
+        // Its oldest records aged out: read what the log still holds, which says what it can.
+        Err(LogError::BelowStreamStart { start, .. }) => log.read_stream(key.as_bytes(), start, RECORDS_READ),
+        read => read,
+    }
+    .map_err(|e| format!("calls: read {key}: {e}"))?;
+    let mut stands = Stands::Unknown;
+    for (at, entry) in read.entries {
+        let text = decode(kind, &entry.message).map_err(|e| format!("calls: {key} at {at}: {e}"))?;
+        let record: Record<B, S> = serde_json::from_str(&text).map_err(|e| format!("calls: {key} at {at}: {e}"))?;
+        stands = match (stands, record) {
+            (Stands::Unknown | Stands::Unanswered(_), Record::Intent(intent)) => Stands::Unanswered(intent),
+            (Stands::Unanswered(intent), Record::Outcome(outcome)) => Stands::Settled(intent, outcome),
+            (stands, record) => return Err(format!("calls: {key} at {at}: {record:?} out of turn after {stands:?}")),
+        };
+    }
+    Ok(stands)
+}

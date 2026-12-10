@@ -185,6 +185,24 @@ read-back. Buckets are asked inside the adapter's `send` until the rate host lan
 machine's to call at its bound and settles by read-back, the fence is asked again before every send, a Write that
 may have landed past its bound leaves its intent unanswered, and a Read writes no intent and one outcome.
 
+### 1a. The calls log (anemnez_connector_host::calls_log; M m/83409)
+
+The product's own record of each write (rules 7 and 12): an embedded hydramq-log at `<data>/calls`, owned by a
+thread of its own (`owned`), host-local, since a send's text is the vendor's words (§6c). Each call is a stream named
+`<binding>/<intent>`: its intent first, then its outcome. An intent appends only to an empty stream, expecting
+position 0, so a second send with the same intent is the first call and never sent again. An outcome appends only
+after an unanswered intent, expecting its position, so a call is settled once. A recovery's intent supersedes an
+unanswered one under the new holder's term, so one outcome closes both. `unanswered(binding)` lists what may have
+landed unseen, for the next settle. Lifted from Slack's `src/calls` so Telegram's send keeps the same record (rule 2):
+the adapter gives only its intent's body (written beside the shared keys, so a record Slack wrote before the lift
+reads the same) and what a sent call came to, and names its entries' kind (`slack.call`), so a log reads only as its
+own. Kept 30 days and at most 256 MiB, counted against the host's disk budget.
+
+<!-- claim: one-intent-is-one-call -->
+**One intent is one call, settled once.** A second intent of one key finds the first, an outcome needs an unanswered
+intent and is written once, a recovery supersedes an unanswered intent and survives a restart, and a record written
+before the lift reads the same.
+
 ## 2. rate
 
 <!-- claim: a-rate-wait-is-capped -->

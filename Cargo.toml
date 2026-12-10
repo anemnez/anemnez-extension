@@ -45,8 +45,11 @@ anemnez-sim-io = { version = "0.1.107", registry-index = "sparse+http://127.0.0.
 hydramq-events = { version = "0.5.327", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 # A recipient's rise-only marks (CONTRACT.md §2a, the cursor face): hydramq-cursor's kernel, never a second one.
 hydramq-cursor = { version = "0.5.327", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
-# The message codec, dev-only: a row builds a request of a kind hydramq-events can't name (ergon:M/events-carried-read).
+# The message codec: the connector host's embedded logs' entries, and a row's request of a kind hydramq-events can't
+# name (ergon:M/events-carried-read).
 hydramq-message = { version = "0.5.327", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
+# A connector product's embedded logs (anemnez-connector-host's calls log; rules 7 and 12).
+hydramq-log = { version = "0.5.327", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 tonic = "0.12"
 # A product's own HTTP routes on the API plane (ProductRoutes::http): tonic 0.12's own axum, so a Router converts.
 axum = { version = "0.7", default-features = false }

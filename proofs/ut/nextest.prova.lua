@@ -448,6 +448,10 @@ spoken_for("tls-is-the-host (credentials stay with their origin)", "tests::a_red
 -- The bindings file (CONNECTOR.md §6a).
 spoken_for("bindings-load-whole-under-their-schema", "bindings::tests::a_file_for_a_newer_schema_is_refused_by_name")
 spoken_for("a-chat-binding-overlaps-only-its-own-bot", "bindings::tests::a_chat_binding_overlaps_only_its_own_bot")
+spoken_for("one-intent-is-one-call", "calls_log::tests::a_second_send_with_one_intent_is_the_first_call")
+spoken_for("one-intent-is-one-call (once)", "calls_log::tests::an_outcome_is_written_once_and_only_after_an_intent")
+spoken_for("one-intent-is-one-call (recovery)", "calls_log::tests::a_recovery_supersedes_an_unanswered_intent_and_survives_a_restart")
+spoken_for("one-intent-is-one-call (before the lift)", "calls_log::tests::a_record_slack_wrote_before_the_lift_reads_the_same")
 spoken_for("bindings-load-whole-under-their-schema (unknown keys)", "bindings::tests::an_unknown_key_is_said_and_closes_the_binding_it_is_in")
 spoken_for("bindings-load-whole-under-their-schema (adapter table)", "bindings::tests::an_adapters_own_table_is_its_own_never_unknown")
 spoken_for("bindings-load-whole-under-their-schema (title rules)", "bindings::tests::a_title_rule_says_how_a_title_begins_and_one_ending_in_dollar_says_the_whole_title")
