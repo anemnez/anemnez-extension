@@ -224,6 +224,9 @@ pub struct Caller {
     pub on_behalf: Subject,
     /// What was set aside or not read, by name and why: for the product's audit, never an authority.
     pub noted: Vec<(&'static str, String)>,
+    /// The products this call hopped through to reach here, first first, when its name came by a believed hop
+    /// ([`hop::read_hop`]); empty when it came as itself. Its last is [`Caller::via`]'s code.
+    pub hops: Vec<Code>,
 }
 
 impl Caller {
@@ -398,7 +401,7 @@ pub fn judge(accept: Option<Accept<'_>>, presented: Presented<'_>) -> Result<Cal
         (Seat::None, None) => None,
         (Seat::Unread, name) => name,
     };
-    Ok(Caller { via, on_behalf: Subject { name, principal, route: None }, noted })
+    Ok(Caller { via, on_behalf: Subject { name, principal, route: None }, noted, hops: Vec::new() })
 }
 
 fn via(accept: &Accept<'_>) -> Via {
@@ -533,6 +536,9 @@ pub mod policy {
 #[path = "caller_route.rs"]
 pub mod route;
 
+#[path = "caller_hop.rs"]
+pub mod hop;
+
 #[cfg(test)]
 #[path = "caller_tests.rs"]
 mod tests;
@@ -540,3 +546,7 @@ mod tests;
 #[cfg(test)]
 #[path = "caller_route_tests.rs"]
 mod route_tests;
+
+#[cfg(test)]
+#[path = "caller_hop_tests.rs"]
+mod hop_tests;
