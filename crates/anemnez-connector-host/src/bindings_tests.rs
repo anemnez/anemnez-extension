@@ -140,6 +140,28 @@ fn two_bindings_reaching_one_owner_are_refused_and_so_is_one_id_twice() {
     assert_eq!(refused(&format!("{ONE}{again}"), &GITHUB).name(), "binding-id-twice");
 }
 
+/// A chat adapter judges overlap per bot (D m/78188): two agents' bots may reach one chat, and one bot bound twice to
+/// it is still refused. `load` keeps refusing both. Red with `load_per_bot` judging overlap by target alone.
+#[test]
+fn a_chat_binding_overlaps_only_its_own_bot() {
+    const CHAT: Adapter<'static> = Adapter { name: "telegram", words: &["text"], work_needs_jwt: false };
+    let bot = |id: &str, credential: &str| {
+        format!(
+            "\n[[binding]]\nid = \"{id}\"\nhost = \"api.telegram.org\"\nscope = [\"-100123\"]\ncredential = \
+             \"secret://personal/{credential}\"\nedge = \"value\"\n"
+        )
+    };
+    let egress = &["api.telegram.org"];
+    let two_agents = format!("schema = 1\n{}{}", bot("one-bot", "telegram-one"), bot("two-bot", "telegram-two"));
+    let loaded = load_per_bot(&two_agents, &CHAT, egress).expect("two agents' bots share a chat");
+    assert_eq!(loaded.bindings.len(), 2);
+    assert_eq!(load(&two_agents, &CHAT, egress).expect_err("by target").name(), "bindings-overlap");
+    let one_bot_twice = format!("schema = 1\n{}{}", bot("one-bot", "telegram-one"), bot("one-again", "telegram-one"));
+    assert_eq!(load_per_bot(&one_bot_twice, &CHAT, egress).expect_err("one bot").name(), "bindings-overlap");
+    let unread = two_agents.replace("-100123", "*");
+    assert_eq!(load_per_bot(&unread, &CHAT, egress).expect_err("checked alone").name(), "binding-scope-wildcard");
+}
+
 #[test]
 fn a_jira_binding_may_let_its_listed_words_leave() {
     let text =

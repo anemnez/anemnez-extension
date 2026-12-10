@@ -211,6 +211,25 @@ struct Policy {
 /// # Errors
 /// The first [`LoadError`] found: one bad binding refuses the file.
 pub fn load(text: &str, adapter: &Adapter<'_>, egress: &[&str]) -> Result<Loaded, LoadError> {
+    let loaded = read_all(text, adapter, egress)?;
+    decide::check_bindings(&loaded.bindings).map_err(LoadError::Bindings)?;
+    Ok(loaded)
+}
+
+/// [`load`] for a chat adapter, whose binding is the caller's own bot (CHAT.md §2; D m/78188): two bindings overlap
+/// only when they are one bot, by their credential's reference, so two agents' bots may share a chat or a workspace.
+///
+/// # Errors
+/// As [`load`], with `bindings-overlap` only between two bindings of one credential.
+pub fn load_per_bot(text: &str, adapter: &Adapter<'_>, egress: &[&str]) -> Result<Loaded, LoadError> {
+    let loaded = read_all(text, adapter, egress)?;
+    let reference = |b: &decide::Binding| loaded.credentials.get(&b.id).map(|c| c.reference.as_str());
+    decide::check_bindings_by(&loaded.bindings, |a, b| reference(a) == reference(b)).map_err(LoadError::Bindings)?;
+    Ok(loaded)
+}
+
+/// The file read and every binding checked alone; the checks across bindings are the caller's.
+fn read_all(text: &str, adapter: &Adapter<'_>, egress: &[&str]) -> Result<Loaded, LoadError> {
     let read = anemnez_config::parse::<File>(text, SCHEMA).map_err(|e| LoadError::Unread { why: e.to_string() })?;
     let mut warnings = Vec::new();
     let mut skipped_outside = Vec::new();
@@ -242,7 +261,6 @@ pub fn load(text: &str, adapter: &Adapter<'_>, egress: &[&str]) -> Result<Loaded
         }
         out.bindings.push(binding);
     }
-    decide::check_bindings(&out.bindings).map_err(LoadError::Bindings)?;
     Ok(out)
 }
 
