@@ -220,3 +220,21 @@ async fn a_dropped_call_stays_dropped_after_a_restart() {
     let again = short_kept(dir.path(), &clock);
     assert_eq!(again.stands("one-ybor/m/1").await.expect("read"), Stands::Dropped, "dropped after a restart too");
 }
+
+/// The recovery scan reads the log a page of streams at a time, each page its own bounded ask, and finds every
+/// unanswered call across the pages, none settled and none another binding's (J's [scan-under-one-bound]). Red with the
+/// scan stopped after its first page.
+#[tokio::test]
+async fn the_recovery_scan_finds_every_unanswered_call_across_its_pages() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let calls = open(dir.path());
+    let many = SCAN_PAGE + 3;
+    for n in 0..many {
+        calls.intend(&format!("one-ybor/m/{n}"), intent("hi")).await.expect("written");
+    }
+    calls.settle("one-ybor/m/0", sent(None)).await.expect("settled");
+    calls.intend("two-ybor/m/1", intent("theirs")).await.expect("written");
+    let open = calls.unanswered("one-ybor").await.expect("scanned");
+    assert_eq!(open.len(), many - 1, "every page read, the settled call left out");
+    assert!(open.iter().all(|(key, _)| key.starts_with("m/") && key != "m/0"), "keys are the intent alone");
+}
