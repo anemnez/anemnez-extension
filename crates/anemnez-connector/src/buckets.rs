@@ -15,7 +15,7 @@
 //! when it goes ([`Buckets::went`]): a call still waiting on one has taken nothing from the others. An answer is handed
 //! to every bucket the call fell under ([`Buckets::answered`]): each learns its wait or ban, and only a bucket the
 //! vendor's budget counts (`told`) learns the budget, so a per-channel bucket never holds the account's count. One key
-//! has one pace: naming a pacing bucket under another is refused, never mixed.
+//! has one pace: asking under another than a pacing bucket's own is refused before the call, never mixed.
 //!
 //! A bucket that is open, with its pace caught up, holds nothing a fresh one wouldn't: [`Buckets::tick`] forgets it, so a
 //! bucket per channel doesn't grow without bound.
@@ -106,8 +106,12 @@ impl Buckets {
     }
 
     /// May a call falling under `under` go at `now`? The latest wait of every bucket, vendor's or pace's: a read.
-    #[must_use]
-    pub fn may_send(&self, now: Host, under: &[Under]) -> Gate {
+    ///
+    /// # Errors
+    /// `pace-changed`: a bucket still pacing is named under another pace than its own (one key, one pace). Refused
+    /// here, before the call goes, never after it (J m/82700), so the buckets never undercount a call the vendor saw.
+    pub fn may_send(&self, now: Host, under: &[Under]) -> Result<Gate, String> {
+        self.one_pace(under)?;
         let mut gate = Gate::Go;
         for u in under {
             let Some(bucket) = self.buckets.get(&u.key) else { continue };
@@ -119,15 +123,11 @@ impl Buckets {
                 gate = later(gate, Gate::Wait { until, banned: false });
             }
         }
-        gate
+        Ok(gate)
     }
 
-    /// A call falling under `under` went at `now`: every bucket's pace is debited together.
-    ///
-    /// # Errors
-    /// `pace-changed`: a bucket still pacing is named under another pace than its own (one key, one pace: E's and J's
-    /// nit, m/82468, m/82502). Nothing is debited then, from any bucket.
-    pub fn went(&mut self, now: Host, under: &[Under]) -> Result<(), String> {
+    /// Whether every pacing bucket of `under` is named under its own pace.
+    fn one_pace(&self, under: &[Under]) -> Result<(), String> {
         for u in under {
             if let (Some(pace), Some(bucket)) = (u.pace, self.buckets.get(&u.key))
                 && bucket.tat.is_some()
@@ -139,16 +139,25 @@ impl Buckets {
                 ));
             }
         }
+        Ok(())
+    }
+
+    /// A call falling under `under` went at `now`: every bucket's pace is debited together, always, since the vendor
+    /// saw it (J m/82700). A pacing bucket keeps its own pace; [`Buckets::may_send`] refused another before the call.
+    pub fn went(&mut self, now: Host, under: &[Under]) {
         for u in under {
             let bucket = self.bucket(&u.key);
-            if let Some(pace) = u.pace {
+            if let Some(named) = u.pace {
+                let pace = match (bucket.tat, bucket.pace) {
+                    (Some(_), Some(own)) => own,
+                    _ => named,
+                };
                 let from = bucket.tat.map_or(now, |tat| tat.max(now));
                 bucket.tat = Some(from.plus(pace.per));
                 bucket.pace = Some(pace);
             }
         }
         debug_assert!(self.check(now).is_ok(), "{:?}", self.check(now));
-        Ok(())
     }
 
     /// An answer to a call falling under `under` arrived at `now`: each of its buckets learns from it.
