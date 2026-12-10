@@ -33,7 +33,7 @@ anemnez-chat = { path = "crates/anemnez-chat", version = "0.12.0", registry-inde
 # The one clock, by version from Artichoke's index, never a git rev (C m/56838; ergon:E/clock-switch-hand-heads): each rev
 # is a crate of its own, and cargo picks one 0.1.x, as layout, sim and hydramq take it.
 anemnez-clock = { version = "0.1.49", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
-anemnez-layout = { version = "0.1.177", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
+anemnez-layout = { version = "0.1.178", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 # The deterministic simulation's runner, dev-only (MACHINES §4; D m/17459): its anemnez-clock is Artichoke's, as ours is.
 anemnez-sim = { version = "0.1.89", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 # Reached only through anemnez-sim, but named at its floor so a bump that moves it moves a pin too: Herald's census
