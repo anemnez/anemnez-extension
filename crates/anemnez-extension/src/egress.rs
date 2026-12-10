@@ -4,6 +4,11 @@
 //! Its one home (rule 2; H m/66431): anemnez-service re-exports it as `product::Egress`, and anemnez-connector-host's
 //! client takes it, so the entry's shape and its check are written once. A manifest's own rules (contract 27's
 //! number, one host:port declared twice) stay with the manifest in anemnez-service.
+//!
+//! An [`EgressClass`] (contract 28; D m/83283, m/83287; H m/83290) declares hosts the manifest can't name, since they
+//! are chosen at run time: those a person grants (agora's remote MCP servers) or an operator configures (artichoke's
+//! upstreams). The signed manifest says the class and why. The hosts stay out of it, kept in the product's own config
+//! and served by the one egress client's list.
 
 use serde::{Deserialize, Serialize};
 
@@ -75,14 +80,78 @@ impl Egress {
         if self.port == 0 {
             return Err(format!("{EGRESS_MALFORMED}: {host}'s port is 0"));
         }
-        // No control character at all (C0, DEL, C1): `why` is drawn on Iris's consent card (D's nit m/65176).
-        if self.why.trim().is_empty() || self.why.chars().any(char::is_control) {
-            return Err(format!("{EGRESS_MALFORMED}: {host}:{} needs a why, one line of plain text", self.port));
+        check_why(&format!("{host}:{}", self.port), &self.why)
+    }
+}
+
+/// `why`, for `what`: one non-empty line with no control character at all (C0, DEL, C1), at most [`EGRESS_WHY_MAX`]
+/// characters, since it is drawn on Iris's consent card (D's nit m/65176). The one rule for an entry's and a class's.
+fn check_why(what: &str, why: &str) -> Result<(), String> {
+    if why.trim().is_empty() || why.chars().any(char::is_control) {
+        return Err(format!("{EGRESS_MALFORMED}: {what} needs a why, one line of plain text"));
+    }
+    if why.chars().count() > EGRESS_WHY_MAX {
+        return Err(format!("{EGRESS_MALFORMED}: {what}'s why is past {EGRESS_WHY_MAX} characters"));
+    }
+    Ok(())
+}
+
+/// A kind of host a product dials that its manifest can't name, chosen at run time (contract 28).
+/// New classes come as a minor version and never break a match: match with a fallback arm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum Class {
+    /// Each host granted by the person, on a consent card that shows it (agora's remote MCP servers and their OAuth
+    /// endpoints; D m/83283): an agent asks, never grants.
+    PersonGranted,
+    /// Each host set by the operator in the product's own config, admitted at load and reload, a reload that adds one
+    /// said on Health (artichoke's upstreams and object endpoints; D m/83287).
+    OperatorConfigured,
+}
+
+impl Class {
+    /// As a manifest spells it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Class::PersonGranted => "person-granted",
+            Class::OperatorConfigured => "operator-configured",
         }
-        if self.why.chars().count() > EGRESS_WHY_MAX {
-            return Err(format!("{EGRESS_MALFORMED}: {host}:{}'s why is past {EGRESS_WHY_MAX} characters", self.port));
-        }
-        Ok(())
+    }
+}
+
+impl std::fmt::Display for Class {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A class of hosts a product dials outward, and why (contract 28): the signed declaration that it dials hosts chosen
+/// at run time, each through the one egress client. https only, never loopback or a private range unless an entry of
+/// the product's own config says so by name (D's must class-bounded).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct EgressClass {
+    pub class: Class,
+    /// Why the product dials hosts of this class, one line of plain text, as an entry's.
+    pub why: String,
+}
+
+impl EgressClass {
+    /// `class`, for `why`.
+    #[must_use]
+    pub fn new(class: Class, why: &str) -> Self {
+        Self { class, why: why.to_owned() }
+    }
+
+    /// Whether it is one: `why` as an entry's ([`Egress::check`]).
+    ///
+    /// # Errors
+    /// [`EGRESS_MALFORMED`], saying which.
+    pub fn check(&self) -> Result<(), String> {
+        check_why(&format!("the {} class", self.class), &self.why)
     }
 }
 
