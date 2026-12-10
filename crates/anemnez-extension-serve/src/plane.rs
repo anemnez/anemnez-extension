@@ -41,7 +41,6 @@ use std::task::{Context, Poll};
 
 use anemnez_extension::caller::PRESENTERS;
 use anemnez_extension::mcp::STAMP_METADATA_KEY;
-use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -52,7 +51,7 @@ use anemnez_extension::peer::{
     CLAIMED_METHOD_NOT_A_READ_OR_WRITE, CLAIMED_WRITE_NOT_A_WRITE, DESCRIPTOR_UNCHECKED, FABRICD_READS_DESCRIBE_ONLY,
     FAR_CALLER_NOT_HOUSE, HOUSE_READS_FACES_ONLY, NOT_JUDGED, PRODUCT_CALLER_CONFINED, PRODUCT_CALLER_NOT_ALLOWED,
     PRODUCT_CALLER_STAMPED, PRODUCT_CALLER_UNPROVEN, PRODUCT_CALLER_UNTRUSTED, PRODUCT_CALLERS_NOT_A_PRODUCT_METHOD,
-    PRODUCT_CALLERS_TWICE, PRODUCT_CALLERS_UNNAMED, Role, STAMP_NOT_FROM_AGORA,
+    PRODUCT_CALLERS_TWICE, PRODUCT_CALLERS_UNNAMED, REMOTE_PLANE_NO_FAR_RULE, Role, STAMP_NOT_FROM_AGORA,
 };
 use anemnez_extension::teaching::{RetryClass, Teaching, Whose, status_details};
 use tonic::body::BoxBody;
@@ -91,11 +90,12 @@ pub enum PlaneRefusal {
     HouseReadsFacesOnly,
     FarCallerNotHouse,
     ProductCallerConfined,
+    RemotePlaneNoFarRule,
 }
 
 impl PlaneRefusal {
     /// Every refusal, in the one order [`PLANE_REFUSALS`] lists their names.
-    pub const ALL: [PlaneRefusal; 20] = [
+    pub const ALL: [PlaneRefusal; 21] = [
         PlaneRefusal::NotJudged,
         PlaneRefusal::FabricdReadsDescribeOnly,
         PlaneRefusal::StampNotFromAgora,
@@ -116,6 +116,7 @@ impl PlaneRefusal {
         PlaneRefusal::HouseReadsFacesOnly,
         PlaneRefusal::FarCallerNotHouse,
         PlaneRefusal::ProductCallerConfined,
+        PlaneRefusal::RemotePlaneNoFarRule,
     ];
 
     /// Its name on the wire, as every reader matches it.
@@ -142,6 +143,7 @@ impl PlaneRefusal {
             PlaneRefusal::HouseReadsFacesOnly => HOUSE_READS_FACES_ONLY,
             PlaneRefusal::FarCallerNotHouse => FAR_CALLER_NOT_HOUSE,
             PlaneRefusal::ProductCallerConfined => PRODUCT_CALLER_CONFINED,
+            PlaneRefusal::RemotePlaneNoFarRule => REMOTE_PLANE_NO_FAR_RULE,
         }
     }
 
@@ -210,6 +212,11 @@ impl PlaneRefusal {
                 "this product caller is confined to the methods its product names it on: it reaches no other path here, \
                  the log's events and Describe included",
             ),
+            PlaneRefusal::RemotePlaneNoFarRule => Some(
+                "this plane is reached from another host and its product names no far rule, so no call carried here is \
+                 served: its owner sets one (ApiFaces::far, or far_said to count first; Far::HouseOnly for a house \
+                 product)",
+            ),
         }
     }
 
@@ -218,7 +225,9 @@ impl PlaneRefusal {
     #[must_use]
     pub const fn whose(self) -> Whose {
         match self {
-            PlaneRefusal::NotJudged | PlaneRefusal::CarriedNoPreface => Whose::Operator,
+            PlaneRefusal::NotJudged | PlaneRefusal::CarriedNoPreface | PlaneRefusal::RemotePlaneNoFarRule => {
+                Whose::Operator
+            }
             PlaneRefusal::FabricdReadsDescribeOnly
             | PlaneRefusal::StampNotFromAgora
             | PlaneRefusal::CarriedWriteUnbound
@@ -263,7 +272,8 @@ impl PlaneRefusal {
             | PlaneRefusal::BoundDecidedNotAMethod
             | PlaneRefusal::HouseReadsFacesOnly
             | PlaneRefusal::FarCallerNotHouse
-            | PlaneRefusal::ProductCallerConfined => self.name(),
+            | PlaneRefusal::ProductCallerConfined
+            | PlaneRefusal::RemotePlaneNoFarRule => self.name(),
         }
     }
 
@@ -930,8 +940,8 @@ pub fn said_on(name: &'static str, path: &str) -> String {
 
 /// Every name the API plane refuses with, at a call or when the plane is built: the one list [`said`] and [`taught`]
 /// answer for, held by a row that reads this file's own refusals, so a new name can't go untaught (D m/30986).
-pub const PLANE_REFUSALS: [&str; 20] = {
-    let mut names = [""; 20];
+pub const PLANE_REFUSALS: [&str; 21] = {
+    let mut names = [""; 21];
     let mut i = 0;
     while i < PlaneRefusal::ALL.len() {
         names[i] = PlaneRefusal::ALL[i].name();
@@ -963,236 +973,15 @@ pub fn refused(name: &'static str, path: &str) -> tonic::Status {
     tonic::Status::with_details(tonic::Code::PermissionDenied, said, bytes::Bytes::from(details))
 }
 
-/// Who a plane reachable from another host answers, decided once for every service on it before any handler
-/// (ergon:M/remote-plane-one-authorize): a service or a method added later is closed to a far stranger until its
-/// product names it. A far caller is one aegisd carried here ([`Role::Carried`]); this host's own peers are judged by
-/// the plane's other rules, untouched. It only narrows: what it lets through still meets every other rule.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Far {
-    /// A far caller only as a house product, its preface proving the house's team ([`house_signed`]).
-    HouseOnly,
-    /// As [`Far::HouseOnly`], except these methods, by full path (`/pkg.Service/Method`), which answer any far caller
-    /// the plane's other rules admit.
-    Named(&'static [&'static str]),
-}
-
-impl Far {
-    /// Whether a call to `path` on a connection judged `judged` may go on to the plane's other rules. Pure. A call no
-    /// accept judged goes on, and the plane's next rule refuses it ([`api_admits`]'s `not-judged`), so a missing judgement
-    /// is never a way round this one (E m/57801).
-    ///
-    /// # Errors
-    /// [`FAR_CALLER_NOT_HOUSE`].
-    pub fn admits(&self, judged: Option<&Judged>, path: &str) -> Result<(), &'static str> {
-        let Some(far) = judged.filter(|j| j.role == Role::Carried) else { return Ok(()) };
-        let named = match self {
-            Far::HouseOnly => false,
-            Far::Named(methods) => methods.contains(&path),
-        };
-        if named || house_signed(far).is_ok() { Ok(()) } else { Err(PlaneRefusal::FarCallerNotHouse.name()) }
-    }
-}
-
-/// A call [`Far`] would refuse, as [`FarSaid`] counts it: which method, from where, why, and whom it claims to be.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[non_exhaustive]
-pub struct WouldRefuse {
-    /// The method's full path, cut at [`FAR_SAID_PATH_MAX`] bytes: a far caller writes it.
-    pub path: String,
-    /// The node its preface named, when it sent one.
-    pub node: Option<String>,
-    /// Why it isn't a house product: [`house_signed`]'s refusal.
-    pub why: &'static str,
-    /// Its code identity's identifier and team, when the preface carries one.
-    pub code: Option<String>,
-    /// The lane its stamp claims: a claim, for whoever reads this to find it by.
-    pub claim: Option<String>,
-}
-
-impl std::fmt::Display for WouldRefuse {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let or = |said: &Option<String>| said.clone().unwrap_or_else(|| "none".to_owned());
-        let WouldRefuse { path, node, why, code, claim } = self;
-        write!(f, "{path} from node {} ({why}; code {}; claims {})", or(node), or(code), or(claim))
-    }
-}
-
-/// How many distinct would-refuses [`FarSaid`] keeps: past it, a new one is counted only in its total.
-pub const FAR_SAID_AT_MOST: usize = 256;
-/// The longest path a [`WouldRefuse`] keeps, in bytes.
-pub const FAR_SAID_PATH_MAX: usize = 128;
-
-/// What a far rule at say would have refused (D m/59322, m/59341; E m/59342): each call counted and said, and admitted,
-/// so a product turns its rule on only once a day's counts read clean. Kept in memory, bounded; a product reads it into
-/// its Health or its metrics. Cheap to clone: every clone is the same counts.
-#[derive(Clone, Debug, Default)]
-pub struct FarSaid(Arc<std::sync::Mutex<Counts>>);
-
-#[derive(Debug, Default)]
-struct Counts {
-    total: u64,
-    by: BTreeMap<WouldRefuse, Kept>,
-    /// Those past [`FAR_SAID_AT_MOST`], and when they were last said.
-    more: Kept,
-    /// How many were said.
-    spoken: u64,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct Kept {
-    count: u64,
-    said: Option<anemnez_clock::Mono>,
-}
-
-impl Kept {
-    /// Count one at `now`, answering the count when it is to be said: its first, each tenfold, and at least once per
-    /// [`FAR_SAID_EVERY`] while it goes on, so an hour with no line is an hour with none (M, on E m/59373: a day read
-    /// from the log must not look clean because a caller passed its tenth).
-    fn one(&mut self, now: Option<anemnez_clock::Mono>) -> Option<u64> {
-        self.count = self.count.saturating_add(1);
-        let due = match (now, self.said) {
-            (Some(now), Some(said)) => now.saturating_since(said) >= FAR_SAID_EVERY,
-            (Some(_), None) => true,
-            (None, _) => false,
-        };
-        if !due && !said_at(self.count) {
-            return None;
-        }
-        self.said = now;
-        Some(self.count)
-    }
-}
-
-/// The longest a would-refuse that goes on is silent in the log.
-pub const FAR_SAID_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
-/// The Health part a plane with a far rule at say serves (E m/59373): serving, its detail the total and its top callers.
-pub const FAR_SAID_PART: &str = "far/would-refuse";
-/// How many callers [`FAR_SAID_PART`] names.
-const FAR_SAID_TOP: usize = 3;
-
-impl FarSaid {
-    /// Every call that would have been refused since this was made.
-    #[must_use]
-    pub fn total(&self) -> u64 {
-        self.0.lock().map_or(0, |counts| counts.total)
-    }
-
-    /// Each distinct one kept, with its count: at most [`FAR_SAID_AT_MOST`], whose counts may sum under the total.
-    #[must_use]
-    pub fn counts(&self) -> Vec<(WouldRefuse, u64)> {
-        self.0.lock().map(|c| c.by.iter().map(|(one, kept)| (one.clone(), kept.count)).collect()).unwrap_or_default()
-    }
-
-    /// [`FAR_SAID_PART`]'s detail: the total and the callers most counted. In memory, for a glance: a product's restart
-    /// starts it over, and the log is what says a day was clean.
-    #[must_use]
-    pub fn detail(&self) -> String {
-        let mut counts = self.counts();
-        counts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-        let top: Vec<String> = counts.iter().take(FAR_SAID_TOP).map(|(one, n)| format!("{n} {one}")).collect();
-        let said = format!("at say: {} would have been refused since it started", self.total());
-        if top.is_empty() { said } else { format!("{said}: {}", top.join("; ")) }
-    }
-
-    fn spoke(&self) {
-        if let Ok(mut counts) = self.0.lock() {
-            counts.spoken = counts.spoken.saturating_add(1);
-        }
-    }
-
-    /// How many lines this has said.
-    #[must_use]
-    pub fn spoken(&self) -> u64 {
-        self.0.lock().map_or(0, |counts| counts.spoken)
-    }
-
-    /// Count one at `now`, answering what to say of it, if anything is due.
-    pub(crate) fn count(&self, one: WouldRefuse, now: Option<anemnez_clock::Mono>) -> Option<(u64, String)> {
-        let mut counts = self.0.lock().ok()?;
-        counts.total = counts.total.saturating_add(1);
-        if !counts.by.contains_key(&one) && counts.by.len() >= FAR_SAID_AT_MOST {
-            let n = counts.more.one(now)?;
-            return Some((n, format!("callers past the {FAR_SAID_AT_MOST} kept, the latest {one}")));
-        }
-        let line = one.to_string();
-        counts.by.entry(one).or_default().one(now).map(|n| (n, line))
-    }
-}
-
-/// Whether a repeated would-refuse is said at its `n`th: 1, 10, 100 and each tenfold.
-pub(crate) fn said_at(n: u64) -> bool {
-    std::iter::successors(Some(1_u64), |p| p.checked_mul(10)).take_while(|p| *p <= n).any(|p| p == n)
-}
-
-/// A far rule and whether it refuses what it names, or says it.
-#[derive(Clone)]
-pub(crate) struct FarRule {
-    pub(crate) far: Far,
-    /// At say: what would be refused is counted here, and admitted.
-    pub(crate) said: Option<FarSaid>,
-    /// The Health board [`FAR_SAID_PART`] is served on, when [`serve`](crate::serve) serves the plane.
-    pub(crate) board: Option<crate::health::Board>,
-}
-
-impl FarRule {
-    /// The rule, its part served on `board` at say: at once, so a board with no part is a plane with no rule at say.
-    pub(crate) fn on(self, board: &crate::health::Board) -> FarRule {
-        let rule = FarRule { board: Some(board.clone()), ..self };
-        rule.show();
-        rule
-    }
-
-    fn show(&self) {
-        if let (Some(board), Some(said)) = (&self.board, &self.said) {
-            board.set_part(FAR_SAID_PART, anemnez_extension::health::State::Serving, &said.detail());
-        }
-    }
-}
-
-impl std::fmt::Debug for FarRule {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FarRule").field("far", &self.far).field("at_say", &self.said.is_some()).finish_non_exhaustive()
-    }
-}
-
-/// A path as [`WouldRefuse`] keeps it: whole, or cut at a character's edge.
-fn kept_path(path: &str) -> String {
-    let mut end = path.len().min(FAR_SAID_PATH_MAX);
-    while !path.is_char_boundary(end) {
-        end -= 1;
-    }
-    path[..end].to_owned()
-}
-
-impl FarRule {
-    /// Whether the call goes on: [`Far::admits`], or at say, always, with what it would refuse counted and said.
-    fn admits(
-        &self,
-        request: &http::Request<BoxBody>,
-        clock: Option<&anemnez_clock::Clock>,
-    ) -> Result<(), &'static str> {
-        let judged = request.extensions().get::<Judged>();
-        let path = request.uri().path();
-        let Err(name) = self.far.admits(judged, path) else { return Ok(()) };
-        let Some(said) = &self.said else { return Err(name) };
-        let preface = judged.and_then(|j| j.carried.as_ref());
-        let stamp = request.headers().get(STAMP_METADATA_KEY).map(|v| stamp_bytes(v.as_bytes()));
-        let one = WouldRefuse {
-            path: kept_path(path),
-            node: preface.map(|p| p.node.clone()),
-            why: judged.and_then(|j| house_signed(j).err()).unwrap_or(name),
-            code: preface.and_then(|p| p.code.as_ref()).map(|c| format!("{} {}", c.team, c.identifier)),
-            claim: stamp.and_then(|bytes| Stamp::from_metadata(&bytes).claimed_lane().map(str::to_owned)),
-        };
-        if let Some((n, line)) = said.count(one, clock.map(anemnez_clock::Clock::now_mono)) {
-            said.spoke();
-            tracing::warn!(count = n, "far rule at say: {name} would refuse {line}: admitted");
-            self.show();
-        }
-        Ok(())
-    }
-}
+#[path = "plane_far.rs"]
+mod far;
+#[cfg(test)]
+pub(crate) use far::said_at;
+pub use far::{
+    FAR_SAID_AT_MOST, FAR_SAID_EVERY, FAR_SAID_PART, FAR_SAID_PATH_MAX, Far, FarSaid, NO_FAR_RULE_ENFORCED,
+    NO_FAR_RULE_PART, WouldRefuse,
+};
+pub(crate) use far::{FarRule, Unruled};
 
 /// The API plane's rules as a layer on the product's server: each call is admitted by [`api_admits`] and
 /// [`carried_admits`] or answered PERMISSION_DENIED with the refusal's name and why ([`said`]), before any service
@@ -1205,6 +994,7 @@ pub struct ApiPlaneLayer {
     products: ProductCallers,
     bound: BoundDecided,
     far: Option<FarRule>,
+    unruled: Unruled,
 }
 
 impl ApiPlaneLayer {
@@ -1218,6 +1008,7 @@ impl ApiPlaneLayer {
             products: ProductCallers::default(),
             bound: BoundDecided::default(),
             far: None,
+            unruled: Unruled::default(),
         }
     }
 
@@ -1266,6 +1057,21 @@ impl ApiPlaneLayer {
         ApiPlaneLayer { far, ..self }
     }
 
+    /// With no far rule, its [`NO_FAR_RULE_PART`] served on `board`.
+    pub(crate) fn unruled_on(self, board: &crate::health::Board) -> ApiPlaneLayer {
+        if self.far.is_some() {
+            return self;
+        }
+        ApiPlaneLayer { unruled: self.unruled.on(board), ..self }
+    }
+
+    /// The same, a carried call to it with no far rule refused (`true`) or counted and admitted: rows drive both sides
+    /// of [`NO_FAR_RULE_ENFORCED`] through the one path that decides.
+    #[cfg(test)]
+    pub(crate) fn unruled_enforced(self, enforced: bool) -> ApiPlaneLayer {
+        ApiPlaneLayer { unruled: self.unruled.clone().enforcing(enforced), ..self }
+    }
+
     /// The far rule this plane takes, so whoever serves it can refuse a remote access with none.
     #[must_use]
     pub fn far_rule(&self) -> Option<&Far> {
@@ -1285,6 +1091,7 @@ impl<S> tower_layer::Layer<S> for ApiPlaneLayer {
             products: self.products.clone(),
             bound: self.bound.clone(),
             far: self.far.clone(),
+            unruled: self.unruled.clone(),
         }
     }
 }
@@ -1305,6 +1112,7 @@ pub struct ApiPlaneService<S> {
     products: ProductCallers,
     bound: BoundDecided,
     far: Option<FarRule>,
+    unruled: Unruled,
 }
 
 type BoxFuture<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'static>>;
@@ -1335,6 +1143,13 @@ where
         // The far rule first: a stranger from another host is answered before any service or other rule reads the call.
         if let Some(rule) = &self.far
             && let Err(name) = rule.admits(&request, self.clock.0.as_ref())
+        {
+            return Either::Left(std::future::ready(Ok(forbidden(request.headers(), name, request.uri().path()))));
+        }
+        // No far rule at all: a carried call is judged by the plane's own (D m/83077), before any service, every face
+        // alike.
+        if self.far.is_none()
+            && let Err(name) = self.unruled.admits(&request, self.clock.0.as_ref())
         {
             return Either::Left(std::future::ready(Ok(forbidden(request.headers(), name, request.uri().path()))));
         }

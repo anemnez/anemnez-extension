@@ -33,6 +33,9 @@ pub const CARRIED_WRITE_UNBOUND: &str = "carried-write-unbound";
 pub const HOUSE_READS_FACES_ONLY: &str = "house-reads-faces-only";
 /// A carried caller with no house preface, on a plane whose far rule admits house products alone to the method.
 pub const FAR_CALLER_NOT_HOUSE: &str = "far-caller-not-house";
+/// A carried call to an API plane whose product names no far rule (D m/83077; ergon:M/remote-plane-one-authorize): its
+/// owner sets one. Counted and admitted while said, refused once enforced.
+pub const REMOTE_PLANE_NO_FAR_RULE: &str = "remote-plane-no-far-rule";
 /// A carried call to a method whose descriptor says `callers = PRODUCT`, with no code identity in aegisd's preface: an
 /// older aegisd's line, or a caller its judge refused (D m/32662). One meaning, unproven, never admitted on silence.
 pub const PRODUCT_CALLER_UNPROVEN: &str = "product-caller-unproven";
