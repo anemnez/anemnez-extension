@@ -38,6 +38,8 @@ pub const RECORDS_READ: usize = 64;
 /// How long one ask of the log may take, its synced append included (rule 4; J's [owned-with-unbounded]). Past it the
 /// ask is unclear: an intent written but unanswered is the read-back case the log already handles.
 pub const LOG_WITHIN: Duration = Duration::from_secs(5);
+/// The most streams one ask of the recovery scan reads, each inside [`LOG_WITHIN`].
+pub const SCAN_PAGE: usize = 256;
 
 /// What an adapter keeps in a record: its intent's body, or what a sent call came to. Any serde record that compares
 /// and prints.
@@ -236,20 +238,35 @@ impl<B: Body, S: Body> CallsLog<B, S> {
     /// The log's read, or a record that doesn't read, said whole.
     pub async fn unanswered(&self, binding: &str) -> Result<Vec<(String, Intent<B>)>, String> {
         let (prefix, kind) = (format!("{binding}/"), self.kind);
-        self.bounded("unanswered", move |log| {
-            let mut found = Vec::new();
-            for (key, _) in log.streams() {
-                let Some(intent) = std::str::from_utf8(&key).ok().and_then(|k| k.strip_prefix(&prefix)) else {
-                    continue;
-                };
-                let key = format!("{prefix}{intent}");
-                if let Stands::<B, S>::Unanswered(written) = stands(log, kind, &key)? {
-                    found.push((intent.to_owned(), written));
-                }
-            }
-            Ok(found)
-        })
-        .await?
+        // The keys first, one ask; then their streams a page at a time, each page its own bounded ask, so a busy log's
+        // scan never passes one bound (J's [scan-under-one-bound]).
+        let scanned = prefix.clone();
+        let keys: Vec<String> = self
+            .bounded("unanswered: keys", move |log| {
+                log.streams()
+                    .into_iter()
+                    .filter_map(|(key, _)| String::from_utf8(key.to_vec()).ok())
+                    .filter(|key| key.starts_with(&scanned))
+                    .collect()
+            })
+            .await?;
+        let mut found = Vec::new();
+        for page in keys.chunks(SCAN_PAGE) {
+            let page = page.to_vec();
+            let read = self
+                .bounded("unanswered: a page", move |log| {
+                    let mut open = Vec::new();
+                    for key in page {
+                        if let Stands::<B, S>::Unanswered(written) = stands(log, kind, &key)? {
+                            open.push((key, written));
+                        }
+                    }
+                    Ok::<_, String>(open)
+                })
+                .await??;
+            found.extend(read.into_iter().map(|(key, written)| (key[prefix.len()..].to_owned(), written)));
+        }
+        Ok(found)
     }
 
     /// Close the log: answered once the partition and its claim are dropped.
