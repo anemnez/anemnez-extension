@@ -223,8 +223,8 @@ over one instant per bucket (`tat`): a call may go while `now + (burst - 1) * pe
 `tick(now)` opens what ended and forgets a bucket that is open, caught up and told no budget, so one per channel never
 grows without bound; `deadline()` is the earliest of them. An answer's budget (`limit`, `remaining`, `reset_in`) is the
 account's, so it teaches only a bucket named `told` (`Under::said`), never a channel's beside it; a `retry_after` or a ban
-holds every bucket the call fell under (E m/82468). One key has one pace: `went` refuses a pacing bucket named under
-another, `pace-changed`, and debits nothing.
+holds every bucket the call fell under (E m/82468). One key has one pace: `may_send` refuses a pacing bucket asked under
+another, `pace-changed`, before the call goes, and `went` always debits (J m/82700).
 
 <!-- claim: a-call-goes-at-the-latest-of-its-buckets -->
 **A call goes at the latest of its buckets.** A quiet bucket never lets a call past a spent one, a vendor's wait or
