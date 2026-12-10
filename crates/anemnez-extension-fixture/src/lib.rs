@@ -458,7 +458,7 @@ struct Fixture {
 }
 
 /// The fixture's methods, each as its full gRPC path: what [`serve_verifying`] digests and checks.
-const METHODS: [&str; 9] = ["Items", "Recent", "Get", "Hold", "Run", "Wait", "Snapshot", "Orient", "Ping"];
+pub(crate) const METHODS: [&str; 9] = ["Items", "Recent", "Get", "Hold", "Run", "Wait", "Snapshot", "Orient", "Ping"];
 
 fn path(method: &str) -> String {
     format!("/{}/{method}", pb::fixture_server::SERVICE_NAME)

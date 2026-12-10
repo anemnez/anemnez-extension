@@ -439,3 +439,26 @@ async fn the_plain_fixture_still_admits_a_tokenless_call() {
     let reply = client.get(pb::GetRequest { id: "i03".into() }).await.expect("admitted with no token");
     assert_eq!(reply.get_ref().id, "i03");
 }
+
+/// M m/82282 (every-method-is-verified): `serve_verifying` checks and digests exactly the methods the fixture's
+/// service serves, read from the descriptor protoc wrote, so a method added later can't be served unverified.
+/// SEEN RED with `Ping` left out of METHODS.
+#[test]
+fn every_method_the_fixture_serves_is_one_serve_verifying_checks() {
+    use prost::Message as _;
+    let set =
+        prost_types::FileDescriptorSet::decode(Variant::Good.file_descriptor_set()).expect("the descriptor reads");
+    let mut served: Vec<String> = set
+        .file
+        .iter()
+        .filter(|f| f.package() == "anemnez.fixture.v1")
+        .flat_map(|f| f.service.iter())
+        .filter(|s| s.name() == "Fixture")
+        .flat_map(|s| s.method.iter().map(|m| m.name().to_owned()))
+        .collect();
+    served.sort();
+    let mut checked: Vec<String> = crate::METHODS.iter().map(|m| (*m).to_owned()).collect();
+    checked.sort();
+    assert!(!served.is_empty(), "the descriptor names the fixture's methods");
+    assert_eq!(checked, served);
+}

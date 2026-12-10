@@ -27,4 +27,5 @@ tonic-build.workspace = true
 anemnez-clock = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 tempfile.workspace = true
+prost-types.workspace = true
 http.workspace = true

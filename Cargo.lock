@@ -125,6 +125,7 @@ dependencies = [
  "http",
  "hyper-util",
  "prost",
+ "prost-types",
  "tempfile",
  "tokio",
  "tokio-stream",
