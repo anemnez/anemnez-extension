@@ -204,6 +204,8 @@ record of it is gone (E's [dropped-survives-reopen]). A call whose intent aged o
 that outcome: only a record out of turn inside a whole stream is corruption, so one aged call never blocks a key or a
 recovery scan (J's [aged-intent-out-of-turn]). Every ask of the log is bounded at `LOG_WITHIN` (5 s) on the clock, and
 is unclear past it: an intent written but unanswered is settled by read-back as any other (J's [owned-with-unbounded]).
+The recovery scan reads its keys in one ask, then their streams `SCAN_PAGE` (256) at a time, each page its own bounded
+ask, so a busy log's scan never passes one bound (J's [scan-under-one-bound]).
 
 <!-- claim: one-intent-is-one-call -->
 **One intent is one call, settled once.** A second intent of one key finds the first, an outcome needs an unanswered
