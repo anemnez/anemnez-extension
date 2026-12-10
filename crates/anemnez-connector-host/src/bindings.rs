@@ -221,11 +221,48 @@ pub fn load(text: &str, adapter: &Adapter<'_>, egress: &[&str]) -> Result<Loaded
 ///
 /// # Errors
 /// As [`load`], with `bindings-overlap` only between two bindings of one credential.
-pub fn load_per_bot(text: &str, adapter: &Adapter<'_>, egress: &[&str]) -> Result<Loaded, LoadError> {
+pub fn load_per_bot(text: &str, adapter: &Adapter<'_>, egress: &[&str]) -> Result<PerBot, LoadError> {
     let loaded = read_all(text, adapter, egress)?;
     let reference = |b: &decide::Binding| loaded.credentials.get(&b.id).map(|c| c.reference.as_str());
     decide::check_bindings_by(&loaded.bindings, |a, b| reference(a) == reference(b)).map_err(LoadError::Bindings)?;
-    Ok(loaded)
+    Ok(PerBot(loaded))
+}
+
+/// The bindings a chat adapter loaded ([`load_per_bot`]), reachable only per bot (J's and E's should, m/82564, m/82571):
+/// two agents' bots may reach one chat, so handing `decide` every binding would make its by-target choice ambiguous.
+/// So the whole list is never handed out: [`PerBot::bot`] answers one credential's bindings, the caller's own bot's,
+/// which is what `decide` takes for a chat call.
+#[derive(Debug)]
+pub struct PerBot(Loaded);
+
+impl PerBot {
+    /// The bindings of the bot whose credential is `reference`: what `decide` is handed for that bot's caller.
+    #[must_use]
+    pub fn bot(&self, reference: &str) -> Vec<decide::Binding> {
+        self.0
+            .bindings
+            .iter()
+            .filter(|b| self.0.credentials.get(&b.id).is_some_and(|c| c.reference == reference))
+            .cloned()
+            .collect()
+    }
+
+    /// Each binding's id, credential and own facts, for the adapter's own table, never for `decide` whole.
+    #[must_use]
+    pub fn credentials(&self) -> &BTreeMap<String, Credential> {
+        &self.0.credentials
+    }
+
+    /// Each binding's id, scope and words, as loaded: for the adapter to build its bots from, by id.
+    pub fn each(&self) -> impl Iterator<Item = &decide::Binding> {
+        self.0.bindings.iter()
+    }
+
+    /// What to WARN once.
+    #[must_use]
+    pub fn warnings(&self) -> &[String] {
+        &self.0.warnings
+    }
 }
 
 /// The file read and every binding checked alone; the checks across bindings are the caller's.
