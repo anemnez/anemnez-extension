@@ -591,6 +591,13 @@ edge where the adapter needs `jwt`, a word outside the adapter's closed list, a 
 past 512 bytes or doesn't compile, an unknown policy value, and `decide::check_bindings` (one id, lowercase, a
 scope, one binding per target).
 
+<!-- claim: a-chat-binding-overlaps-only-its-own-bot -->
+**A chat binding overlaps only its own bot** (`bindings::load_per_bot`; D m/78188). A chat adapter (Slack, Telegram)
+never picks a binding by its target: a call goes through the caller's own bot (CHAT.md §2). So two agents' bots may
+reach one chat or one workspace, and its overlap is judged per bot: `decide::check_bindings_by` with two bindings
+paired only when they name one credential. Every other check is `load`'s, unchanged, and `load` itself still refuses
+two bindings reaching one target, whoever's they are.
+
 ### 6b. The id map (a fold over the registry's chain)
 
 Org-bound targets leave the host only as an opaque id (E m/63133). The map from `(host, vendor key)` to opaque id is

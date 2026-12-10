@@ -289,8 +289,16 @@ pub enum BindingError {
     },
 }
 
-/// The load-time checks every adapter runs on its bindings (§6a), after anemnez-config's parse.
+/// The load-time checks every adapter runs on its bindings (§6a), after anemnez-config's parse: two bindings reaching
+/// one owner on one host overlap, whoever's they are, since [`decide`] picks a binding by its target.
 pub fn check_bindings(bindings: &[Binding]) -> Result<(), BindingError> {
+    check_bindings_by(bindings, |_, _| true)
+}
+
+/// [`check_bindings`], with overlap judged only between two bindings `same` pairs. A chat adapter picks the caller's own
+/// bot, never a binding by target (CHAT.md §2; D m/78188), so two agents' bots may share a chat: its overlap is judged
+/// per bot, and `same` says whether two bindings are one bot.
+pub fn check_bindings_by(bindings: &[Binding], same: impl Fn(&Binding, &Binding) -> bool) -> Result<(), BindingError> {
     for (i, a) in bindings.iter().enumerate() {
         if a.scope.is_empty() {
             return Err(BindingError::EmptyScope { id: a.id.clone() });
@@ -303,6 +311,7 @@ pub fn check_bindings(bindings: &[Binding]) -> Result<(), BindingError> {
                 return Err(BindingError::DuplicateId { id: a.id.clone() });
             }
             if a.host == b.host
+                && same(a, b)
                 && let Some(owner) = a.scope.iter().find(|s| b.scope.contains(s))
             {
                 return Err(BindingError::Overlap {
