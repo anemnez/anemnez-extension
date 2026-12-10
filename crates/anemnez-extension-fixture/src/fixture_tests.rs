@@ -387,3 +387,55 @@ async fn a_static_half_that_changes_across_a_restart_is_red() {
     assert!(red.contains("Recent is the newest five") && red.contains("then:  \"\""), "{red}");
     assert!(fixture.running.is_none(), "down, whatever it answered");
 }
+
+/// M m/82278: under `serve_verifying` a unary call is admitted only as a product's serve admits it: a token minted for
+/// the fixture's audience over the request's own bytes passes, and no token, another audience or another body are each
+/// refused by the shared path's name (`malformed`, `not-for-you`, `call-mismatch`), with the keys the row hands in.
+///
+/// SEEN RED with the verify step dropped from `Fixture::admit` (every one admitted).
+#[tokio::test]
+async fn a_verifying_fixture_admits_only_a_token_minted_for_this_call() {
+    use prost::Message as _;
+    let manual = ManualClock::starting_at_unix_secs(1_790_000_000);
+    let now = u64::try_from(manual.clock().now_wall().unix_millis()).expect("after 1970");
+    let minter = crate::TestMinter::new("01substrate", [7; 32]);
+    let keys = minter.keys();
+    keys.set_admit_absent(false);
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let running =
+        crate::serve_verifying(dir.path(), manual.clock(), Variant::Good, keys).await.expect("serves verifying");
+    let audience = format!("fixture@1/{}", crate::INSTANCE_ID);
+    let method = format!("/{}/Get", pb::fixture_server::SERVICE_NAME);
+    let message = pb::GetRequest { id: "i03".into() };
+    let bytes = message.encode_to_vec();
+    let mut client = pb::fixture_client::FixtureClient::new(running.channel().await.expect("dials"));
+    let ask = |token: Option<String>| {
+        let mut request = tonic::Request::new(message.clone());
+        if let Some(token) = token {
+            request
+                .metadata_mut()
+                .insert(anemnez_extension::principal::GRPC_METADATA_KEY, token.parse().expect("a metadata value"));
+        }
+        request
+    };
+    let good = minter.mint("agent:01a@substrate:01substrate", &audience, &method, &bytes, now);
+    let reply = client.get(ask(Some(good))).await.expect("a token for this call is admitted");
+    assert_eq!(reply.get_ref().id, "i03");
+    let refused = |r: Result<tonic::Response<pb::Item>, tonic::Status>| r.expect_err("refused").message().to_owned();
+    assert_eq!(refused(client.get(ask(None)).await), "malformed", "no token");
+    let elsewhere = minter.mint("agent:01a@substrate:01substrate", "fixture@1/01other", &method, &bytes, now);
+    assert_eq!(refused(client.get(ask(Some(elsewhere))).await), "not-for-you", "another instance's audience");
+    let other_body = minter.mint("agent:01a@substrate:01substrate", &audience, &method, b"another request", now);
+    assert_eq!(refused(client.get(ask(Some(other_body))).await), "call-mismatch", "another request's bytes");
+}
+
+/// `serve` is as it was: every unary call is admitted, with no token or any token (M m/82278: additive).
+#[tokio::test]
+async fn the_plain_fixture_still_admits_a_tokenless_call() {
+    let manual = ManualClock::new();
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let running = serve(dir.path(), manual.clock(), Variant::Good).await.expect("serves");
+    let mut client = pb::fixture_client::FixtureClient::new(running.channel().await.expect("dials"));
+    let reply = client.get(pb::GetRequest { id: "i03".into() }).await.expect("admitted with no token");
+    assert_eq!(reply.get_ref().id, "i03");
+}

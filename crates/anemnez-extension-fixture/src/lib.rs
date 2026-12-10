@@ -20,7 +20,8 @@
 //!
 //! plus the contract's `Describe`, `Health` and `Events`. Every unary reply carries the caller's
 //! principal token's digest as `anemnez-principal-digest` metadata, so a bridge can prove its call
-//! path carried the token end to end; tokens are not verified yet.
+//! path carried the token end to end. [`serve`] verifies no unary token; [`serve_verifying`] checks every one as a
+//! product does, against keys the proof hands in.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -29,7 +30,7 @@ use std::time::Duration;
 use anemnez_clock::Clock;
 use anemnez_extension::health::State;
 use anemnez_extension::principal::{Refusal, Token};
-use anemnez_extension_serve::principal::{KeyRecord, Keys, Verifier};
+use anemnez_extension_serve::principal::{self, KeyRecord, Keys, Verifier};
 use anemnez_extension_serve::{Board, Describe, DigestLayer, EventsService, Journal, MemoryNonces};
 
 /// The fixture's generated gRPC code. tonic's generated router is one long `call` per service, which
@@ -322,23 +323,57 @@ pub const INSTANCE_ID: &str = "01fixture";
 /// # Errors
 /// The socket cannot be bound.
 pub async fn serve(dir: &Path, clock: Clock, variant: Variant) -> std::io::Result<Running> {
+    serve_with(dir, clock, variant, None).await
+}
+
+/// [`serve`], with every unary call checked as a product's serve checks it: the `anemnez-principal` token verified
+/// for `<contract>@<major>/`[`INSTANCE_ID`] over the request's bytes, against `keys` the proof hands in (a
+/// [`TestMinter`]'s, or `Unpublished`), never a swarm read; a refusal answered as [`principal::status`] says it
+/// (`no-token`, `not-for-you`, `body-mismatch`, …). So a bridge's proof sees its token reach the product.
+///
+/// # Errors
+/// The socket cannot be bound.
+pub async fn serve_verifying(
+    dir: &Path,
+    clock: Clock,
+    variant: Variant,
+    keys: Arc<dyn Keys>,
+) -> std::io::Result<Running> {
+    serve_with(dir, clock, variant, Some(keys)).await
+}
+
+async fn serve_with(
+    dir: &Path,
+    clock: Clock,
+    variant: Variant,
+    keys: Option<Arc<dyn Keys>>,
+) -> std::io::Result<Running> {
     let stop_clock = clock.clone();
     let socket = dir.join("fixture.sock");
     let listener = tokio::net::UnixListener::bind(&socket)?;
     let journal = Journal::new(format!("{INSTANCE_ID}.boot1"), 64, clock.clone());
     let board = Board::new(journal.clone());
     board.set(State::Serving, "");
+    let audience = format!("{}@{}/{INSTANCE_ID}", variant.contract(), major(variant.version()));
+    let verifying = keys.is_some();
     let verifier = Verifier::new(
-        format!("{}@{}/{INSTANCE_ID}", variant.contract(), major(variant.version())),
+        audience,
         clock.clone(),
-        Arc::new(NoKeysYet),
+        keys.unwrap_or_else(|| Arc::new(NoKeysYet)),
         Arc::new(MemoryNonces::new(clock.clone())),
     );
+    let unary = verifying.then(|| Arc::new(verifier.clone()));
     let orient =
         Arc::new(OrientHold { held: tokio::sync::watch::Sender::new(false), holding: tokio::sync::Notify::new() });
-    let fixture = Fixture { journal: journal.clone(), clock, orient: Arc::clone(&orient) };
+    let fixture = Fixture { journal: journal.clone(), clock, orient: Arc::clone(&orient), verifier: unary };
+    // The digest a check reads is taken below tonic's codec, over the bytes as received: Events always, and every
+    // unary path when verifying.
+    let mut digested = vec![anemnez_extension_serve::journal::EVENTS_METHOD.to_owned()];
+    if verifying {
+        digested.extend(METHODS.iter().map(|m| path(m)));
+    }
     let router = tonic::transport::Server::builder()
-        .layer(DigestLayer::for_paths([anemnez_extension_serve::journal::EVENTS_METHOD]))
+        .layer(DigestLayer::for_paths(digested))
         .add_service(pb::fixture_server::FixtureServer::new(fixture))
         .add_service(anemnez_extension_serve::pb::describe_server::DescribeServer::new(Describe::new(
             variant.file_descriptor_set().to_vec(),
@@ -418,6 +453,27 @@ struct Fixture {
     journal: Journal,
     clock: Clock,
     orient: Arc<OrientHold>,
+    /// [`serve_verifying`]'s: every unary call is checked as a product's serve checks it. `None` for [`serve`].
+    verifier: Option<Arc<Verifier>>,
+}
+
+/// The fixture's methods, each as its full gRPC path: what [`serve_verifying`] digests and checks.
+const METHODS: [&str; 9] = ["Items", "Recent", "Get", "Hold", "Run", "Wait", "Snapshot", "Orient", "Ping"];
+
+fn path(method: &str) -> String {
+    format!("/{}/{method}", pb::fixture_server::SERVICE_NAME)
+}
+
+impl Fixture {
+    /// The request as a product admits it: [`Verifier::check_grpc`] (a token-less call only under its keys' rollout
+    /// rule), the one path a product's serve takes; each handler answers its refusal as [`principal::status`] says
+    /// it. Admits all under [`serve`].
+    async fn admit<M>(&self, method: &str, request: &tonic::Request<M>) -> Result<(), Refusal> {
+        match &self.verifier {
+            None => Ok(()),
+            Some(verifier) => verifier.check_grpc(&path(method), request).await.map(drop),
+        }
+    }
 }
 
 /// The reply, with the caller's token's digest in its metadata when it carried one.
@@ -440,6 +496,7 @@ impl pb::fixture_server::Fixture for Fixture {
         &self,
         request: tonic::Request<pb::ItemsRequest>,
     ) -> Result<tonic::Response<pb::ItemsReply>, tonic::Status> {
+        self.admit("Items", &request).await.map_err(|r| principal::status(&r))?;
         let start: usize = match request.get_ref().cursor.as_str() {
             "" => 0,
             c => c.parse().map_err(|_| tonic::Status::invalid_argument("cursor"))?,
@@ -454,11 +511,13 @@ impl pb::fixture_server::Fixture for Fixture {
         &self,
         request: tonic::Request<pb::RecentRequest>,
     ) -> Result<tonic::Response<pb::RecentReply>, tonic::Status> {
+        self.admit("Recent", &request).await.map_err(|r| principal::status(&r))?;
         let items = (ITEMS - 5..ITEMS).rev().map(item).collect();
         Ok(reply(&request, pb::RecentReply { items }))
     }
 
     async fn get(&self, request: tonic::Request<pb::GetRequest>) -> Result<tonic::Response<pb::Item>, tonic::Status> {
+        self.admit("Get", &request).await.map_err(|r| principal::status(&r))?;
         let found = (0..ITEMS).map(item).find(|i| i.id == request.get_ref().id);
         let found = found.ok_or_else(|| tonic::Status::not_found("no such item"))?;
         Ok(reply(&request, found))
@@ -468,6 +527,7 @@ impl pb::fixture_server::Fixture for Fixture {
         &self,
         request: tonic::Request<pb::HoldRequest>,
     ) -> Result<tonic::Response<pb::HoldReply>, tonic::Status> {
+        self.admit("Hold", &request).await.map_err(|r| principal::status(&r))?;
         let repo = request.get_ref().repo.clone();
         if repo.is_empty() {
             return Err(tonic::Status::invalid_argument(anemnez_extension::refusal::NO_KEY));
@@ -480,6 +540,7 @@ impl pb::fixture_server::Fixture for Fixture {
         &self,
         request: tonic::Request<pb::RunRequest>,
     ) -> Result<tonic::Response<pb::RunReply>, tonic::Status> {
+        self.admit("Run", &request).await.map_err(|r| principal::status(&r))?;
         Ok(reply(&request, pb::RunReply {}))
     }
 
@@ -487,6 +548,7 @@ impl pb::fixture_server::Fixture for Fixture {
         &self,
         request: tonic::Request<pb::WaitRequest>,
     ) -> Result<tonic::Response<pb::WaitReply>, tonic::Status> {
+        self.admit("Wait", &request).await.map_err(|r| principal::status(&r))?;
         let waited_ms = request.get_ref().timeout_ms;
         self.clock.sleep(Duration::from_millis(waited_ms)).await;
         Ok(reply(&request, pb::WaitReply { waited_ms }))
@@ -496,6 +558,7 @@ impl pb::fixture_server::Fixture for Fixture {
         &self,
         request: tonic::Request<pb::SnapshotRequest>,
     ) -> Result<tonic::Response<pb::SnapshotReply>, tonic::Status> {
+        self.admit("Snapshot", &request).await.map_err(|r| principal::status(&r))?;
         let page_png = PNG_1X1.to_vec();
         let frame_pngs = vec![page_png.clone(), page_png.clone()];
         Ok(reply(&request, pb::SnapshotReply { page_png, frame_pngs, caption: "one pixel".into() }))
@@ -505,6 +568,7 @@ impl pb::fixture_server::Fixture for Fixture {
         &self,
         request: tonic::Request<pb::OrientRequest>,
     ) -> Result<tonic::Response<pb::OrientReply>, tonic::Status> {
+        self.admit("Orient", &request).await.map_err(|r| principal::status(&r))?;
         let mut held = self.orient.held.subscribe();
         if *held.borrow_and_update() {
             self.orient.holding.notify_one();
@@ -519,6 +583,7 @@ impl pb::fixture_server::Fixture for Fixture {
         &self,
         request: tonic::Request<pb::PingRequest>,
     ) -> Result<tonic::Response<pb::PingReply>, tonic::Status> {
+        self.admit("Ping", &request).await.map_err(|r| principal::status(&r))?;
         Ok(reply(&request, pb::PingReply {}))
     }
 }
