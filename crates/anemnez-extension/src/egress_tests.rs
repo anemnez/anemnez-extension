@@ -50,3 +50,72 @@ fn every_malformed_entry_is_refused_by_name() {
         assert!(refused.starts_with("egress-malformed: "), "{host:?} {port} {why:?}: {refused}");
     }
 }
+
+/// Contract 28's class (D m/83283, m/83287; H m/83290): spelt kebab-case, a key it doesn't know refused, and its why
+/// held to an entry's one rule. SEEN RED with the class's check accepting any why.
+#[test]
+fn a_class_reads_kebab_case_and_its_why_is_an_entrys() {
+    let granted: EgressClass =
+        serde_json::from_str(r#"{"class":"person-granted","why":"remote MCP servers each granted by the person"}"#)
+            .expect("reads");
+    assert_eq!(granted, EgressClass::new(Class::PersonGranted, "remote MCP servers each granted by the person"));
+    assert_eq!(granted.check(), Ok(()));
+    let configured: EgressClass =
+        serde_json::from_str(r#"{"class":"operator-configured","why":"its upstreams"}"#).expect("reads");
+    assert_eq!(configured.class.to_string(), "operator-configured");
+    assert!(serde_json::from_str::<EgressClass>(r#"{"class":"any","why":"w"}"#).is_err(), "no class but the two");
+    assert!(serde_json::from_str::<EgressClass>(r#"{"class":"person-granted","why":"w","hosts":[]}"#).is_err());
+    for why in ["", " ", "two\nlines", &"w".repeat(EGRESS_WHY_MAX + 1)] {
+        let refused = EgressClass::new(Class::PersonGranted, why).check();
+        assert!(
+            refused.as_ref().is_err_and(|e| e.starts_with("egress-malformed: the person-granted class")),
+            "{why:?}: {refused:?}"
+        );
+    }
+}
+
+/// D's bound (m/83328): an operator-configured class may carry a public suffix, a host it admits is the suffix or a
+/// name under it, and one outside is refused by name without naming the host. A person-granted class takes none.
+/// SEEN RED with admits matching a bare suffix (evilatlassian.net), and with admits not checking the host first.
+#[test]
+fn a_configured_class_admits_only_hosts_within_its_bound() {
+    let jira = EgressClass::new(Class::OperatorConfigured, "each instance's own Jira site").within("atlassian.net");
+    assert_eq!(jira.check(), Ok(()));
+    for inside in ["atlassian.net", "acme.atlassian.net", "eu.acme.atlassian.net"] {
+        assert_eq!(jira.admits(inside), Ok(()), "{inside}");
+    }
+    for outside in ["evilatlassian.net", "atlassian.net.evil.test", "acme.atlassian.com"] {
+        let refused = jira.admits(outside).expect_err(outside);
+        assert!(
+            refused.starts_with(
+                "egress-out-of-bound: a configured host is outside the operator-configured class's bound atlassian.net"
+            ),
+            "{refused}"
+        );
+        assert!(!refused.contains(outside), "the host is never said: {refused}");
+    }
+    let read: EgressClass =
+        serde_json::from_str(r#"{"class":"operator-configured","why":"w","within":"atlassian.net"}"#).expect("reads");
+    assert_eq!(read, EgressClass::new(Class::OperatorConfigured, "w").within("atlassian.net"));
+    assert!(
+        EgressClass::new(Class::OperatorConfigured, "w").within("*.atlassian.net").check().is_err(),
+        "a name, never a pattern"
+    );
+    assert!(
+        EgressClass::new(Class::PersonGranted, "w").within("atlassian.net").check().is_err(),
+        "a grant is never bound"
+    );
+    assert_eq!(EgressClass::new(Class::OperatorConfigured, "w").admits("anything.test"), Ok(()), "unbounded");
+    // J's should admits-checks-the-host: a host is a name before it is in bound.
+    for malformed in
+        [".atlassian.net", "a..atlassian.net", "https://acme.atlassian.net", "10.0.0.1", "ACME.atlassian.net"]
+    {
+        let refused = jira.admits(malformed).expect_err(malformed);
+        assert!(
+            refused.starts_with("egress-malformed: a configured host for the operator-configured class"),
+            "{refused}"
+        );
+        assert!(!refused.contains(malformed), "the host is never said: {refused}");
+    }
+    assert!(EgressClass::new(Class::OperatorConfigured, "w").admits("10.0.0.1").is_err(), "unbounded, still a name");
+}
