@@ -13,7 +13,9 @@
 //! **Asking is a read.** [`Buckets::may_send`] changes nothing, and answers the latest of every bucket's wait, so a quiet
 //! bucket never lets a call past a spent one. **Going debits** every bucket the call falls under together, and only
 //! when it goes ([`Buckets::went`]): a call still waiting on one has taken nothing from the others. An answer is handed
-//! to every bucket the call fell under ([`Buckets::answered`]), so each learns from the one answer.
+//! to every bucket the call fell under ([`Buckets::answered`]): each learns its wait or ban, and only a bucket the
+//! vendor's budget counts (`told`) learns the budget, so a per-channel bucket never holds the account's count. One key
+//! has one pace: naming a pacing bucket under another is refused, never mixed.
 //!
 //! A bucket that is open, with its pace caught up, holds nothing a fresh one wouldn't: [`Buckets::tick`] forgets it, so a
 //! bucket per channel doesn't grow without bound.
@@ -24,6 +26,9 @@ use std::time::Duration;
 use anemnez_clock::Host;
 
 use crate::rate::{Gate, Rate, RatePolicy, RateState, Signal};
+
+/// A key named under another pace than its bucket's own.
+pub const PACE_CHANGED: &str = "pace-changed";
 
 #[cfg(test)]
 #[path = "buckets_tests.rs"]
@@ -49,24 +54,28 @@ impl Pace {
     }
 }
 
-/// One bucket a call falls under: its key, and its pace when the vendor publishes one.
+/// One bucket a call falls under: its key, its pace when the vendor publishes one, and whether an answer's budget
+/// (its limit, remaining and reset) counts it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Under {
     pub key: String,
     pub pace: Option<Pace>,
+    /// The vendor's budget headers count this bucket (E m/82468): an answer's `limit`, `remaining` and `reset_in`
+    /// teach only such a bucket, never a per-channel one beside it. Every bucket learns a `retry_after` and a ban.
+    pub told: bool,
 }
 
 impl Under {
-    /// The bucket `key`, paced by `pace`.
+    /// The bucket `key`, paced by `pace`: an answer's budget isn't its.
     #[must_use]
     pub fn paced(key: impl Into<String>, pace: Pace) -> Under {
-        Under { key: key.into(), pace: Some(pace) }
+        Under { key: key.into(), pace: Some(pace), told: false }
     }
 
-    /// The bucket `key`, held only by what the vendor says.
+    /// The bucket `key`, held by what the vendor says, its budget headers included.
     #[must_use]
     pub fn said(key: impl Into<String>) -> Under {
-        Under { key: key.into(), pace: None }
+        Under { key: key.into(), pace: None, told: true }
     }
 }
 
@@ -114,7 +123,22 @@ impl Buckets {
     }
 
     /// A call falling under `under` went at `now`: every bucket's pace is debited together.
-    pub fn went(&mut self, now: Host, under: &[Under]) {
+    ///
+    /// # Errors
+    /// `pace-changed`: a bucket still pacing is named under another pace than its own (one key, one pace: E's and J's
+    /// nit, m/82468, m/82502). Nothing is debited then, from any bucket.
+    pub fn went(&mut self, now: Host, under: &[Under]) -> Result<(), String> {
+        for u in under {
+            if let (Some(pace), Some(bucket)) = (u.pace, self.buckets.get(&u.key))
+                && bucket.tat.is_some()
+                && bucket.pace.is_some_and(|own| own != pace)
+            {
+                return Err(format!(
+                    "{PACE_CHANGED}: bucket {} paces at {:?}, named at {pace:?}: one key, one pace",
+                    u.key, bucket.pace
+                ));
+            }
+        }
         for u in under {
             let bucket = self.bucket(&u.key);
             if let Some(pace) = u.pace {
@@ -124,12 +148,16 @@ impl Buckets {
             }
         }
         debug_assert!(self.check(now).is_ok(), "{:?}", self.check(now));
+        Ok(())
     }
 
     /// An answer to a call falling under `under` arrived at `now`: each of its buckets learns from it.
     pub fn answered(&mut self, now: Host, under: &[Under], signal: &Signal, jitter: u32) {
+        // A budget the vendor counts is the told buckets'; a wait or a ban holds every bucket the call fell under.
+        let untold = Signal { limit: None, remaining: None, reset_in: None, ..*signal };
         for u in under {
-            self.bucket(&u.key).rate.answered(now, signal, jitter);
+            let said = if u.told { signal } else { &untold };
+            self.bucket(&u.key).rate.answered(now, said, jitter);
         }
     }
 
