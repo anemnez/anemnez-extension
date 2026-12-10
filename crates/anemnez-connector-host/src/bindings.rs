@@ -228,6 +228,14 @@ pub fn load_per_bot(text: &str, adapter: &Adapter<'_>, egress: &[&str]) -> Resul
     Ok(PerBot(loaded))
 }
 
+/// One binding as an adapter builds its bots from it: what it is and reaches, never what `decide` takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bound<'a> {
+    pub id: &'a str,
+    pub scope: &'a [String],
+    pub words: &'a [String],
+}
+
 /// The bindings a chat adapter loaded ([`load_per_bot`]), reachable only per bot (J's and E's should, m/82564, m/82571):
 /// two agents' bots may reach one chat, so handing `decide` every binding would make its by-target choice ambiguous.
 /// So the whole list is never handed out: [`PerBot::bot`] answers one credential's bindings, the caller's own bot's,
@@ -253,9 +261,10 @@ impl PerBot {
         &self.0.credentials
     }
 
-    /// Each binding's id, scope and words, as loaded: for the adapter to build its bots from, by id.
-    pub fn each(&self) -> impl Iterator<Item = &decide::Binding> {
-        self.0.bindings.iter()
+    /// Each binding's id, scope and words, as loaded: for the adapter to build its bots from, by id. A [`Bound`], never
+    /// a `decide::Binding`, so the whole list can't be handed to `decide` (J's nit, m/82666).
+    pub fn each(&self) -> impl Iterator<Item = Bound<'_>> {
+        self.0.bindings.iter().map(|b| Bound { id: &b.id, scope: &b.scope, words: &b.words })
     }
 
     /// What to WARN once.
