@@ -144,6 +144,11 @@ impl Face for Reading {
         self.face.floor()
     }
 
+    // The face's own one read of head and floor (ergon:M/serve-extent-forward), never the default's two.
+    fn extent(&self, log: Option<&str>) -> Result<(Option<u64>, Option<u64>), EventsError> {
+        self.face.extent(log)
+    }
+
     fn wake(&self) {
         self.face.wake();
     }
