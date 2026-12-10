@@ -180,9 +180,9 @@ dependencies = [
 
 [[package]]
 name = "anemnez-layout"
-version = "0.1.176+40ef3a577de9"
+version = "0.1.177+5da0f2cc3877"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "3f50723a7e73e1d2ac1b6e281a237dd1ea9bd65e4ecb00a1a9e47644e75b97df"
+checksum = "7aa7dfe12d4c6fe7a4fe4057a31a8bb1fc008f44d494accfee3a462317e532f7"
 dependencies = [
  "anemnez-sim-io",
 ]
@@ -201,9 +201,9 @@ dependencies = [
 
 [[package]]
 name = "anemnez-sim-io"
-version = "0.1.106+b30134619e5e"
+version = "0.1.107+62bacd2e3188"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "7d67d77c45a75c001be3d4b29a20322a8af31d0839d1cbe857b68586d1253b7b"
+checksum = "4f716bd6460aceb2ea98621f8ab4ae6288f4c0232d150c41aa615e834ff6b74e"
 dependencies = [
  "libc",
 ]
