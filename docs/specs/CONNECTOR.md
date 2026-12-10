@@ -565,6 +565,29 @@ an unlisted one and a 3xx are refused before any frame, a silent peer is closed 
 frame closes the stream said; the restart row for [the-inbox-is-the-dedupe] and a handover row for
 [an-ack-goes-on-its-socket].
 
+### 5b. The streamed-response face (D m/83283 (2); ergon:M/connector-host-streamed-response)
+
+A product that reads an HTTP answer as it arrives (an SSE stream, a remote MCP server's streamable HTTP) reads it
+through this client too, never a client of its own, and never over a TLS stream it dialled itself.
+
+**The face** (`Client::streamed`, anemnez-connector-host). One request, on the same path as `Client::send` up to the
+response's head: the URL admitted against the list before any dial, https only, TLS verified, redirects followed on
+the list only, credentials kept with their origin.
+<!-- claim: a-streamed-request-goes-through-the-one-door -->
+- **[a-streamed-request-goes-through-the-one-door]:** a URL off the list, not https, or an IP literal is refused by
+  name before any dial, as a request's is.
+- **Bounded opening:** the dial, TLS, the request and the response's head within its `bound` on the injected clock, or
+  `NotSent` (no byte written) or `Unclear` (written, no head).
+<!-- claim: a-streamed-body-is-bounded-by-progress -->
+- **[a-streamed-body-is-bounded-by-progress]** (rule 4): past its head, `Streaming::next` says each chunk as it
+  arrives, and `Silent` once its `silence` passes on the injected clock with nothing said: never a total-time bound, so
+  a body that keeps saying something runs as long as it does. A body that ends, breaks or falls silent is over, said
+  again on every read, and its connection is closed at once.
+<!-- claim: a-dropped-stream-closes-its-connection -->
+- **[a-dropped-stream-closes-its-connection]:** `next` is cancel-safe, so a host awaits it beside its drain signal,
+  and dropping a `Streaming` closes its connection: closed on drain, never read on.
+- What a chunk means (SSE's `data:` lines, a JSON-RPC message) is the caller's; a chunk's edges are the wire's.
+
 ## 6. Bindings, the id map, reach and decide
 
 Proposed in v0.6 for D's review, before code. Each is either a pure function or a fold, so none of them has a

@@ -47,9 +47,11 @@ mod host;
 pub mod idmap_host;
 pub mod stream;
 pub mod stream_host;
+pub mod streamed;
 pub mod token;
 
 pub use stream::{Frame, Opening, Stream, StreamRequest};
+pub use streamed::{Answering, Chunk, StreamedRequest, Streaming};
 
 /// A byte stream to a host: TCP in production, SimNet in the proofs.
 pub trait Io: AsyncRead + AsyncWrite + Send + Unpin + 'static {}
@@ -250,17 +252,37 @@ impl Client {
         if let Err(refused) = admit(&self.list, &url, "https") {
             return Outcome::Refused(refused);
         }
-        let written = Arc::new(AtomicBool::new(false));
-        let bound = request.bound;
-        match self.clock.timeout(bound, self.follow(url, request, Arc::clone(&written))).await {
+        let Request { method, headers, body, bound, max_body, credentials, .. } = request;
+        let asked = Asked { method, headers, body, credentials };
+        let whole = |written: Arc<AtomicBool>| async move {
+            let opened = self.follow(url, asked, &written).await?;
+            Ok(opened.read_whole(max_body).await)
+        };
+        match self.within(bound, whole).await {
             Ok(outcome) => outcome,
-            Err(_) if written.load(Ordering::SeqCst) => Outcome::Unclear { why: format!("no answer within {bound:?}") },
-            Err(_) => Outcome::NotSent { why: format!("no connection within {bound:?}") },
+            Err(failed) => failed.into(),
         }
     }
 
-    async fn follow(&self, mut url: Url, request: Request, written: Arc<AtomicBool>) -> Outcome {
-        let Request { mut method, mut headers, mut body, max_body, credentials, .. } = request;
+    /// `work` within `bound` on the injected clock, handed the flag its first request byte sets: past the bound it is
+    /// Unclear once a byte was written, else NotSent (rule 5). The one bound of [`Client::send`] and of a streamed
+    /// request's opening.
+    async fn within<T, F>(&self, bound: Duration, work: impl FnOnce(Arc<AtomicBool>) -> F) -> Result<T, Failed>
+    where
+        F: Future<Output = Result<T, Failed>>,
+    {
+        let written = Arc::new(AtomicBool::new(false));
+        match self.clock.timeout(bound, work(Arc::clone(&written))).await {
+            Ok(done) => done,
+            Err(_) if written.load(Ordering::SeqCst) => Err(Failed::Unclear(format!("no answer within {bound:?}"))),
+            Err(_) => Err(Failed::NotSent(format!("no connection within {bound:?}"))),
+        }
+    }
+
+    /// `asked` sent to `url`, already admitted, its redirects followed on the list only: the last hop's response, its
+    /// head read and its body not yet.
+    async fn follow(&self, mut url: Url, asked: Asked, written: &AtomicBool) -> Result<Opened, Failed> {
+        let Asked { mut method, mut headers, mut body, credentials } = asked;
         // The caller never frames a body: the client sets Content-Length on each hop (D's nit, m/66141).
         // Host and Connection too: the client sets each hop's Host, and a caller never names a hop-by-hop header
         // (M's should, m/66143).
@@ -270,26 +292,26 @@ impl Client {
         let origin = origin_of(&url);
         let mut stripped = false;
         for _ in 0..=MAX_REDIRECTS {
-            let answer = match self.hop(&url, &method, &headers, &body, max_body, &written).await {
-                Hop::Answer(answer) => answer,
-                Hop::Done(outcome) => return outcome,
-            };
-            if !answer.status.is_redirection() || answer.status == StatusCode::NOT_MODIFIED {
-                return answer.into_outcome();
+            let opened = self.hop(&url, &method, &headers, &body, written).await?;
+            let status = opened.parts.status;
+            if !status.is_redirection() || status == StatusCode::NOT_MODIFIED {
+                return Ok(opened);
             }
-            let next = match answer.headers.get(LOCATION).and_then(|l| l.to_str().ok()).map(|l| url.join(l)) {
+            // A redirect's body is never read: its connection closes as it drops.
+            let next = match opened.parts.headers.get(LOCATION).and_then(|l| l.to_str().ok()).map(|l| url.join(l)) {
                 Some(Ok(next)) => next,
                 Some(Err(_)) | None => {
-                    return Outcome::Refused(Refused::RedirectUnfollowable {
-                        why: format!("{} with no usable Location", answer.status),
-                    });
+                    return Err(Failed::Refused(Refused::RedirectUnfollowable {
+                        why: format!("{status} with no usable Location"),
+                    }));
                 }
             };
+            drop(opened);
             if admit(&self.list, &next, "https").is_err() {
-                return Outcome::Refused(Refused::RedirectOffList { to: next.as_str().to_owned() });
+                return Err(Failed::Refused(Refused::RedirectOffList { to: next.as_str().to_owned() }));
             }
             // 301, 302 and 303 turn a write into a GET without a body, as every client does; 307 and 308 keep both.
-            if matches!(answer.status, StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND | StatusCode::SEE_OTHER)
+            if matches!(status, StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND | StatusCode::SEE_OTHER)
                 && method != Method::HEAD
             {
                 method = Method::GET;
@@ -306,39 +328,38 @@ impl Client {
             }
             url = next;
         }
-        Outcome::Refused(Refused::RedirectUnfollowable { why: format!("more than {MAX_REDIRECTS} redirects") })
+        Err(Failed::Refused(Refused::RedirectUnfollowable { why: format!("more than {MAX_REDIRECTS} redirects") }))
     }
 
-    /// One exchange with `url`, already admitted.
+    /// One exchange with `url`, already admitted: its response's head, its body still to read.
     async fn hop(
         &self,
         url: &Url,
         method: &Method,
         headers: &HeaderMap,
         body: &Bytes,
-        max_body: usize,
         written: &AtomicBool,
-    ) -> Hop {
+    ) -> Result<Opened, Failed> {
         let (Some(Host::Domain(host)), Some(port)) = (url.host(), url.port_or_known_default()) else {
-            return Hop::Done(Outcome::Refused(Refused::NotHttps { url: url.as_str().to_owned() }));
+            return Err(Failed::Refused(Refused::NotHttps { url: url.as_str().to_owned() }));
         };
         let name = match ServerName::try_from(host.to_owned()) {
             Ok(name) => name,
-            Err(e) => return Hop::Done(Outcome::Refused(Refused::IpLiteral { host: format!("{host}: {e}") })),
+            Err(e) => return Err(Failed::Refused(Refused::IpLiteral { host: format!("{host}: {e}") })),
         };
         let stream = match self.dial.dial(host, port).await {
             Ok(stream) => stream,
-            Err(e) => return Hop::Done(Outcome::NotSent { why: format!("dial {host}:{port}: {e}") }),
+            Err(e) => return Err(Failed::NotSent(format!("dial {host}:{port}: {e}"))),
         };
         let tls = match self.tls.connect(name, stream).await {
             Ok(tls) => tls,
-            Err(e) => return Hop::Done(Outcome::NotSent { why: format!("TLS with {host}: {e}") }),
+            Err(e) => return Err(Failed::NotSent(format!("TLS with {host}: {e}"))),
         };
         let (mut sender, connection) = match hyper::client::conn::http1::handshake(TokioIo::new(tls)).await {
             Ok(pair) => pair,
-            Err(e) => return Hop::Done(Outcome::NotSent { why: format!("HTTP with {host}: {e}") }),
+            Err(e) => return Err(Failed::NotSent(format!("HTTP with {host}: {e}"))),
         };
-        let _driver = Abort(tokio::spawn(connection));
+        let driver = Abort(tokio::spawn(connection));
         let mut out = http::Request::builder().method(method.clone()).uri(path_and_query(url));
         if let Some(map) = out.headers_mut() {
             map.extend(headers.iter().map(|(k, v)| (k.clone(), v.clone())));
@@ -352,51 +373,70 @@ impl Client {
         }
         let out = match out.body(Full::new(body.clone())) {
             Ok(out) => out,
-            Err(e) => return Hop::Done(Outcome::Refused(Refused::NotHttps { url: format!("{url}: {e}") })),
+            Err(e) => return Err(Failed::Refused(Refused::NotHttps { url: format!("{url}: {e}") })),
         };
         written.store(true, Ordering::SeqCst);
         let response = match sender.send_request(out).await {
             Ok(response) => response,
-            Err(e) => return Hop::Done(Outcome::Unclear { why: format!("{host}: {e}") }),
+            Err(e) => return Err(Failed::Unclear(format!("{host}: {e}"))),
         };
-        let (parts, mut incoming) = response.into_parts();
+        let (parts, body) = response.into_parts();
+        Ok(Opened { parts, body, driver, host: host.to_owned() })
+    }
+}
+
+/// Why a request has no answer: an [`Outcome`] but an answer, kept small since it rides every `Result` of the path.
+enum Failed {
+    Refused(Refused),
+    NotSent(String),
+    Unclear(String),
+}
+
+impl From<Failed> for Outcome {
+    fn from(failed: Failed) -> Outcome {
+        match failed {
+            Failed::Refused(refused) => Outcome::Refused(refused),
+            Failed::NotSent(why) => Outcome::NotSent { why },
+            Failed::Unclear(why) => Outcome::Unclear { why },
+        }
+    }
+}
+
+/// What a request asks, its URL apart: the same for a whole answer and a streamed one.
+struct Asked {
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+    credentials: Vec<http::HeaderName>,
+}
+
+/// A response whose head is read and whose body isn't yet, its connection held open by `driver` until it drops.
+struct Opened {
+    parts: http::response::Parts,
+    body: hyper::body::Incoming,
+    driver: Abort,
+    host: String,
+}
+
+impl Opened {
+    /// The body read whole, at most `max_body` bytes: [`Client::send`]'s answer.
+    async fn read_whole(mut self, max_body: usize) -> Outcome {
         let mut read = Vec::new();
-        while let Some(frame) = incoming.frame().await {
+        while let Some(frame) = self.body.frame().await {
             match frame {
                 Ok(frame) => {
                     if let Some(data) = frame.data_ref() {
                         if read.len() + data.len() > max_body {
-                            return Hop::Answer(Answer { status: parts.status, headers: parts.headers, body: None });
+                            return Outcome::AnsweredOverCap { status: self.parts.status, headers: self.parts.headers };
                         }
                         read.extend_from_slice(data);
                     }
                 }
-                Err(e) => return Hop::Done(Outcome::Unclear { why: format!("{host}: the body didn't finish: {e}") }),
+                Err(e) => return Outcome::Unclear { why: format!("{}: the body didn't finish: {e}", self.host) },
             }
         }
-        Hop::Answer(Answer { status: parts.status, headers: parts.headers, body: Some(read.into()) })
+        Outcome::Answered { status: self.parts.status, headers: self.parts.headers, body: read.into() }
     }
-}
-
-/// A hop's answer, its body `None` past the cap.
-struct Answer {
-    status: StatusCode,
-    headers: HeaderMap,
-    body: Option<Bytes>,
-}
-
-impl Answer {
-    fn into_outcome(self) -> Outcome {
-        match self.body {
-            Some(body) => Outcome::Answered { status: self.status, headers: self.headers, body },
-            None => Outcome::AnsweredOverCap { status: self.status, headers: self.headers },
-        }
-    }
-}
-
-enum Hop {
-    Answer(Answer),
-    Done(Outcome),
 }
 
 /// The connection's task, aborted when the exchange ends or is given up on.

@@ -14,6 +14,23 @@ use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs
 
 use super::*;
 
+/// How long a row waits for anything that should already be on its way, in real time: a regression goes red by name
+/// instead of hanging to nextest's slow-timeout (E's should [every-wait-bounded], m/72100). No product timer reads it.
+pub(crate) const PARK: Duration = Duration::from_secs(10);
+
+/// `what`, within [`PARK`] of real time on the row's ManualClock, or a panic naming it. Only for a wait that parks on
+/// no timer of its own (a frame, a send, the vendor's script): `run_until` fires every timer it meets, so an open,
+/// whose bound is a timer, is never waited on here.
+pub(crate) async fn within<T>(clock: &ManualClock, what: &str, wait: impl Future<Output = T>) -> T {
+    match clock.run_until(wait, PARK).await {
+        Ok((done, fired)) => {
+            assert!(fired.is_empty(), "{what}: fired {fired:?}, a timer it should never park on");
+            done
+        }
+        Err(stuck) => panic!("{what}: nothing within {PARK:?} ({stuck:?})"),
+    }
+}
+
 /// The vendor's name on the simulated network.
 pub(crate) const NAME: &str = "api.vendor.test";
 
@@ -112,14 +129,7 @@ fn serve_at(net: &SimNet, host: &str, port: u16, pki: &Pki, answer: Answerer) ->
             let rung = Arc::clone(&rung);
             tokio::spawn(async move {
                 let Ok(mut tls) = acceptor.accept(stream).await else { return };
-                let mut buf = Vec::new();
-                let mut chunk = [0_u8; 1024];
-                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
-                    match tls.read(&mut chunk).await {
-                        Ok(0) | Err(_) => return,
-                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
-                    }
-                }
+                let Some(buf) = read_head(&mut tls).await else { return };
                 let head = String::from_utf8_lossy(&buf).to_lowercase();
                 if let Ok(mut h) = seen.lock() {
                     h.push(head.clone());
@@ -139,6 +149,19 @@ fn serve_at(net: &SimNet, host: &str, port: u16, pki: &Pki, answer: Answerer) ->
         }
     });
     Served { accepted, heads, read }
+}
+
+/// A request's head as a row's server reads it, up to its blank line, or `None` once the client is gone first.
+pub(crate) async fn read_head(tls: &mut (impl tokio::io::AsyncRead + Unpin)) -> Option<Vec<u8>> {
+    let mut buf = Vec::new();
+    let mut chunk = [0_u8; 1024];
+    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+        match tls.read(&mut chunk).await {
+            Ok(0) | Err(_) => return None,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+    }
+    Some(buf)
 }
 
 /// A TLS acceptor presenting `pki`'s leaf.

@@ -4,8 +4,6 @@
 use std::future::Future;
 use std::sync::Mutex;
 
-use anemnez_clock::ManualClock;
-
 use anemnez_sim::net::{SimNet, SimStream};
 use futures_util::{SinkExt, StreamExt};
 use http::HeaderValue;
@@ -14,7 +12,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{Request as Upgrade, Response as Upgraded};
 
 use super::*;
-use crate::tests::{NAME, Pki, acceptor, ok, pki, redirect, serve, world};
+use crate::tests::{NAME, Pki, acceptor, ok, pki, redirect, serve, within, world};
 
 /// The vendor's side of one open stream.
 type Vendor = WebSocketStream<tokio_rustls::server::TlsStream<SimStream>>;
@@ -89,23 +87,6 @@ async fn hear(ws: &mut Vendor, saw: &Saw) -> Option<Message> {
 
 /// A URL, and what its refusal must be.
 type Case = (String, fn(&Refused) -> bool);
-
-/// How long a row waits for anything that should already be on its way, in real time: a regression goes red by name
-/// instead of hanging to nextest's slow-timeout (E's should [every-wait-bounded], m/72100). No product timer reads it.
-const PARK: Duration = Duration::from_secs(10);
-
-/// `what`, within [`PARK`] of real time on the row's ManualClock, or a panic naming it. Only for a wait that parks on
-/// no timer of its own (a frame, a send, the vendor's script): `run_until` fires every timer it meets, so an open,
-/// whose bound is a timer, is never waited on here.
-async fn within<T>(clock: &ManualClock, what: &str, wait: impl Future<Output = T>) -> T {
-    match clock.run_until(wait, PARK).await {
-        Ok((done, fired)) => {
-            assert!(fired.is_empty(), "{what}: fired {fired:?}, a timer it should never park on");
-            done
-        }
-        Err(stuck) => panic!("{what}: nothing within {PARK:?} ({stuck:?})"),
-    }
-}
 
 fn open(url: String) -> StreamRequest {
     StreamRequest { url, headers: HeaderMap::new(), bound: Duration::from_secs(5), max_frame: 1024 }
