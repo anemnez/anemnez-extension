@@ -213,6 +213,28 @@ secondary limit's 403 is `limited`. Jira Cloud: 429 with `Retry-After`). `Tick {
 **Asked:** `may_send(now) -> Gate { Go | Wait(until) }`, per bucket. The host hands the signal to every bucket the
 call fell under, so each learns from the one answer.
 
+**Buckets per call** (`buckets.rs`, built for slack-extension and telegram-extension, §7 item 2). `Buckets` keeps
+every bucket of one account by key, each made open the first time a call falls under it. A call names what it falls
+under as `Under { key, pace }`: `pace` is the vendor's published budget, when it says none per answer (Slack's one post
+a second per channel; Telegram's thirty a second per bot, one a second per chat), as `Pace { per, burst }`, a GCRA
+over one instant per bucket (`tat`): a call may go while `now + (burst - 1) * per >= tat`, and going moves `tat` to
+`max(tat, now) + per`. `may_send(now, under)` answers the latest wait over every bucket's rate and pace;
+`went(now, under)` debits every pace together; `answered(now, under, signal, jitter)` teaches every bucket's rate;
+`tick(now)` opens what ended and forgets a bucket that is open, caught up and told no budget, so one per channel never
+grows without bound; `deadline()` is the earliest of them.
+
+<!-- claim: a-call-goes-at-the-latest-of-its-buckets -->
+**A call goes at the latest of its buckets.** A quiet bucket never lets a call past a spent one, a vendor's wait or
+a pace's, and a ban on a shared bucket holds every call under it.
+
+<!-- claim: asking-a-bucket-is-a-read -->
+**Asking a bucket is a read.** `may_send` changes nothing: a call still waiting on one bucket has taken nothing from
+the others, and only `went` debits.
+
+<!-- claim: the-buckets-keep-their-invariants -->
+**The buckets keep their invariants.** Every bucket's rate keeps its own, no pace stands further past now than its
+burst allows, and a caught-up bucket is forgotten.
+
 **Transitions**
 - `secondary` with `retry_after` → `Banned(now + retry_after)`.
 - `secondary` without it → `Banned(now + Backoff::next_delay(streak, jitter))`, the streak counted here,
@@ -721,7 +743,7 @@ call_host is unchanged: the product hands the Allow's binding and grant into its
 
 v0.8's pieces, each a kernel or host change behind D's ruling, for the chat extensions (S and T), in order:
 1. [path-credential] in the egress client (§5), since a token in a path must never reach a log.
-2. Buckets per call (§2), then the long-poll `Poll` (§4).
+2. Buckets per call (§2; built, `buckets.rs`), then the long-poll `Poll` (§4).
 3. The words store (§6c).
 4. Scope's `contains` (§6a).
 5. The rotating token (§3), once N's `rotate` edge lands.

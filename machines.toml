@@ -32,6 +32,20 @@ claims = [
 ]
 proofs = ["crates/anemnez-connector/src/rate_tests.rs"]
 
+# Buckets per call (CONNECTOR §2; D m/78158 ruling 2, M's debit-when-it-goes m/78355): every bucket a call falls under,
+# each a rate machine and, when the vendor publishes one, a pace. Its events are methods, as rate's are.
+[[machine]]
+name = "buckets"
+kernel = "crates/anemnez-connector/src/buckets.rs"
+states = ["Go", "Wait"]
+events = ["went", "answered", "tick"]
+claims = [
+  "docs/specs/CONNECTOR.md#a-call-goes-at-the-latest-of-its-buckets",
+  "docs/specs/CONNECTOR.md#asking-a-bucket-is-a-read",
+  "docs/specs/CONNECTOR.md#the-buckets-keep-their-invariants",
+]
+proofs = ["crates/anemnez-connector/src/buckets_tests.rs"]
+
 [[machine]]
 name = "token"
 kernel = "crates/anemnez-connector/src/token.rs"

@@ -409,6 +409,14 @@ spoken_for("decide-host-fails-closed (the card says the act, raised)", "decide_h
 spoken_for("a-rate-wait-is-capped", "rate::tests::a_wait_past_max_wait_is_capped_and_said")
 spoken_for("a-new-holder-relearns-the-rate", "rate::tests::a_new_holder_starts_open_knowing_nothing")
 spoken_for("the-rate-machine-keeps-its-invariants", "rate::tests::every_order_of_answers_keeps_the_invariants")
+spoken_for("a-call-goes-at-the-latest-of-its-buckets", "buckets::tests::a_call_waits_for_the_latest_of_its_buckets")
+spoken_for("a-call-goes-at-the-latest-of-its-buckets (paced)", "buckets::tests::a_paced_bucket_lets_one_go_each_per")
+spoken_for("a-call-goes-at-the-latest-of-its-buckets (burst)", "buckets::tests::a_burst_goes_at_once_then_paced")
+spoken_for("a-call-goes-at-the-latest-of-its-buckets (banned)", "buckets::tests::a_ban_on_a_shared_bucket_holds_every_call_under_it")
+spoken_for("asking-a-bucket-is-a-read", "buckets::tests::asking_debits_nothing")
+spoken_for("asking-a-bucket-is-a-read (a new holder)", "buckets::tests::a_new_holder_lets_any_call_go")
+spoken_for("the-buckets-keep-their-invariants", "buckets::tests::every_walk_keeps_the_invariants")
+spoken_for("the-buckets-keep-their-invariants (bounded)", "buckets::tests::a_caught_up_bucket_is_forgotten")
 
 -- The connector's token and watch kernels (CONNECTOR.md §3 and §4; D m/65191, m/65260).
 spoken_for("one-mint-in-flight", "token::tests::a_rejection_mid_refresh_never_starts_a_second_mint")
