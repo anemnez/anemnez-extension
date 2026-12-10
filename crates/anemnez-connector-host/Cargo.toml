@@ -38,12 +38,17 @@ tokio-tungstenite = { version = "0.28", default-features = false, features = ["h
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # Every bound on the injected clock (rule 3), never tokio's time.
 anemnez-clock = { workspace = true }
+# A connector product's own embedded logs (rules 7 and 12): the calls log on hydramq's leaves, one implementation.
+hydramq-log = { workspace = true }
+hydramq-message = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 anemnez-clock = { workspace = true, features = ["testing"] }
 anemnez-sim = { workspace = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
 rcgen = "0.13"
+tempfile = { workspace = true }
 
 [lints.clippy]
 wildcard_enum_match_arm = "deny"

@@ -42,9 +42,11 @@ pub use anemnez_extension::egress::{Class, Egress, EgressClass};
 
 pub mod bindings;
 pub mod call_host;
+pub mod calls_log;
 pub mod decide_host;
 mod host;
 pub mod idmap_host;
+pub mod owned;
 pub mod stream;
 pub mod stream_host;
 pub mod streamed;
