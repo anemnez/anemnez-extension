@@ -5,7 +5,6 @@
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anemnez_clock::{Backoff, ManualClock, Woke};
 use tokio::sync::watch;
@@ -41,16 +40,16 @@ struct Scripted {
     script: Mutex<VecDeque<Step>>,
     /// How many times the host asked for a mint, as an event a row can wait on.
     calls: watch::Sender<usize>,
-    /// Hung mints whose futures were dropped: the host ended them.
-    ended: Arc<AtomicUsize>,
+    /// Hung mints whose futures were dropped (the host ended them), as an event a row can wait on.
+    ended: Arc<watch::Sender<usize>>,
 }
 
 /// Counts a hung mint's future when it is dropped.
-struct Ends(Arc<AtomicUsize>);
+struct Ends(Arc<watch::Sender<usize>>);
 
 impl Drop for Ends {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.send_modify(|n| *n += 1);
     }
 }
 
@@ -59,7 +58,7 @@ impl Scripted {
         Arc::new(Scripted {
             script: Mutex::new(steps.into()),
             calls: watch::channel(0).0,
-            ended: Arc::new(AtomicUsize::new(0)),
+            ended: Arc::new(watch::channel(0).0),
         })
     }
 
@@ -123,11 +122,18 @@ async fn get(clock: &ManualClock, tokens: &Tokens, bound: Duration) -> Result<Se
 
 /// Until the host has asked the minter `calls` times, by the minter's own event.
 async fn until_calls(clock: &ManualClock, minter: &Scripted, calls: usize) {
-    let seen = minter.calls.subscribe();
+    until_count(clock, "the host's mints", &minter.calls, calls).await;
+}
+
+/// Until `count` reaches `n`, by its own event, bounded by progress: an effect of a task the row never awaited (a hung
+/// mint's drop, E m/82748) is waited for by value, never asserted at once.
+async fn until_count(clock: &ManualClock, what: &str, count: &watch::Sender<usize>, n: usize) {
+    let calls = n;
+    let seen = count.subscribe();
     clock
         .clock()
         .until_event(
-            "the host's mints",
+            what,
             || {
                 let mut next = seen.clone();
                 async move { if next.changed().await.is_ok() { Woke::Again } else { Woke::Closed } }
@@ -263,7 +269,10 @@ async fn a_mint_that_never_answers_passes_its_bound_and_is_retried() {
     clock.advance(until(&clock, backoff)).await;
     assert_eq!(token(answer(&clock, asked).await), "t1");
     assert_eq!(minter.calls(), 2, "the hung mint ended at its bound, then one retry");
-    assert_eq!(minter.ended.load(Ordering::SeqCst), 1, "the hung mint's own task was ended, never left running");
+    // The hung mint's task drops it at its own timeout, which nothing orders before the retry's answer (E m/82748):
+    // waited for by value, never asserted at once.
+    until_count(&clock, "the hung mint's end", &minter.ended, 1).await;
+    assert_eq!(*minter.ended.borrow(), 1, "the hung mint's own task was ended once, never left running");
 }
 
 #[tokio::test(flavor = "multi_thread")]
