@@ -212,6 +212,12 @@ impl Face for ReRead {
         self.opened(|events| Ok(Face::floor(events))).ok().flatten()
     }
 
+    // Head and floor under one open, the log's own one read (ergon:M/serve-extent-forward; E m/83057's tear): never a
+    // head from one open and a floor from the next. A log this face can't open is said, never read as no extent.
+    fn extent(&self, log: Option<&str>) -> Result<(Option<u64>, Option<u64>), EventsError> {
+        self.opened(|events| Face::extent(events, log))
+    }
+
     fn wake(&self) {
         self.changes.notify();
     }

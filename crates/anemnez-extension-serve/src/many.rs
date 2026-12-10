@@ -21,6 +21,9 @@ use crate::reread::ReRead;
 /// The refusal of a many-log face's `Latest` that names no log: a client names it (`latest_all_in(log, prefix)`).
 pub const LATEST_NEEDS_ITS_LOG: &str = "latest-needs-its-log";
 
+/// The refusal of a many-log face's extent that names no log: a client names it (`extent(Some(log))`).
+pub const EXTENT_NEEDS_ITS_LOG: &str = "extent-needs-its-log";
+
 /// A family of logs served by one prefix (ergon:M/history-log-family; O's ask, M's shape): logs a product opens while it
 /// serves, such as a book per owner (`book/<owner>`), each read as a face of its own. It is asked per request, by the
 /// log the request names, and is pure: it hands back the face it holds for that name, or none, and opens nothing.
@@ -223,6 +226,21 @@ impl Face for ManyLogs {
         match log {
             Some(named) => self.route(named)?.latest_in(Some(named), prefix),
             None => self.latest_all(prefix),
+        }
+    }
+
+    /// A named log's extent, that log's own one read, routed as [`Face::latest_in`] is; a log this face doesn't serve is
+    /// `ForeignLog`, and naming none is [`EXTENT_NEEDS_ITS_LOG`] (ergon:M/serve-extent-forward).
+    fn extent(&self, log: Option<&str>) -> Result<(Option<u64>, Option<u64>), EventsError> {
+        match log {
+            Some(named) => self.route(named)?.extent(Some(named)),
+            None => Err(EventsError::Refused(Refused::ByProducer {
+                why: format!(
+                    "{EXTENT_NEEDS_ITS_LOG}: this face serves several logs ({}), and an extent names none of them; name \
+                     the one you want (extent(Some(log)))",
+                    self.names
+                ),
+            })),
         }
     }
 

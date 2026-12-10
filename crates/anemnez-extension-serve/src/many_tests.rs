@@ -287,3 +287,21 @@ async fn a_watch_on_a_familys_log_streams_from_its_face() {
         other => panic!("not an events frame: {other:?}"),
     }
 }
+
+/// ergon:M/serve-extent-forward: a many-log face answers a named log's extent from that log alone, routed as Latest is;
+/// a log it doesn't serve is ForeignLog, naming those it does, and naming none is refused extent-needs-its-log, over
+/// the wire as a consumer reads it.
+#[test]
+fn a_many_log_face_answers_a_named_logs_extent_and_refuses_naming_none() {
+    use hydramq_events::wire::{Extent, extent_reply, extent_request};
+    let dir = tempfile::tempdir().unwrap();
+    let many = owed_and_forecast(dir.path());
+    let extent = |log: Option<&str>| extent_reply(&hydramq_events::wire::serve(&many, &extent_request(log).unwrap()));
+    let told = |log: &str, head: u64| Ok(Extent::Told { log: log.into(), head: Some(head), floor: Some(0) });
+    assert_eq!(extent(Some("owed")), told("owed", 2), "owed's own head");
+    assert_eq!(extent(Some("forecast")), told("forecast", 3), "forecast's own");
+    let foreign = format!("{:?}", extent(Some("ship")));
+    assert!(foreign.contains("ship") && foreign.contains("forecast, owed"), "{foreign}");
+    let unnamed = format!("{:?}", extent(None));
+    assert!(unnamed.contains("extent-needs-its-log"), "{unnamed}");
+}

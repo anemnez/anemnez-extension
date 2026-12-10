@@ -201,3 +201,19 @@ fn a_reread_of_an_unreadable_log_is_refused_by_name_not_busy() {
     assert_eq!(reread.unreadable().as_deref(), Some("it won't open"));
     assert_eq!(reread.busy(), None, "unreadable is never busy");
 }
+
+/// ergon:M/serve-extent-forward (E m/83057's tear): a ReRead's extent is its log's head and floor from one open, never a
+/// head from one and a floor from the next. SEEN RED with the default's two reads: two opens.
+#[test]
+fn an_extent_is_read_under_one_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let manual = ManualClock::new();
+    let held = log(dir.path());
+    publish(&held, 1);
+    publish(&held, 2);
+    let opened =
+        Arc::new(Opened { log: held, changes: None, opens: AtomicUsize::new(0), after_first_read: Mutex::new(None) });
+    let reread = ReRead::new(opened.clone(), Duration::from_secs(1), &manual.clock());
+    assert_eq!(Face::extent(&reread, None).expect("read"), (Some(2), Some(0)));
+    assert_eq!(opened.opens.load(Ordering::SeqCst), 1, "one open for head and floor");
+}
