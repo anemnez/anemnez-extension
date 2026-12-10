@@ -453,6 +453,8 @@ spoken_for("tls-is-the-host (credentials stay with their origin)", "tests::a_red
 -- The bindings file (CONNECTOR.md §6a).
 spoken_for("bindings-load-whole-under-their-schema", "bindings::tests::a_file_for_a_newer_schema_is_refused_by_name")
 spoken_for("a-chat-binding-overlaps-only-its-own-bot", "bindings::tests::a_chat_binding_overlaps_only_its_own_bot")
+spoken_for("a-chat-adapters-bots-load-one-per-agent", "bindings::tests::a_chat_adapters_bots_load_one_per_agent")
+spoken_for("a-chat-adapters-bots-load-one-per-agent (refusals)", "bindings::tests::a_chat_adapters_bad_binding_is_refused_by_name")
 spoken_for("bindings-load-whole-under-their-schema (unknown keys)", "bindings::tests::an_unknown_key_is_said_and_closes_the_binding_it_is_in")
 spoken_for("bindings-load-whole-under-their-schema (adapter table)", "bindings::tests::an_adapters_own_table_is_its_own_never_unknown")
 spoken_for("bindings-load-whole-under-their-schema (title rules)", "bindings::tests::a_title_rule_says_how_a_title_begins_and_one_ending_in_dollar_says_the_whole_title")

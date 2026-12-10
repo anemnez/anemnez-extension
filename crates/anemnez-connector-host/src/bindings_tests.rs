@@ -202,3 +202,99 @@ fn a_title_rule_says_how_a_title_begins_and_one_ending_in_dollar_says_the_whole_
     assert!(whole.titles["personal"].is_match("ABC-12 a title"));
     assert!(!whole.titles["personal"].is_match("ABC-12 a title!"), "a whole-title rule refuses any other end");
 }
+
+/// A chat adapter's record: its id and its `[binding.telegram]` table, as an adapter declares it.
+#[derive(serde::Deserialize)]
+struct Chat {
+    id: String,
+    telegram: Option<ChatTable>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+struct ChatTable {
+    agent: String,
+}
+
+impl AgentRecord for Chat {
+    type Table = ChatTable;
+    const NAMES: &'static str = "agent = \"<agent>\"";
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn table(&self) -> Option<&ChatTable> {
+        self.telegram.as_ref()
+    }
+    fn agent(table: &ChatTable) -> &str {
+        &table.agent
+    }
+}
+
+const CHAT_ADAPTER: Adapter<'static> = Adapter { name: "telegram", words: &["text"], work_needs_jwt: false };
+
+fn agent_bot(id: &str, credential: &str, table: &str) -> String {
+    format!(
+        "\n[[binding]]\nid = \"{id}\"\nhost = \"api.telegram.org\"\nscope = [\"-100123\"]\ncredential = \
+         \"secret://personal/{credential}\"\nedge = \"value\"\nwords = [\"text\"]\n{table}"
+    )
+}
+
+fn agents(bots: &[String]) -> String {
+    format!("schema = 1\n{}", bots.concat())
+}
+
+fn by_agent(text: &str) -> Result<ByAgent<ChatTable>, BotRefused> {
+    let own = |agent: &str| format!("secret://personal/telegram-{agent}");
+    load_by_agent::<Chat>(text, &CHAT_ADAPTER, &["api.telegram.org"], Some(&own))
+}
+
+/// A chat adapter's bots load one way (S's [one-bot-loader]): one per agent, keyed by agent, each with its token and
+/// its own table, and two agents' bots may share a chat.
+#[test]
+fn a_chat_adapters_bots_load_one_per_agent() {
+    let text = agents(&[
+        agent_bot("one-bot", "telegram-One", "[binding.telegram]\nagent = \"One\"\n"),
+        agent_bot("two-bot", "telegram-Two", "[binding.telegram]\nagent = \"Two\"\n"),
+    ]);
+    let loaded = by_agent(&text).expect("two agents' bots");
+    assert_eq!(loaded.bots.keys().collect::<Vec<_>>(), ["One", "Two"]);
+    let one = &loaded.bots["One"];
+    assert_eq!((one.id.as_str(), one.token.reference.as_str()), ("one-bot", "secret://personal/telegram-One"));
+    assert_eq!((one.scope.as_slice(), one.words.as_slice()), (&["-100123".to_owned()][..], &["text".to_owned()][..]));
+    assert_eq!(loaded.per_bot.bot("secret://personal/telegram-Two").len(), 1, "decide's input stays per bot");
+}
+
+/// Each refusal by name: no table, no agent, one agent twice, and a token other than the agent's own. Red with the
+/// token rule unchecked: Two speaks with One's token.
+#[test]
+fn a_chat_adapters_bad_binding_is_refused_by_name() {
+    let refused = |bots: &[String]| by_agent(&agents(bots)).expect_err("refused").name();
+    assert_eq!(refused(&[agent_bot("one-bot", "telegram-One", "")]), "binding-not-a-bot");
+    assert_eq!(
+        refused(&[agent_bot("one-bot", "telegram-One", "[binding.telegram]\nagent = \" \"\n")]),
+        "bot-without-agent"
+    );
+    assert_eq!(
+        refused(&[
+            agent_bot("one-bot", "telegram-One", "[binding.telegram]\nagent = \"One\"\n"),
+            agent_bot("one-again", "telegram-One", "[binding.telegram]\nagent = \"One\"\n"),
+        ]),
+        "bindings-overlap",
+        "one token bound twice is one bot bound twice, refused by the shared loader first"
+    );
+    let two_for_one = [
+        agent_bot("one-bot", "telegram-One", "[binding.telegram]\nagent = \"One\"\n"),
+        agent_bot("one-more", "telegram-One", "[binding.telegram]\nagent = \"One\"\n").replace("-100123", "-100456"),
+    ];
+    assert_eq!(refused(&two_for_one), "agent-bound-twice", "one token on two chats is one agent bound twice");
+    let other_token =
+        agent_bot("two-bot", "telegram-One", "[binding.telegram]\nagent = \"Two\"\n").replace("-100123", "-100456");
+    let says = by_agent(&agents(&[other_token])).expect_err("another's token");
+    assert_eq!(says.name(), TOKEN_NOT_THE_AGENTS);
+    assert!(says.says().contains("secret://personal/telegram-Two"), "the fix names the agent's own: {}", says.says());
+    let twice = [
+        agent_bot("one-bot", "telegram-One", "[binding.telegram]\nagent = \"One\"\n"),
+        agent_bot("one-other", "telegram-One-b", "[binding.telegram]\nagent = \"One\"\n").replace("-100123", "-100456"),
+    ];
+    let unchecked = load_by_agent::<Chat>(&agents(&twice), &CHAT_ADAPTER, &["api.telegram.org"], None);
+    assert_eq!(unchecked.expect_err("one agent twice").name(), "agent-bound-twice", "with no token rule given");
+}
