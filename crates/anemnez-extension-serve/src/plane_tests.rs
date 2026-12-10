@@ -675,7 +675,7 @@ fn every_plane_refusal_carries_its_teaching_beside_its_house_form_message() {
             !teaching.expected.is_empty() && teaching.expected != teaching.code,
             "{name}: what was expected, in words"
         );
-        let operators = [NOT_JUDGED, CARRIED_NO_PREFACE];
+        let operators = [NOT_JUDGED, CARRIED_NO_PREFACE, anemnez_extension::peer::REMOTE_PLANE_NO_FAR_RULE];
         let whose = if operators.contains(&name) { Whose::Operator } else { Whose::Caller };
         assert_eq!(teaching.whose, whose, "{name}");
     }
@@ -1395,4 +1395,73 @@ async fn a_far_rule_at_say_changes_no_other_rule() {
     let house = carried_signed(anemnez_trust::ANEMNEZ_TEAM, "ai.anemnez.ergond");
     assert_eq!(reaches(&reads, house, LAND).await, (http::StatusCode::OK, true));
     assert_eq!(said.total(), 1);
+}
+
+/// The part a plane with no far rule serves on `board`, as Health reads it: its state and detail.
+fn no_rule_part(board: &crate::Board) -> Option<(i32, String)> {
+    let parts = board.get().parts;
+    parts.into_iter().find(|p| p.name == crate::plane::NO_FAR_RULE_PART).map(|p| (p.state, p.detail))
+}
+
+/// D m/83077 (ergon:M/remote-plane-one-authorize step 2), through the one path that decides: a carried call to a plane
+/// with no far rule is refused remote-plane-no-far-rule once enforced, and counted then admitted while said; a local
+/// call is never read; a plane with a far rule is untouched. SEEN RED with the plane judging no rule as before: the
+/// carried call reached the service enforced.
+#[tokio::test]
+async fn a_carried_call_to_a_plane_with_no_far_rule_is_refused_enforced_and_counted_said() {
+    let board =
+        crate::Board::new(crate::journal::Journal::new("ab12cd34", 4, anemnez_clock::ManualClock::new().clock()));
+    let reads = || ApiPlaneLayer::new(Reads::of(&land_descriptor_as(pb::Effect::Read, pb::Callers::Agent)));
+
+    let enforced = reads().unruled_enforced(true);
+    assert_eq!(reaches(&enforced, carried(Some("node-b")), LAND).await, (http::StatusCode::FORBIDDEN, false));
+    assert_eq!(reaches(&enforced, judged(Role::Other), LAND).await, (http::StatusCode::OK, true), "local: untouched");
+    let ruled = reads().far(Far::Named(&[LAND])).unruled_enforced(true);
+    assert_eq!(reaches(&ruled, carried(Some("node-b")), LAND).await, (http::StatusCode::OK, true), "its own rule");
+
+    let said = reads().unruled_enforced(false).unruled_on(&board);
+    assert_eq!(no_rule_part(&board).map(|(s, _)| s), Some(pb::State::Serving as i32), "shown, none come yet");
+    assert_eq!(reaches(&said, carried(Some("node-b")), LAND).await, (http::StatusCode::OK, true), "said: admitted");
+    let (state, detail) = no_rule_part(&board).expect("the part");
+    assert_eq!(state, pb::State::Degraded as i32, "its owner sees it");
+    assert!(
+        detail.starts_with("remote-plane-no-far-rule: 1 carried calls reached a plane with no far rule"),
+        "{detail}"
+    );
+    assert!(detail.contains("node-b"), "where it came from: {detail}");
+}
+
+/// The refusal is the plane's one form: PERMISSION_DENIED, its name and its fix, the operator's to make.
+#[tokio::test]
+async fn no_far_rule_is_refused_by_name_with_its_fix() {
+    use anemnez_extension::peer::REMOTE_PLANE_NO_FAR_RULE;
+    let refused = crate::plane::refused(REMOTE_PLANE_NO_FAR_RULE, LAND);
+    assert_eq!(refused.code(), tonic::Code::PermissionDenied);
+    assert!(refused.message().starts_with("remote-plane-no-far-rule: "), "{}", refused.message());
+    assert!(refused.message().contains("ApiFaces::far"), "its fix: {}", refused.message());
+    let taught = crate::plane::taught(REMOTE_PLANE_NO_FAR_RULE, LAND);
+    assert_eq!(taught.whose, anemnez_extension::teaching::Whose::Operator);
+}
+
+/// This release says, and never refuses: the flag every deciding path reads is off until its own enforce head.
+#[test]
+fn this_release_only_says() {
+    const { assert!(!crate::plane::NO_FAR_RULE_ENFORCED) };
+}
+
+/// E's should show-only-when-said (m/83164): far/no-rule is set when a line is due, its first and each tenfold, never
+/// per call, so a busy plane never sorts its counts per request. SEEN RED with the part set on every call.
+#[tokio::test]
+async fn a_plane_with_no_far_rule_shows_its_part_only_when_a_line_is_due() {
+    let board =
+        crate::Board::new(crate::journal::Journal::new("ab12cd34", 4, anemnez_clock::ManualClock::new().clock()));
+    let reads = ApiPlaneLayer::new(Reads::of(&land_descriptor_as(pb::Effect::Read, pb::Callers::Agent)));
+    let said = reads.unruled_enforced(false).unruled_on(&board);
+    let shown = |board: &crate::Board| no_rule_part(board).map(|(_, detail)| detail).unwrap_or_default();
+    for _ in 0..9 {
+        reaches(&said, carried(Some("node-b")), LAND).await;
+    }
+    assert!(shown(&board).contains(": 1 carried calls"), "set at the first, not since: {}", shown(&board));
+    reaches(&said, carried(Some("node-b")), LAND).await;
+    assert!(shown(&board).contains(": 10 carried calls"), "set at its tenfold: {}", shown(&board));
 }

@@ -1245,8 +1245,14 @@ come carried too, so a product that answers them from other hosts names those me
 (`ApiFaces::far_said`, D m/59341, E m/59342): what it would refuse is admitted, counted in a `FarSaid` by method, node,
 why, code and claim, bounded, and said at its first, each tenfold and at least hourly while it goes on, so an hour with no line is an hour
 with none; its Health serves `far/would-refuse`, never failing, with the total and the top callers. A product enforces
-only once a day's log reads clean on every host. Two steps: a plane with no far
-rule keeps today's rules until the SDK refuses to serve a remote access without one (`far_rule`).
+only once a day's log reads clean on every host. **A plane with no far rule judges a carried call by the plane's own**
+(D m/83077, replacing m/58445's start-time refusal, which can't see the manifest): before any service, every face
+alike, a carried call to it is `remote-plane-no-far-rule`, its fix the far rule its owner sets, the operator's. One
+flag, `plane::NO_FAR_RULE_ENFORCED`, read on the one path that decides: in its first release it only says (the call
+counted by method, node, code and claim, said at its first, each tenfold and hourly, and admitted), and its Health
+part `far/no-rule` is degraded once one is counted, so the owner sees it; serving while none has. Enforcing is its own
+head, trained only once a read across every placed instance on every host shows no count, quoted there. A local plane
+is never read.
 
 <!-- claim: a-carried-connection-says-its-preface-once -->
 **A carried connection says where it came from once, at accept** (K m/25625; M m/25661; D m/25623). aegisd writes

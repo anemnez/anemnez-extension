@@ -18,7 +18,7 @@ use crate::pb;
 pub const KIND: &str = "health";
 
 /// The parts -serve itself serves on a product's board: a product's own sync never removes one.
-pub const SERVE_PARTS: [&str; 1] = [crate::plane::FAR_SAID_PART];
+pub const SERVE_PARTS: [&str; 2] = [crate::plane::FAR_SAID_PART, crate::plane::NO_FAR_RULE_PART];
 
 /// An extension's health board. Cloning it shares the one board.
 #[derive(Clone)]

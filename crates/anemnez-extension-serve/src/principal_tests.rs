@@ -391,7 +391,10 @@ async fn a_keys_lookup_that_never_answers_is_refused_lookup_unanswered() {
 
 /// D m/15580 (rules 4 and 5): a nonce write held past NONCE_WITHIN_MS is refused `lookup-unanswered` (nonce), never
 /// admitted, and the write itself runs to its end once let go: only the wait is bounded.
-#[tokio::test(flavor = "multi_thread")]
+// One thread: the keys' flight and the nonce write each run to their park before the clock moves. On several, the
+// clock could move past the waiter's outer bound before the flight's own was parked (1 in 100 runs, more on a loaded
+// gate host).
+#[tokio::test(flavor = "current_thread")]
 async fn a_nonce_write_held_past_its_bound_is_refused_and_still_lands() {
     use anemnez_extension::principal::{Lookup, NONCE_WITHIN_MS};
     use std::sync::atomic::{AtomicBool, Ordering};

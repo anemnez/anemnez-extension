@@ -499,6 +499,7 @@ where
         .layer(
             ApiPlaneLayer::new(faces.reads())
                 .far_ruled(faces.far.map(|rule| rule.on(&faces.health)))
+                .unruled_on(&faces.health)
                 .reading_on(stop.clock.clone())
                 .claiming(faces.claimed)
                 .bound_decided(faces.bound)
