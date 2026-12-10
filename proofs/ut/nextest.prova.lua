@@ -417,6 +417,8 @@ spoken_for("asking-a-bucket-is-a-read", "buckets::tests::asking_debits_nothing")
 spoken_for("asking-a-bucket-is-a-read (a new holder)", "buckets::tests::a_new_holder_lets_any_call_go")
 spoken_for("the-buckets-keep-their-invariants", "buckets::tests::every_walk_keeps_the_invariants")
 spoken_for("the-buckets-keep-their-invariants (bounded)", "buckets::tests::a_caught_up_bucket_is_forgotten")
+spoken_for("the-buckets-keep-their-invariants (a counted budget)", "buckets::tests::an_answers_budget_is_only_the_told_buckets")
+spoken_for("the-buckets-keep-their-invariants (one pace)", "buckets::tests::a_bucket_named_under_another_pace_is_refused")
 
 -- The connector's token and watch kernels (CONNECTOR.md §3 and §4; D m/65191, m/65260).
 spoken_for("one-mint-in-flight", "token::tests::a_rejection_mid_refresh_never_starts_a_second_mint")
