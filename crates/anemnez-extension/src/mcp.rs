@@ -359,9 +359,10 @@ fn config_set_tool() -> Tool {
         path: CONFIG_SET_PATH.into(),
         description: "Set or unset one knob of this product: `key` (dotted), `target` swarm, host (with `node`) or \
                       instance (with `instance`), `value` as TOML or `unset`, and `why`. Judged against you as the \
-                      caller: a refusal lists every unmet precondition with its fix, and nothing is written. Pass \
-                      the answer's `set_id` when you ask again after not-landed or unclear, so a write that did land \
-                      reads as yours."
+                      caller: a refusal lists every unmet precondition with its fix, and nothing is written. Give \
+                      your own `set_id` (any unique string) on the first call and keep it when you ask again after \
+                      not-landed, unclear or a call that timed out, so a write that did land reads as yours, never \
+                      as lost."
             .into(),
         input_schema: object([
             ("key".to_owned(), string()),

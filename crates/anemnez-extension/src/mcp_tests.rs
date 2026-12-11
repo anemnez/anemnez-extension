@@ -446,6 +446,10 @@ fn a_product_serving_config_lists_the_config_set_tool_and_no_other_does() {
     fields.sort_unstable();
     assert_eq!(fields, want, "ConfigSetRequest's fields by their proto names");
     assert_eq!(set.to_json()["_meta"]["anemnez"]["bound_secs"], json!(30));
+    assert!(
+        set.description.contains("your own `set_id` (any unique string) on the first call"),
+        "a caller whose call times out has no answer to take an id from, so it mints one first (E's should)"
+    );
     let alone = ServiceOptions { config_served: true, ..service(0) };
     let names: Vec<String> = flatten(&alone, &[]).expect("flattens").into_iter().map(|t| t.name).collect();
     assert_eq!(names, [CONFIG_SET_TOOL], "a product keeping no events still lists its config_set");

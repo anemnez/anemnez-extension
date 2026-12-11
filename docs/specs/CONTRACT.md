@@ -982,8 +982,9 @@ serves `Config` (`config.proto`), whose one call `Set` sets or unsets one knob, 
 `config_set` last, a write with ConfigSetRequest's fields as its arguments by their proto names (`key`, `target`,
 `node`, `instance`, `value`, `unset`, `why`, `set_id`) and its bound said, 30 s, under MCP's call bound. Who may set
 is judged by the product against the call's proven actor, never a field. A refusal is answered as `refused` with every
-unmet precondition typed in `unmet` ({name, fix}), so every face reads the one list. `set_id` is the caller's, kept
-when it asks again, so a write that landed reads as its own. A product with no knobs lists no such tool, so no other
+unmet precondition typed in `unmet` ({name, fix}), so every face reads the one list. `set_id` is the caller's, given on the
+first call (the tool says so: a call that times out has no answer to take one from) and kept when it asks again,
+so a write that landed reads as its own. A product with no knobs lists no such tool, so no other
 tool list moves. `config_served` is the product's own option, and a shared contract stating it is
 `shared-carries-own-option`.
 
