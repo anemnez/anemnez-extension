@@ -12,7 +12,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{Request as Upgrade, Response as Upgraded};
 
 use super::*;
-use crate::tests::{NAME, Pki, acceptor, ok, pki, redirect, serve, within, world};
+use crate::tests::{NAME, Pki, acceptor, granted, granted_world, ok, pki, redirect, serve, within, world};
 
 /// The vendor's side of one open stream.
 type Vendor = WebSocketStream<tokio_rustls::server::TlsStream<SimStream>>;
@@ -273,4 +273,28 @@ async fn a_frame_past_max_frame_is_too_large_either_way() {
     let read = saw.read();
     assert_eq!(read.first().map(String::as_str), Some("text small"), "{read:?}");
     assert!(!read.iter().any(|m| m.starts_with("text y")), "the oversized send never went out: {read:?}");
+}
+
+/// J's should revoke-reaches-open-streams (m/84083): a stream opened to a granted host ends `Closed` once a set drops
+/// the host, even while its read is waiting on a vendor that keeps the socket open, and nothing more is sent on it.
+/// SEEN RED with the grant checked at open only.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_to_a_host_no_longer_granted_ends_while_it_waits() {
+    let pki = pki(&[NAME]);
+    let (w, hosts) = granted_world(&pki);
+    hosts.set(vec![granted(NAME)]).expect("granted");
+    serve_ws(&w.net, 443, &pki, |mut ws, saw| async move {
+        let _ = ws.send(Message::text("hello")).await;
+        // Keeps the socket open, saying nothing more, until the client goes.
+        while hear(&mut ws, &saw).await.is_some() {}
+    });
+    let mut stream = opened(w.client.stream(open(wss(443, "/link"))).await);
+    assert_eq!(within(&w.clock, "the first frame", stream.next()).await, Frame::Text("hello".into()));
+    let (closed, ()) = within(&w.clock, "the read the revocation ends", async {
+        tokio::join!(stream.next(), async { hosts.set(Vec::new()).expect("revoked") })
+    })
+    .await;
+    assert!(matches!(&closed, Frame::Closed { why } if why.contains("no longer granted")), "{closed:?}");
+    assert_eq!(within(&w.clock, "the next frame", stream.next()).await, closed, "over, and said again");
+    assert!(stream.send("late".into()).await.is_err(), "nothing is sent on a revoked stream");
 }

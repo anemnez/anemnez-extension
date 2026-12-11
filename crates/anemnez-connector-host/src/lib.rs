@@ -38,7 +38,7 @@ use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_rustls::rustls::{self, ClientConfig, RootCertStore};
 use url::{Host, Url};
 
-pub use anemnez_extension::egress::Egress;
+pub use anemnez_extension::egress::{Class, Egress, EgressClass};
 
 pub mod bindings;
 pub mod call_host;
@@ -83,7 +83,7 @@ impl Dial for TcpDial {
 /// A list or a trust store that can't be served, said by name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BuildError {
-    /// An empty list: a connector with no egress has nothing to call.
+    /// An empty list and no class: a connector with no egress has nothing to call.
     Empty,
     /// An entry `Egress::check` refuses (a host that isn't an exact lowercase DNS name, port 0, no why), said as it
     /// says it.
@@ -190,10 +190,77 @@ pub enum Outcome {
 /// The most redirects followed in one request, every one of them on the list.
 pub const MAX_REDIRECTS: usize = 5;
 
+/// One host chosen at run time (contract 28): its class, and its entry (host, port, and the why its grant or config
+/// gave, as a card shows it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RunTime {
+    pub class: Class,
+    pub entry: Egress,
+}
+
+impl RunTime {
+    #[must_use]
+    pub fn new(class: Class, entry: Egress) -> Self {
+        Self { class, entry }
+    }
+}
+
+/// A grant or a configured host the client won't serve, said by name.
+pub const EGRESS_CLASS_UNDECLARED: &str = "egress-class-undeclared";
+
+/// The one writer of a client's run-time hosts (ergon:M/egress-person-granted; D m/83283, m/83287): a person's grant
+/// (agora, on the consent card's answer) and an operator's reload (artichoke) both set the whole list here, so the
+/// list converges to what was granted or configured (rule 13), and every clone of the client reads it at its next
+/// request. Not Clone: one writer.
+#[derive(Debug)]
+pub struct Hosts {
+    classes: Arc<[EgressClass]>,
+    list: tokio::sync::watch::Sender<Arc<[RunTime]>>,
+}
+
+impl Hosts {
+    /// The run-time hosts, all of them, replacing what was there: each of a class the manifest declares, each entry
+    /// one (`Egress::check`), and each within its class's bound (`EgressClass::admits`). All or none: a set with any
+    /// refusal changes nothing.
+    ///
+    /// # Errors
+    /// Every refusal, by name: `egress-class-undeclared`, `egress-malformed`, `egress-out-of-bound`.
+    pub fn set(&self, hosts: Vec<RunTime>) -> Result<(), Vec<String>> {
+        let mut refused = Vec::new();
+        for host in &hosts {
+            let Some(class) = self.classes.iter().find(|c| c.class == host.class) else {
+                refused.push(format!(
+                    "{EGRESS_CLASS_UNDECLARED}: the manifest declares no {} class: declare it in [[egress_class]] with \
+                     a why, a manifest change for review",
+                    host.class
+                ));
+                continue;
+            };
+            if let Err(why) = host.entry.check().and_then(|()| class.admits(&host.entry.host)) {
+                refused.push(why);
+            }
+        }
+        if !refused.is_empty() {
+            return Err(refused);
+        }
+        self.list.send_replace(hosts.into());
+        Ok(())
+    }
+
+    /// The run-time hosts, as last set.
+    #[must_use]
+    pub fn now(&self) -> Arc<[RunTime]> {
+        Arc::clone(&self.list.borrow())
+    }
+}
+
 /// The one outbound client.
 #[derive(Clone)]
 pub struct Client {
     list: Arc<[Egress]>,
+    /// The hosts chosen at run time, as [`Hosts`] last set them: empty for a client built with no class.
+    run_time: tokio::sync::watch::Receiver<Arc<[RunTime]>>,
     tls: TlsConnector,
     dial: Arc<dyn Dial>,
     clock: Clock,
@@ -201,20 +268,17 @@ pub struct Client {
 
 impl fmt::Debug for Client {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Client").field("list", &self.list).finish_non_exhaustive()
+        f.debug_struct("Client")
+            .field("list", &self.list)
+            .field("run_time", &*self.run_time.borrow())
+            .finish_non_exhaustive()
     }
 }
 
 impl Client {
     /// A client serving exactly `list` over TCP, trusting the system's roots.
     pub fn new(list: Vec<Egress>, clock: Clock) -> Result<Client, BuildError> {
-        let loaded = rustls_native_certs::load_native_certs();
-        let mut roots = RootCertStore::empty();
-        let (added, _) = roots.add_parsable_certificates(loaded.certs);
-        if added == 0 {
-            return Err(BuildError::Tls { why: format!("no system root: {:?}", loaded.errors) });
-        }
-        Client::with_dial(list, roots, Arc::new(TcpDial), clock)
+        Client::with_dial(list, system_roots()?, Arc::new(TcpDial), clock)
     }
 
     /// A client over `dial`, trusting `roots` only. Verification stays on: a root only names whom to trust.
@@ -224,24 +288,72 @@ impl Client {
         dial: Arc<dyn Dial>,
         clock: Clock,
     ) -> Result<Client, BuildError> {
-        if list.is_empty() {
+        Client::with_dial_classes(list, Vec::new(), roots, dial, clock).map(|(client, _)| client)
+    }
+
+    /// A client serving `list` and the hosts of `classes` chosen at run time (contract 28), over TCP, trusting the
+    /// system's roots, and the one writer of those hosts ([`Hosts`]). The run-time list starts empty.
+    pub fn with_classes(
+        list: Vec<Egress>,
+        classes: Vec<EgressClass>,
+        clock: Clock,
+    ) -> Result<(Client, Hosts), BuildError> {
+        Client::with_dial_classes(list, classes, system_roots()?, Arc::new(TcpDial), clock)
+    }
+
+    /// [`Client::with_classes`] over `dial`, trusting `roots` only.
+    pub fn with_dial_classes(
+        list: Vec<Egress>,
+        classes: Vec<EgressClass>,
+        roots: RootCertStore,
+        dial: Arc<dyn Dial>,
+        clock: Clock,
+    ) -> Result<(Client, Hosts), BuildError> {
+        if list.is_empty() && classes.is_empty() {
             return Err(BuildError::Empty);
         }
         for entry in &list {
             entry.check().map_err(|why| BuildError::Malformed { why })?;
         }
+        for class in &classes {
+            class.check().map_err(|why| BuildError::Malformed { why })?;
+        }
+        let (writer, run_time) = tokio::sync::watch::channel(Arc::<[RunTime]>::from(Vec::new()));
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .map_err(|e| BuildError::Tls { why: e.to_string() })?
             .with_root_certificates(roots)
             .with_no_client_auth();
-        Ok(Client { list: list.into(), tls: TlsConnector::from(Arc::new(config)), dial, clock })
+        let client = Client { list: list.into(), run_time, tls: TlsConnector::from(Arc::new(config)), dial, clock };
+        Ok((client, Hosts { classes: classes.into(), list: writer }))
     }
 
     /// The listed hosts, as built.
     pub fn list(&self) -> &[Egress] {
         &self.list
+    }
+
+    /// The hosts chosen at run time, as [`Hosts`] last set them.
+    #[must_use]
+    pub fn run_time(&self) -> Arc<[RunTime]> {
+        Arc::clone(&self.run_time.borrow())
+    }
+
+    /// What an open stream to `host:port` rides on: nothing for a host the manifest lists, which no set can revoke, and
+    /// the run-time grant otherwise, watched for as long as the stream is open (J's should revoke-reaches-open-streams).
+    pub(crate) fn grant(&self, host: &str, port: u16) -> Grant {
+        if self.list.iter().any(|entry| entry.host == host && entry.port == port) {
+            return Grant { held: None };
+        }
+        Grant { held: Some((self.run_time.clone(), host.to_owned(), port)) }
+    }
+
+    /// Whether `url` may be dialled: on the manifest's list or the run-time one, as each request, redirect and stream
+    /// reads it now.
+    fn admit(&self, url: &Url, scheme: &str) -> Result<(), Refused> {
+        let run_time = self.run_time.borrow();
+        admit(self.list.iter().chain(run_time.iter().map(|r| &r.entry)), url, scheme)
     }
 
     /// One request, its redirects followed on the list only, all within `request.bound` on the injected clock.
@@ -250,7 +362,7 @@ impl Client {
             Ok(url) => url,
             Err(_) => return Outcome::Refused(Refused::Malformed { url: request.url }),
         };
-        if let Err(refused) = admit(&self.list, &url, "https") {
+        if let Err(refused) = self.admit(&url, "https") {
             return Outcome::Refused(refused);
         }
         let Request { method, headers, body, bound, max_body, credentials, .. } = request;
@@ -308,7 +420,7 @@ impl Client {
                 }
             };
             drop(opened);
-            if admit(&self.list, &next, "https").is_err() {
+            if self.admit(&next, "https").is_err() {
                 return Err(Failed::Refused(Refused::RedirectOffList { to: next.as_str().to_owned() }));
             }
             // 301, 302 and 303 turn a write into a GET without a body, as every client does; 307 and 308 keep both.
@@ -382,7 +494,7 @@ impl Client {
             Err(e) => return Err(Failed::Unclear(format!("{host}: {e}"))),
         };
         let (parts, body) = response.into_parts();
-        Ok(Opened { parts, body, driver, host: host.to_owned() })
+        Ok(Opened { parts, body, driver, host: host.to_owned(), port })
     }
 }
 
@@ -417,6 +529,7 @@ struct Opened {
     body: hyper::body::Incoming,
     driver: Abort,
     host: String,
+    port: u16,
 }
 
 impl Opened {
@@ -454,6 +567,60 @@ fn origin_of(url: &Url) -> (Option<String>, Option<u16>) {
     (url.host_str().map(str::to_owned), url.port_or_known_default())
 }
 
+/// The grant an open stream rides on: a person withdrawing consent, or an operator's reload dropping a host, ends every
+/// stream open to it at its next read, never only the next one opened.
+pub(crate) struct Grant {
+    held: Option<(Granted, String, u16)>,
+}
+
+/// The run-time list as every clone reads it.
+type Granted = tokio::sync::watch::Receiver<Arc<[RunTime]>>;
+
+impl Grant {
+    /// Whether the host is still granted now: always, for a listed one.
+    pub(crate) fn still(&self) -> Result<(), String> {
+        match &self.held {
+            Some((run_time, host, port)) if !granted(&run_time.borrow(), host, *port) => Err(revoked(host, *port)),
+            Some(_) | None => Ok(()),
+        }
+    }
+
+    /// Answers once the host is no longer granted, and never for a listed one, or once the writer is gone (the list
+    /// stays as last set). Cancel-safe: a stream awaits it beside its read.
+    pub(crate) async fn revoked(&mut self) -> String {
+        let Some((run_time, host, port)) = &mut self.held else {
+            return std::future::pending().await;
+        };
+        loop {
+            if !granted(&run_time.borrow_and_update(), host, *port) {
+                return revoked(host, *port);
+            }
+            if run_time.changed().await.is_err() {
+                return std::future::pending().await;
+            }
+        }
+    }
+}
+
+fn granted(run_time: &[RunTime], host: &str, port: u16) -> bool {
+    run_time.iter().any(|r| r.entry.host == host && r.entry.port == port)
+}
+
+fn revoked(host: &str, port: u16) -> String {
+    format!("{host}:{port} is no longer granted: the stream ends; open another once it is granted again")
+}
+
+/// The system's trust roots, or why there are none.
+fn system_roots() -> Result<RootCertStore, BuildError> {
+    let loaded = rustls_native_certs::load_native_certs();
+    let mut roots = RootCertStore::empty();
+    let (added, _) = roots.add_parsable_certificates(loaded.certs);
+    if added == 0 {
+        return Err(BuildError::Tls { why: format!("no system root: {:?}", loaded.errors) });
+    }
+    Ok(roots)
+}
+
 fn path_and_query(url: &Url) -> String {
     match url.query() {
         Some(query) => format!("{}?{query}", url.path()),
@@ -463,7 +630,7 @@ fn path_and_query(url: &Url) -> String {
 
 /// Whether `url` may be dialled: `scheme` (https for a request, wss for a stream), a name (never an IP literal), on
 /// the list, no userinfo.
-fn admit(list: &[Egress], url: &Url, scheme: &str) -> Result<(), Refused> {
+fn admit<'a>(mut list: impl Iterator<Item = &'a Egress>, url: &Url, scheme: &str) -> Result<(), Refused> {
     if url.scheme() != scheme {
         return Err(if scheme == "wss" {
             Refused::NotWss { url: url.as_str().to_owned() }
@@ -481,7 +648,7 @@ fn admit(list: &[Egress], url: &Url, scheme: &str) -> Result<(), Refused> {
         None => return Err(Refused::NotHttps { url: url.as_str().to_owned() }),
     };
     let port = url.port_or_known_default().unwrap_or(443);
-    if list.iter().any(|entry| entry.host == host && entry.port == port) {
+    if list.any(|entry| entry.host == host && entry.port == port) {
         Ok(())
     } else {
         Err(Refused::NotListed { host, port })
@@ -490,3 +657,7 @@ fn admit(list: &[Egress], url: &Url, scheme: &str) -> Result<(), Refused> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "run_time_tests.rs"]
+mod run_time_tests;
