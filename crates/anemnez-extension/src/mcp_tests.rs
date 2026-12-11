@@ -404,7 +404,16 @@ fn a_product_running_routes_lists_the_routes_tool_and_no_other_does() {
     );
     assert_eq!(
         routes.input_schema,
-        json!({ "type": "object", "properties": { "route": { "type": "string" } }, "additionalProperties": false })
+        json!({
+            "type": "object",
+            "properties": {
+                "route": { "type": "string" },
+                "parked_after": { "type": "string" },
+                "parked_limit": { "type": "integer", "minimum": 0 },
+            },
+            "additionalProperties": false,
+        }),
+        "the tool's arguments are RoutesRequest's fields by their proto names, so the host encodes them as they are"
     );
     let alone = ServiceOptions { routes_served: true, ..service(0) };
     let names: Vec<String> = flatten(&alone, &[]).expect("flattens").into_iter().map(|t| t.name).collect();

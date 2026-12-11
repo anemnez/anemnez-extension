@@ -313,9 +313,16 @@ fn routes_tool() -> Tool {
         description: "The routes this product runs, each with where it stands: its producer and kinds, its layer, \
                       whether this instance holds it, its position, lag and parked count, and why it is held out or \
                       ended. `route` names one; empty lists them all. A name it doesn't run is refused route-unknown, \
-                      naming the routes it runs."
+                      naming the routes it runs. Naming one also answers its parked facts, one page: `parked_after` \
+                      is the `parked_next` of the page before (empty for the first), and `parked_limit` caps the page \
+                      (0 for the product's own); the product's cap wins over a larger one, so asking for more answers \
+                      fewer with `parked_next`, never an error."
             .into(),
-        input_schema: object([("route".to_owned(), json!({ "type": "string" }))]),
+        input_schema: object([
+            ("route".to_owned(), json!({ "type": "string" })),
+            ("parked_after".to_owned(), json!({ "type": "string" })),
+            ("parked_limit".to_owned(), json!({ "type": "integer", "minimum": 0 })),
+        ]),
         effect: Effect::Read,
         consent: Permission::Allow,
         long: false,

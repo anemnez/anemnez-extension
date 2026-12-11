@@ -978,8 +978,12 @@ flattens to `log_read` is a reserved name, as one flattening to `events` is.
 <!-- claim: the-routes-tool-is-listed-where-routes-run -->
 **The `routes` tool is listed where routes run** (M, 2026-12-11; anemnez-service ROUTER-WIRE §6; D m/83752, m/83754).
 A product whose own service states `routes_served` serves `Routes` (`events.proto`), one read-only unary call, and its
-flattened face lists `routes` after `events` and `log_read`, a read with `route` its one argument: one route by name, or
-empty for all. Its answer is `RoutesReply`, a typed `RouteState` per route (name, version, producer, kinds, principal
+flattened face lists `routes` after `events` and `log_read`, a read by `route`: one route by name, or empty for all.
+Naming one also answers its parked facts one page at a time (`parked_after`, `parked_limit`; ROUTER-WIRE §6 head 2,
+E m/83804): `RoutesReply.parked`, each `ParkedFact` its address, why, refusal code by name and when, in address order,
+with `parked_next` to read on, the product's own cap winning over a larger limit, so more is answered as fewer with a
+next, never an error. A list of every route carries counts alone. The tool's arguments are `RoutesRequest`'s fields by
+their proto names. Its answer is `RoutesReply`, a typed `RouteState` per route (name, version, producer, kinds, principal
 by name only, default owner, token, position, parked, why), so every face renders one typed value and a new field is a
 proto change, never a JSON shape drifting. Its closed sets are proto enums, never strings (J m/83806): `RouteRole`
 (handles, observes), `RouteLayer` (product, house, instance) and `RouteStanding` (held, standing by, handing off,
