@@ -15,6 +15,10 @@ let package = Package(
         // A product's Health, read from a face: its first screen, before it knows anything of its product (APP_FORM.md
         // §2 row 2).
         .library(name: "AnemnezHealth", targets: ["AnemnezHealth"]),
+        // A face's own protos import the extension's (options.proto): grpc-swift-protobuf's generator sees only the
+        // target's own directory, so this writes them there from the pinned anemnez-extension, the one writer
+        // (ergon:M/swift-protos-plugin; W m/83888).
+        .plugin(name: "AnemnezProtos", targets: ["AnemnezProtos"]),
     ],
     dependencies: [
         // The same pins as anemnez-service's Swift package, so a face resolves one copy of each.
@@ -50,6 +54,24 @@ let package = Package(
             plugins: [
                 .plugin(name: "GRPCProtobufGenerator", package: "grpc-swift-protobuf"),
             ]
+        ),
+        // What anemnez-protos writes, pure: its rows run here, and the plugin links the same file.
+        .target(name: "AnemnezProtosCore", path: "swift/Sources/AnemnezProtosCore"),
+        .plugin(
+            name: "AnemnezProtos",
+            capability: .command(
+                intent: .custom(
+                    verb: "anemnez-protos",
+                    description: "Write the anemnez-extension protos this package's protos import beside them; --check refuses a stale copy"
+                ),
+                permissions: [.writeToPackageDirectory(reason: "It writes the extension's protos beside the target's own.")]
+            ),
+            path: "Plugins/AnemnezProtos"
+        ),
+        .testTarget(
+            name: "AnemnezProtosCoreTests",
+            dependencies: ["AnemnezProtosCore"],
+            path: "swift/Tests/AnemnezProtosCoreTests"
         ),
         .testTarget(
             name: "AnemnezHealthTests",
