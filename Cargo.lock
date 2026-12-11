@@ -217,9 +217,9 @@ checksum = "258c133d54a9a81dd5b58faea1f0ccf997e68e1b25106bdbd2d6e0efd70ba090"
 
 [[package]]
 name = "anemnez-sim-io"
-version = "0.1.107+62bacd2e3188"
+version = "0.1.108+1a0feb5341c3"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "4f716bd6460aceb2ea98621f8ab4ae6288f4c0232d150c41aa615e834ff6b74e"
+checksum = "06fe689c99ce728b3cb57e2442e8f0f5b42c9a7d427ffd86721e5132c95d4a81"
 dependencies = [
  "libc",
 ]
