@@ -430,6 +430,19 @@ field is a list of images: a bridge answers one image content per element, in or
 reply's own bound is the only cap on its size or count; a bridge adds none. The fixture's `Snapshot` tags one of
 each, `page_png` and `frame_pngs`, so a bridge's end-to-end row proves it matches the proto's own field names.
 
+<!-- claim: a-field-may-say-who-fills-it -->
+**A field may say who fills it** (M, 2026-12-11; D m/83881, E m/83882, for A's AX4 face table). Some fields are no
+face's user's to supply. `[(anemnez.extension.v1.anemnez_field).filled = FILLED_CALLER]` marks the caller's own
+identity (`member`), which a face fills from who is calling. `FILLED_FACE` marks a value the face computes whole from
+its own state (`now_ms`, a lease, a session). A user's knob on such a value is a separate, named field. Every face hides
+a declared field, and AX4's parity check skips it, reading the descriptor and never a list. Hiding is presentation,
+not the check: a CALLER value that isn't the caller's own is refused by the server (-serve's admission, the next head),
+never believed. The set is closed. A number this build doesn't know is `filled-unknown`, `filled` on a repeated or
+message field is `filled-not-scalar`, and CALLER on a field that isn't a string is `filled-caller-not-string`. Each
+refuses the descriptor at connect. `filled::filled_fields(set)` is the one reader, over the same walk as `media`, and
+`check_descriptor` answers each offered method's input fields with their `filled`. Readers first: the fixture's `Wait`
+declares one of each (`member` and `now_ms`) once this reader is published, with the admission head.
+
 ## 1a. The event registry: what a product tells (DESIGN, M, 2026-11-28; nomos ROUTING.md §3, step 2)
 
 A product's tools are learned from its descriptor; what it **tells** is learned the same way, from an event

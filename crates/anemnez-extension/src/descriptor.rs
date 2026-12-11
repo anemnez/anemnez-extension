@@ -59,6 +59,8 @@ pub struct Field {
     /// A `map<K, V>` field: `repeated` of an entry message the descriptor marks `map_entry`, read
     /// from that option, never from the entry's name.
     pub map: bool,
+    /// Who fills it when not its user (`anemnez_field.filled`): every face hides it. `None`: the caller, as any field.
+    pub filled: Option<crate::filled::Filled>,
 }
 
 /// A field's type: a scalar, or the full name of an enum or message (`.pkg.Name`).
@@ -117,6 +119,7 @@ fn fields_of(message: Option<&DescriptorProto>) -> Vec<Field> {
             repeated: f.label() == Label::Repeated,
             optional: f.proto3_optional(),
             map: f.r#type() == Type::Message && is_map_entry(message, f.type_name()),
+            filled: None,
         })
         .collect()
 }
@@ -208,6 +211,12 @@ pub enum DescriptorRefusal {
     MediaUnknown(String, String),
     /// A field that isn't `bytes` says a media (the field named): only bytes hold an image.
     MediaNotBytes(String),
+    /// A field says who fills it with a value this build doesn't know (the field named, and the number).
+    FilledUnknown(String, i32),
+    /// A repeated or message field says who fills it (the field named): only a scalar is filled whole by a face.
+    FilledNotScalar(String),
+    /// A field that isn't a string says the caller fills it (the field named): a caller's identity is a name.
+    FilledCallerNotString(String),
     /// The service's guidance is longer than [`crate::options::GUIDANCE_MAX_CHARS`] (the service named, and its
     /// length in characters).
     GuidanceTooLong(String, usize),
@@ -290,6 +299,9 @@ impl DescriptorRefusal {
             Self::FieldOptionsMalformed(_) => "field-options-malformed",
             Self::MediaUnknown(..) => "media-unknown",
             Self::MediaNotBytes(_) => "media-not-bytes",
+            Self::FilledUnknown(..) => "filled-unknown",
+            Self::FilledNotScalar(_) => "filled-not-scalar",
+            Self::FilledCallerNotString(_) => "filled-caller-not-string",
             Self::GuidanceTooLong(..) => "guidance-too-long",
             Self::GuidanceSummaryTooLong(..) => "guidance-summary-too-long",
             Self::OrientTwice(..) => "orient-twice",
@@ -381,6 +393,9 @@ impl std::fmt::Display for DescriptorRefusal {
             | Self::ContractTwice(..)
             | Self::FlattenedNameTwice(..)
             | Self::SharedCarriesOwnOption(..) => f.write_str(self.name()),
+            Self::FilledUnknown(path, number) => {
+                write!(f, "{path}: filled-unknown: {number} is not CALLER (1) or FACE (2)")
+            }
             Self::MediaUnknown(path, media) => {
                 write!(f, "{path}: media-unknown: {media:?} is not one of image/png, image/jpeg")
             }
@@ -441,6 +456,8 @@ impl std::fmt::Display for DescriptorRefusal {
             | Self::CursorScopeMissing(p)
             | Self::FieldOptionsMalformed(p)
             | Self::MediaNotBytes(p)
+            | Self::FilledNotScalar(p)
+            | Self::FilledCallerNotString(p)
             | Self::OrientNotARead(p)
             | Self::OrientTakesInput(p)
             | Self::OrientNotForAgents(p)
@@ -522,6 +539,14 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
             Vec::new()
         }
     };
+    let filled = match crate::filled::filled_fields(file_descriptor_set) {
+        Ok(found) => found,
+        Err(found) => {
+            // The one walk refuses malformed option bytes for both readers: say each once.
+            refused.extend(found.into_iter().filter(|r| !matches!(r, DescriptorRefusal::FieldOptionsMalformed(_))));
+            Vec::new()
+        }
+    };
     for (file, raw_file) in set.file.iter().zip(raw_files) {
         for (service, raw_service) in file_services(file, raw_file).map_err(|r| vec![r])? {
             let raw_methods =
@@ -563,7 +588,16 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
                             route_key,
                             client_streaming: method.client_streaming(),
                             server_streaming: method.server_streaming(),
-                            input: fields_of(input),
+                            input: fields_of(input)
+                                .into_iter()
+                                .map(|mut field| {
+                                    field.filled = filled
+                                        .iter()
+                                        .find(|f| f.message == method.input_type() && f.field == field.name)
+                                        .map(|f| f.filled);
+                                    field
+                                })
+                                .collect(),
                             input_type: method.input_type().to_owned(),
                             output_type: method.output_type().to_owned(),
                             output_media: media

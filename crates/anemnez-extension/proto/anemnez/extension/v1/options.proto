@@ -229,6 +229,19 @@ message FieldOptions {
   // as an image (Agora's MCP face, as image content) and never guesses from the bytes. Any other media, or the
   // option on a field that isn't bytes, refuses the descriptor by name (media-unknown, media-not-bytes).
   string media = 1;
+  // Who fills it, when not its user (CONTRACT.md #a-field-may-say-who-fills-it): every face hides it, and AX4's
+  // parity skips it. Only on a scalar; CALLER only on a string.
+  Filled filled = 2;
+}
+
+// Who fills a field. UNSPECIFIED: its user, as any field.
+enum Filled {
+  FILLED_UNSPECIFIED = 0;
+  // The caller's own identity (`member`), filled by the face from who is calling: a value that isn't the caller's
+  // own is refused by the server, never believed.
+  FILLED_CALLER = 1;
+  // Computed whole by the face from its own state (`now_ms`, a lease, a session). A user's knob is a separate field.
+  FILLED_FACE = 2;
 }
 
 extend google.protobuf.FieldOptions {

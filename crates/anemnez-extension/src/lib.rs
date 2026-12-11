@@ -17,6 +17,7 @@ pub mod described;
 pub mod descriptor;
 pub mod egress;
 pub mod exposure;
+pub mod filled;
 pub mod health;
 pub mod label;
 pub mod mcp;
