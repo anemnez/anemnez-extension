@@ -7,9 +7,25 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-# No dependencies: the protos are text, as forge's are (CHAT.md §1). A consumer writes them beside anemnez-extension's
-# own options.proto, which every method here imports and this crate never copies, and generates its own stubs.
+[features]
+# The generated tonic and prost stubs for Chat, server and client, and its FileDescriptorSet: its two consumers (Slack
+# and Telegram) serve the same ones (M m/83792, rule 2). Off by default, so a reader of the protos alone takes no tonic.
+stubs = ["dep:tonic", "dep:prost", "dep:tonic-build", "dep:anemnez-extension"]
+
+# Without `stubs`, no dependencies: the protos are text, as forge's are (CHAT.md §1). A consumer writes them beside
+# anemnez-extension's own options.proto, which every method here imports and this crate never copies.
+[dependencies]
+tonic = { workspace = true, optional = true }
+prost = { workspace = true, optional = true }
+
+[build-dependencies]
+# The stubs are built from this crate's own protos with extension.v1's options.proto, written by its one writer.
+anemnez-extension = { workspace = true, optional = true }
+tonic-build = { workspace = true, optional = true }
 
 [dev-dependencies]
 anemnez-extension.workspace = true
 tempfile.workspace = true
+prost-types.workspace = true
+# The rows build the stubs too, so the stubs' row runs in every unit-test run, not only an --all-features one.
+anemnez-chat = { path = ".", features = ["stubs"] }

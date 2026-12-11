@@ -483,6 +483,7 @@ spoken_for("a-forge-write-is-settled-by-its-call", "tests::a_forge_write_is_sett
 
 -- The chat-neutral contract (CHAT.md §1): chat.v1 passes extension.v1's descriptor check, served beside a product's own.
 spoken_for("every-chat-method-passes-the-descriptor-check", "tests::every_chat_method_passes_the_extension_contracts_descriptor_check")
+spoken_for("chats-stubs-are-chat-v1-whole", "tests::the_stubs_are_chat_v1_whole")
 
 -- The stream machine (CONNECTOR.md §5a): anemnez_connector::stream, its rows and its walk.
 spoken_for("one-stream-open-and-bounded-by-progress", "stream::tests::a_stream_asks_then_opens_then_is_steady_until_its_silence")

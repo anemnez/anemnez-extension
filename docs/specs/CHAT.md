@@ -12,8 +12,14 @@ asked for it is SLACK.md §2. It lives beside anemnez-forge and anemnez-tracker,
 ## 1. Shape (as FORGE.md §1)
 
 - **The protos are text**, under `crates/anemnez-chat/proto/anemnez/chat/v1/`, exported as `protos::*` with
-  `protos::FILES`, written by `anemnez_extension::protos::write_files`, the one writer. A consumer generates its own stubs. Generated stubs ship here only once two consumers want the
-  same ones, as a feature of this crate (rule 2).
+  `protos::FILES`, written by `anemnez_extension::protos::write_files`, the one writer. Slack and Telegram serve the
+  same stubs, so they ship here as the `stubs` feature (M m/83792, rule 2): `pb`, the `Chat` server trait, its client,
+  the messages, and `pb::FILE_DESCRIPTOR_SET` for the serving product's Describe. It's off by default, so a reader of
+  the protos alone takes no tonic.
+
+<!-- claim: chats-stubs-are-chat-v1-whole -->
+**The stubs are chat.v1 whole.** The `stubs` feature's descriptor set names the Chat service with every method the
+proto declares, its server and client are there, and a message round-trips.
 - **Every method carries extension.v1's options** (effect, callers, permission, result, repeat and, where it
   matters, route and causes). The protos import `anemnez/extension/v1/options.proto` and never copy it. The service
   sets `shared: true`, so it names no namespace and states none of the product's own options.
