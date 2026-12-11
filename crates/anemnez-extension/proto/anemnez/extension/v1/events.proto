@@ -42,34 +42,87 @@ message RoutesReply {
 
 // One route and where it stands, a field each, so every face renders one typed value (D m/83754).
 message RouteState {
+  // Retired before any product served them (J's should route-state-closed-sets-typed, m/83806): the closed sets were
+  // strings and the lag a sentence. Never reused.
+  reserved 5, 8, 9, 12, 13;
+  reserved "state", "lag_may_read_low";
   // `[a-z][a-z0-9-]{0,63}`, and its reviewed version from 1.
   string name = 1;
   uint32 version = 2;
   // The producer it follows, and the kinds of that producer it decides on.
   string producer = 3;
   repeated string kinds = 4;
-  // What its target is: "product" or "identity".
-  string role = 5;
   // The principal its calls go as, by name only.
   string principal = 6;
   // It is its kinds' default owner.
   bool default_owner = 7;
-  // The layer its content came from: "product", "house" or "instance".
-  string layer = 8;
-  // Where it stands here: "held" (this instance follows it), "standing-by", "handing-off", "stopped", "ended" or
-  // "held-out".
-  string state = 9;
   // Its holder's lease token, while held here; 0 otherwise.
   uint64 token = 10;
   // Its committed position in its producer's log, when read; absent when never committed.
   optional uint64 position = 11;
-  // Its lag as Health says it ("12 behind", "unread"), and whether that reads may read low (any replica).
-  string lag = 12;
-  bool lag_may_read_low = 13;
   // How many of its facts are parked.
   uint64 parked = 14;
   // Why it is held out of the set, or why it ended, with the layer that holds it out; empty when it runs.
   string why = 15;
+  // What it does with its producer's facts, as hydramq-decide's Role.
+  RouteRole role = 16;
+  // The config layer its content came from; UNSPECIFIED when its product named none, never a guess.
+  RouteLayer layer = 17;
+  // Where it stands here.
+  RouteStanding standing = 18;
+  // Its lag, typed: every face words it from these fields, never from a sentence.
+  RouteLag lag = 19;
+}
+
+// A route's role. UNSPECIFIED is a value this reader doesn't know, said "unknown".
+enum RouteRole {
+  ROUTE_ROLE_UNSPECIFIED = 0;
+  // It acts on its producer's kinds, and an obligation it can't act on is parked.
+  ROUTE_ROLE_HANDLES = 1;
+  // It watches: a call or tell it makes is never an obligation.
+  ROUTE_ROLE_OBSERVES = 2;
+}
+
+// The config layer a route's content came from. UNSPECIFIED: its product named none, said "unsaid".
+enum RouteLayer {
+  ROUTE_LAYER_UNSPECIFIED = 0;
+  ROUTE_LAYER_PRODUCT = 1;
+  ROUTE_LAYER_HOUSE = 2;
+  ROUTE_LAYER_INSTANCE = 3;
+}
+
+// Where a route stands on the instance that answers. UNSPECIFIED is a value this reader doesn't know, said "unknown".
+enum RouteStanding {
+  ROUTE_STANDING_UNSPECIFIED = 0;
+  // This instance follows it, under `token`.
+  ROUTE_STANDING_HELD = 1;
+  // Another instance holds it, or none yet.
+  ROUTE_STANDING_STANDING_BY = 2;
+  // The drain is handing it off.
+  ROUTE_STANDING_HANDING_OFF = 3;
+  // Stopped by the process's stop or the drain's hand-off.
+  ROUTE_STANDING_STOPPED = 4;
+  // Its follow ended first, with `why`.
+  ROUTE_STANDING_ENDED = 5;
+  // Held out of the set by config, with `why` naming the layer.
+  ROUTE_STANDING_HELD_OUT = 6;
+}
+
+// A route's lag, as its last read learned it. Absent `behind` with empty `unread_why`: not read yet, or not held.
+message RouteLag {
+  // How many offsets behind its producer's head.
+  optional uint64 behind = 1;
+  // The producer's floor, when it says one, and its head less that floor.
+  optional uint64 floor = 2;
+  optional uint64 retained = 3;
+  // Why its lag isn't known (no head said, the read unanswered), and on how many reads in a row.
+  string unread_why = 4;
+  uint32 unread_reads = 5;
+  // Past half its producer's retention; and whether that makes its Health not ok (trimmed, or unread too long).
+  bool past_half = 6;
+  bool not_ok = 7;
+  // Read from a replica that may trail: `behind` may read low.
+  bool may_read_low = 8;
 }
 
 message WatchRequest {

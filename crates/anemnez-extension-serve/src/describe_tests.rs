@@ -140,3 +140,31 @@ async fn describe_serves_the_registry_under_its_digest() {
     let refused = Describe::new(land_descriptor()).with_registry(vec![bare_entry("train.landed"), b"x".to_vec()]);
     assert!(matches!(refused, Err(r) if r.iter().any(|r| r.name() == "entry-unread")), "never served");
 }
+
+/// J's should route-state-closed-sets-typed (m/83806; CONTRACT.md `the-routes-tool-is-listed-where-routes-run`): the
+/// routes face's closed sets are enums and its lag a message, so no face spells a state or parses a sentence, and the
+/// first head's string fields are reserved, never reused. SEEN RED on d255c365f3f2's strings.
+#[test]
+fn a_route_states_closed_sets_are_enums_and_its_lag_is_typed() {
+    use prost::Message as _;
+    use prost_types::field_descriptor_proto::Type;
+    let set = prost_types::FileDescriptorSet::decode(pb::FILE_DESCRIPTOR_SET).expect("the contract's descriptors");
+    let state = set.file.iter().flat_map(|f| &f.message_type).find(|m| m.name() == "RouteState").expect("RouteState");
+    let typed =
+        |name: &str| state.field.iter().find(|f| f.name() == name).map(|f| (f.r#type(), f.type_name().to_owned()));
+    assert_eq!(typed("role"), Some((Type::Enum, ".anemnez.extension.v1.RouteRole".to_owned())));
+    assert_eq!(typed("layer"), Some((Type::Enum, ".anemnez.extension.v1.RouteLayer".to_owned())));
+    assert_eq!(typed("standing"), Some((Type::Enum, ".anemnez.extension.v1.RouteStanding".to_owned())));
+    assert_eq!(typed("lag"), Some((Type::Message, ".anemnez.extension.v1.RouteLag".to_owned())));
+    assert_eq!(typed("state"), None, "no closed set as a string");
+    let reserved: Vec<i32> = state.reserved_range.iter().flat_map(|r| r.start()..r.end()).collect();
+    assert_eq!(reserved, [5, 8, 9, 12, 13], "the first head's numbers, never reused");
+    let enums: Vec<(&str, i32)> = set
+        .file
+        .iter()
+        .flat_map(|f| &f.enum_type)
+        .filter(|e| e.name().starts_with("Route"))
+        .map(|e| (e.name(), e.value[0].number()))
+        .collect();
+    assert_eq!(enums, [("RouteRole", 0), ("RouteLayer", 0), ("RouteStanding", 0)], "each opens with UNSPECIFIED = 0");
+}

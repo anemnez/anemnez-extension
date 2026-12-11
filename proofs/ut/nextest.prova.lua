@@ -204,6 +204,7 @@ spoken_for("a-same-by-is-proven-not-declared", "repeat::repeat_tests::a_same_by_
 spoken_for("a-same-by-is-proven-not-declared (bounded)", "repeat::repeat_tests::a_call_that_never_answers_is_named_at_its_bound")
 spoken_for("the-routes-tool-is-listed-where-routes-run", "mcp::tests::a_product_running_routes_lists_the_routes_tool_and_no_other_does")
 spoken_for("the-routes-tool-is-listed-where-routes-run (own option)", "descriptor::services_tests::a_shared_service_carrying_an_own_option_is_refused_by_name")
+spoken_for("the-routes-tool-is-listed-where-routes-run (typed sets)", "describe_tests::a_route_states_closed_sets_are_enums_and_its_lag_is_typed")
 spoken_for("the-events-tool-lists-the-registry", "descriptor::tests::registry::the_catalog_lists_the_served_registry")
 spoken_for("the-events-tool-lists-the-registry (tools/list)", "descriptor::tests::registry::a_declared_registry_gives_the_events_tool_and_lists_no_kind")
 spoken_for("a-products-events-are-read-through-one-call", "serve_tests::a_journals_events_call_is_refused_by_name")
