@@ -48,7 +48,8 @@ message RouteState {
   // The producer it follows, and the kinds of that producer it decides on.
   string producer = 3;
   repeated string kinds = 4;
-  // What its target is: "product" or "identity".
+  // What it does with its producer's facts, as hydramq-decide's Role says it: "handles" (it acts, and an obligation
+  // it can't act on is parked) or "observes" (it watches, and a call or tell it makes is never an obligation).
   string role = 5;
   // The principal its calls go as, by name only.
   string principal = 6;

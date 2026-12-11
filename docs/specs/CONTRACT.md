@@ -937,7 +937,8 @@ flattens to `log_read` is a reserved name, as one flattening to `events` is.
 **The `routes` tool is listed where routes run** (M, 2026-12-11; anemnez-service ROUTER-WIRE §6; D m/83752, m/83754).
 A product whose own service states `routes_served` serves `Routes` (`events.proto`), one read-only unary call, and its
 flattened face lists `routes` after `events` and `log_read`, a read with `route` its one argument: one route by name, or
-empty for all. Its answer is `RoutesReply`, a typed `RouteState` per route (name, version, producer, kinds, role,
+empty for all. Its answer is `RoutesReply`, a typed `RouteState` per route (name, version, producer, kinds, role as
+`handles` or `observes`,
 principal by name only, default owner, layer, state, token, position, lag, parked, why), so every face renders one
 typed value and a new field is a proto change, never a JSON shape drifting. No routes is said by `none_why`, never a
 blank, and a name the product doesn't run is refused `route-unknown`, naming the routes it does. A product that runs
