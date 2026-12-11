@@ -36,7 +36,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use url::{Host, Url};
 
-use crate::{Client, Io, Refused, admit};
+use crate::{Client, Io, Refused};
 
 /// One stream to open: `bound` covers the dial, TLS and the upgrade's answer, and nothing after.
 #[derive(Clone, Debug)]
@@ -95,6 +95,7 @@ pub struct Stream {
     ws: Box<Socket>,
     max_frame: usize,
     over: Option<Frame>,
+    grant: crate::Grant,
 }
 
 impl std::fmt::Debug for Stream {
@@ -105,30 +106,16 @@ impl std::fmt::Debug for Stream {
 
 impl Stream {
     /// The next thing the stream says. Unbounded by design: the stream machine's silence bound is the bound, and a
-    /// host awaits this beside the machine's deadline, never alone.
+    /// host awaits this beside the machine's deadline, never alone. A stream to a run-time host ends `Closed` once its
+    /// grant is revoked, whatever the vendor is saying.
     pub async fn next(&mut self) -> Frame {
         if let Some(over) = &self.over {
             return over.clone();
         }
-        let frame = loop {
-            break match self.ws.next().await {
-                Some(Ok(Message::Text(text))) => Frame::Text(text.as_str().to_owned()),
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => Frame::Progress,
-                Some(Ok(Message::Binary(_))) => {
-                    Frame::Closed { why: "a binary frame: this face carries text only".into() }
-                }
-                Some(Ok(Message::Close(Some(close)))) => {
-                    Frame::Closed { why: format!("closed by the vendor: {} {}", u16::from(close.code), close.reason) }
-                }
-                Some(Ok(Message::Close(None))) => Frame::Closed { why: "closed by the vendor, with no reason".into() },
-                // A raw frame is only ever written, never read: read again.
-                Some(Ok(Message::Frame(_))) => continue,
-                Some(Err(WsError::Capacity(e))) => {
-                    Frame::TooLarge { why: format!("{e} (max_frame {})", self.max_frame) }
-                }
-                Some(Err(e)) => Frame::Closed { why: format!("the stream broke: {e}") },
-                None => Frame::Closed { why: "the connection ended".into() },
-            };
+        let frame = tokio::select! {
+            biased;
+            why = self.grant.revoked() => Frame::Closed { why },
+            frame = read(&mut self.ws, self.max_frame) => frame,
         };
         if matches!(frame, Frame::TooLarge { .. } | Frame::Closed { .. }) {
             self.over = Some(frame.clone());
@@ -145,10 +132,35 @@ impl Stream {
         if let Some(over) = &self.over {
             return Err(format!("the stream is over: {over:?}"));
         }
+        if let Err(why) = self.grant.still() {
+            let over = Frame::Closed { why };
+            self.over = Some(over.clone());
+            return Err(format!("the stream is over: {over:?}"));
+        }
         if text.len() > self.max_frame {
             return Err(format!("too large: {} bytes, past max_frame {}", text.len(), self.max_frame));
         }
         self.ws.send(Message::text(text)).await.map_err(|e| format!("the stream broke while sending: {e}"))
+    }
+}
+
+/// The next thing the socket says, read until a frame that means something.
+async fn read(ws: &mut Socket, max_frame: usize) -> Frame {
+    loop {
+        break match ws.next().await {
+            Some(Ok(Message::Text(text))) => Frame::Text(text.as_str().to_owned()),
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => Frame::Progress,
+            Some(Ok(Message::Binary(_))) => Frame::Closed { why: "a binary frame: this face carries text only".into() },
+            Some(Ok(Message::Close(Some(close)))) => {
+                Frame::Closed { why: format!("closed by the vendor: {} {}", u16::from(close.code), close.reason) }
+            }
+            Some(Ok(Message::Close(None))) => Frame::Closed { why: "closed by the vendor, with no reason".into() },
+            // A raw frame is only ever written, never read: read again.
+            Some(Ok(Message::Frame(_))) => continue,
+            Some(Err(WsError::Capacity(e))) => Frame::TooLarge { why: format!("{e} (max_frame {})", max_frame) },
+            Some(Err(e)) => Frame::Closed { why: format!("the stream broke: {e}") },
+            None => Frame::Closed { why: "the connection ended".into() },
+        };
     }
 }
 
@@ -159,7 +171,7 @@ impl Client {
             Ok(url) => url,
             Err(_) => return Opening::Refused(Refused::Malformed { url: request.url }),
         };
-        if let Err(refused) = admit(&self.list, &url, "wss") {
+        if let Err(refused) = self.admit(&url, "wss") {
             return Opening::Refused(refused);
         }
         let written = Arc::new(AtomicBool::new(false));
@@ -205,7 +217,10 @@ impl Client {
             .max_message_size(Some(request.max_frame));
         let flagged = Flagged { inner: tls, written: Arc::clone(&written) };
         match tokio_tungstenite::client_async_with_config(upgrade, flagged, Some(config)).await {
-            Ok((ws, _)) => Opening::Open(Stream { ws: Box::new(ws), max_frame: request.max_frame, over: None }),
+            Ok((ws, _)) => {
+                let grant = self.grant(host, port);
+                Opening::Open(Stream { ws: Box::new(ws), max_frame: request.max_frame, over: None, grant })
+            }
             Err(WsError::Http(response)) if response.status().is_redirection() => {
                 Opening::Refused(Refused::RedirectUnfollowable {
                     why: format!("the upgrade was answered {}: a stream follows no redirect", response.status()),

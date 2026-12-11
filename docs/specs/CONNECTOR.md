@@ -466,6 +466,25 @@ declaration, enforced in this one client, not an OS sandbox. So this client is t
 - **[one-client]:** a standards row (E) flags any outbound HTTP client crate (reqwest, a hyper client, ureq) in a
   connector product outside anemnez-connector-host.
 
+<!-- claim: a-run-time-host-is-set-by-one-writer -->
+**A host chosen at run time is set by one writer** (contract 28; D m/83283, m/83287; ergon:M/egress-person-granted).
+A product whose manifest declares an `[[egress_class]]` builds its client with `Client::with_classes(list, classes,
+clock)`. That returns the client and its one writer, `Hosts` (not Clone). A person's grant (agora, on the consent card's
+answer) and an operator's reload (artichoke) both call `Hosts::set` with the whole list of `RunTime { class, entry }`,
+so the list converges to what was last granted or configured (rule 13), and a host left out is revoked. A set is all
+or none. Each host must be of a class the manifest declares (`egress-class-undeclared`, its fix the manifest change),
+an entry (`egress-malformed`), and within its class's bound (`egress-out-of-bound`); a set with any refusal changes
+nothing and says each refusal. Every clone of the client admits the run-time hosts beside the manifest's at its next
+request, redirect, stream or streamed request, through the same admission, so https, TLS against the name, no IP
+literal and no redirect off the list hold for them as for listed ones. A revocation reaches what is already open,
+too (J's should revoke-reaches-open-streams, m/84083): a stream or streamed body opened to a run-time host ends at
+once when a set drops that host, even mid-read (`Frame::Closed`, or `Chunk::Broke` with its connection closed), says
+so again on every read, and sends nothing more. A host the manifest lists is never revoked by a set. A request in
+flight ends at its own bound. A product with only a class (agora) builds with
+an empty list; a client of neither is still `Empty`. The hosts themselves stay out of the signed manifest, kept in the
+product's own config. An operator-configured loopback (plain http on `localhost`, said on Health) isn't served here
+yet: every run-time host is https to a name.
+
 ### 5a. The stream face, and the stream machine (Socket Mode; SLACK.md §4, K's must m/69545)
 
 A vendor that pushes events over a long-lived socket (Slack's Socket Mode first) needs a door that holds one open,

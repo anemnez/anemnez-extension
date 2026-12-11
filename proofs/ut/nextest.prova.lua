@@ -449,6 +449,11 @@ spoken_for("append-unclear-reads-the-chain (a refusal the read can't explain wai
 
 -- The connector's one door out (CONNECTOR.md §5; D m/65073).
 spoken_for("no-redirect-off-list", "tests::a_redirect_off_the_list_is_refused_and_never_followed")
+spoken_for("a-run-time-host-is-set-by-one-writer", "run_time_tests::a_granted_host_is_admitted_by_every_clone_and_a_revoked_one_is_refused")
+spoken_for("a-run-time-host-is-set-by-one-writer (refused)", "run_time_tests::a_set_with_any_refusal_changes_nothing_and_says_each")
+spoken_for("a-run-time-host-is-set-by-one-writer (classes alone)", "run_time_tests::a_client_of_classes_alone_builds_and_one_of_nothing_is_empty")
+spoken_for("a-run-time-host-is-set-by-one-writer (revoked stream)", "stream::tests::a_stream_to_a_host_no_longer_granted_ends_while_it_waits")
+spoken_for("a-run-time-host-is-set-by-one-writer (revoked body)", "streamed::tests::a_streamed_body_from_a_host_no_longer_granted_ends_and_closes")
 spoken_for("no-redirect-off-list (on the list, followed)", "tests::a_redirect_on_the_list_is_followed")
 spoken_for("tls-is-the-host", "tests::a_certificate_for_another_name_is_never_answered")
 spoken_for("tls-is-the-host (an untrusted peer)", "tests::an_untrusted_peer_is_never_answered")

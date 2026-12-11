@@ -7,7 +7,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc};
 
 use super::*;
-use crate::tests::{NAME, Pki, acceptor, pki, read_head, serve, within, world};
+use crate::tests::{NAME, Pki, acceptor, granted, granted_world, pki, read_head, serve, within, world};
 
 /// What a row's server is told to say next: a chunk, or the body's end.
 type Say = mpsc::UnboundedSender<Option<&'static str>>;
@@ -182,4 +182,25 @@ async fn a_head_that_never_comes_is_unclear_at_the_bound() {
     let (answering, fired) = tokio::join!(w.client.streamed(streamed(url(443, "/"))), after_read);
     assert!(matches!(answering, Answering::Unclear { .. }), "{answering:?}");
     assert_eq!(fired.len(), 1, "one bound, fired once: {fired:?}");
+}
+
+/// J's should revoke-reaches-open-streams (m/84083): a streamed body from a granted host is over once a set drops the
+/// host, even while its read waits on a vendor still sending nothing, and its connection closes with the stream held.
+/// SEEN RED with the grant checked at open only.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_streamed_body_from_a_host_no_longer_granted_ends_and_closes() {
+    let pki = pki(&[NAME]);
+    let (w, hosts) = granted_world(&pki);
+    hosts.set(vec![granted(NAME)]).expect("granted");
+    let vendor = serve_sse(&w.net, 443, &pki);
+    let mut stream = answering(w.client.streamed(streamed(url(443, "/mcp"))).await);
+    vendor.say.send(Some("data: one\n\n")).expect("said");
+    assert_eq!(stream.next().await, Chunk::Data(Bytes::from_static(b"data: one\n\n")));
+    let (chunk, ()) = within(&w.clock, "the read the revocation ends", async {
+        tokio::join!(stream.next(), async { hosts.set(Vec::new()).expect("revoked") })
+    })
+    .await;
+    assert!(matches!(&chunk, Chunk::Broke { why } if why.contains("no longer granted")), "{chunk:?}");
+    assert_eq!(stream.next().await, chunk, "over, and said again");
+    within(&w.clock, "the vendor sees it closed, the stream still held", vendor.closed.notified()).await;
 }

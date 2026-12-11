@@ -23,7 +23,7 @@ use http::{HeaderMap, Method, StatusCode};
 use http_body_util::BodyExt;
 use url::Url;
 
-use crate::{Asked, Client, Failed, Opened, Refused, admit};
+use crate::{Asked, Client, Failed, Opened, Refused};
 
 /// One request whose answer is read as it arrives.
 #[derive(Clone, Debug)]
@@ -78,6 +78,7 @@ pub struct Streaming {
     clock: Clock,
     silence: Duration,
     over: Option<Chunk>,
+    grant: crate::Grant,
 }
 
 impl std::fmt::Debug for Streaming {
@@ -111,7 +112,12 @@ impl Streaming {
             return over.clone();
         }
         let chunk = loop {
-            break match self.clock.timeout(self.silence, self.opened.body.frame()).await {
+            let read = tokio::select! {
+                biased;
+                why = self.grant.revoked() => break Chunk::Broke { why },
+                read = self.clock.timeout(self.silence, self.opened.body.frame()) => read,
+            };
+            break match read {
                 Ok(Some(Ok(frame))) => match frame.into_data() {
                     Ok(data) if data.is_empty() => continue,
                     Ok(data) => Chunk::Data(data),
@@ -140,7 +146,7 @@ impl Client {
             Ok(url) => url,
             Err(_) => return Answering::Refused(Refused::Malformed { url: request.url }),
         };
-        if let Err(refused) = admit(&self.list, &url, "https") {
+        if let Err(refused) = self.admit(&url, "https") {
             return Answering::Refused(refused);
         }
         let StreamedRequest { method, headers, body, bound, silence, credentials, .. } = request;
@@ -148,7 +154,14 @@ impl Client {
         let head = |written: Arc<AtomicBool>| async move { self.follow(url, asked, &written).await };
         match self.within(bound, head).await {
             Ok(opened) => {
-                Answering::Answering(Box::new(Streaming { opened, clock: self.clock.clone(), silence, over: None }))
+                let grant = self.grant(&opened.host, opened.port);
+                Answering::Answering(Box::new(Streaming {
+                    opened,
+                    clock: self.clock.clone(),
+                    silence,
+                    over: None,
+                    grant,
+                }))
             }
             Err(Failed::Refused(refused)) => Answering::Refused(refused),
             Err(Failed::NotSent(why)) => Answering::NotSent { why },
