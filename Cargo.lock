@@ -198,9 +198,9 @@ dependencies = [
 
 [[package]]
 name = "anemnez-sim"
-version = "0.1.91+6dff1397b162"
+version = "0.1.93+2d96736caf5f"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "234dfaa0eef37a4636d4d559029caebeebbd63068bb06c35a2966f8142de52e0"
+checksum = "b5af3b45e6c7610007a77fe0c8d0dd2b8abffd29601a8afe39f4ac055e1d8a55"
 dependencies = [
  "anemnez-clock",
  "anemnez-sim-draw",
@@ -211,9 +211,9 @@ dependencies = [
 
 [[package]]
 name = "anemnez-sim-draw"
-version = "0.1.91+6dff1397b162"
+version = "0.1.93+2d96736caf5f"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "6cdd3c466f7c9104128e30c69fd8aded202dc9e4cc9a0829764d9307b1377cc5"
+checksum = "6063a2bf9036aef5345b8af9d6fdf0b440595f772e929e990e65f12ed6e3a3bc"
 
 [[package]]
 name = "anemnez-sim-io"
