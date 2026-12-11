@@ -189,9 +189,9 @@ dependencies = [
 
 [[package]]
 name = "anemnez-layout"
-version = "0.1.178+349df0d07434"
+version = "0.1.181+987b3401d96f"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "211a115deaefc657886e577d98c2a2cf0c7bd9ca2833818bfdc7fd09f1eebd38"
+checksum = "5fa095ebdcfd0ba2558d6f1f41c7c5de1abd1f67de3b43a990ab8b9852e8508d"
 dependencies = [
  "anemnez-sim-io",
 ]
