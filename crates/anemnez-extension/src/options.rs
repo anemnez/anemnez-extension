@@ -130,6 +130,10 @@ pub struct ServiceOptions {
     /// False, the default, is the product's own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shared: bool,
+    /// The product runs routes and serves `Routes` (events.proto; ROUTER-WIRE §6): its flattened face lists the
+    /// [`crate::mcp::ROUTES_TOOL`]. The product's own option. False, the default, lists none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub routes_served: bool,
 }
 
 /// The most characters a product's guidance may hold (`guidance-too-long`).

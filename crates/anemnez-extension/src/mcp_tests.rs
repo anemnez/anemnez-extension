@@ -1,8 +1,8 @@
 use serde_json::json;
 
 use super::{
-    EVENTS_PATH, EVENTS_TOOL, FlattenRefusal, LOG_PATH, LOG_TOOL, Stamp, StampLease, ToolKind, flatten, instructions,
-    op_name, resolve,
+    EVENTS_PATH, EVENTS_TOOL, FlattenRefusal, LOG_PATH, LOG_TOOL, ROUTES_PATH, ROUTES_TOOL, Stamp, StampLease,
+    ToolKind, flatten, instructions, op_name, resolve,
 };
 use crate::descriptor::{Field, FieldKind, Method};
 use crate::options::{
@@ -23,6 +23,7 @@ fn service(events_kept: u32) -> ServiceOptions {
         events_kept,
         guidance: String::new(),
         shared: false,
+        routes_served: false,
     }
 }
 
@@ -382,4 +383,30 @@ fn a_long_tool_carries_its_bound_and_an_unbounded_one_says_nothing() {
     assert_eq!(tools[0].to_json()["_meta"]["anemnez"]["bound_secs"], 120);
     assert_eq!(tools[1].bound_secs, None);
     assert!(tools[1].to_json()["_meta"]["anemnez"].get("bound_secs").is_none(), "said only when stated");
+}
+
+/// ROUTER-WIRE §6 (D m/83752, m/83754): a product whose own service states routes_served lists the routes tool after
+/// events and log, a read of one unary call through Routes, `route` its one argument; a product that runs none lists
+/// no such tool, so no other product's tool list moves. SEEN RED with the routes tool listed for every face.
+#[test]
+fn a_product_running_routes_lists_the_routes_tool_and_no_other_does() {
+    assert!(resolve(&flatten(&service(64), &[]).expect("flattens"), ROUTES_TOOL).is_none(), "runs none: no tool");
+    let runs = ServiceOptions { routes_served: true, ..service(64) };
+    let tools = flatten(&runs, &[]).expect("flattens");
+    let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, [EVENTS_TOOL, LOG_TOOL, ROUTES_TOOL], "after events and log");
+    let routes = resolve(&tools, ROUTES_TOOL).expect("the routes tool");
+    assert_eq!((routes.kind, routes.path.as_str()), (ToolKind::Routes, ROUTES_PATH));
+    assert_eq!(ROUTES_PATH, "/anemnez.extension.v1.Routes/Routes");
+    assert_eq!(
+        (routes.effect, routes.consent, routes.long, routes.result),
+        (Effect::Read, Permission::Allow, false, ResultShape::Bound(1))
+    );
+    assert_eq!(
+        routes.input_schema,
+        json!({ "type": "object", "properties": { "route": { "type": "string" } }, "additionalProperties": false })
+    );
+    let alone = ServiceOptions { routes_served: true, ..service(0) };
+    let names: Vec<String> = flatten(&alone, &[]).expect("flattens").into_iter().map(|t| t.name).collect();
+    assert_eq!(names, [ROUTES_TOOL], "a product keeping no events still lists its routes");
 }

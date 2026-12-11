@@ -20,6 +20,58 @@ service Events {
   rpc Watch(WatchRequest) returns (stream WatchFrame);
 }
 
+// The routes a product runs and where each stands (ROUTER-WIRE §6; D m/83752, m/83754), read-only and served only by
+// a product whose service states `routes_served`. Admitted like Describe's: it carries its Caller, and names a route's
+// principal by name only.
+service Routes {
+  // Each route, or one by name. A name the product doesn't run is refused `route-unknown`, naming the routes it runs.
+  rpc Routes(RoutesRequest) returns (RoutesReply);
+}
+
+message RoutesRequest {
+  // One route by name; empty for every route.
+  string route = 1;
+}
+
+message RoutesReply {
+  // Each route, in the order the product runs them; empty only when it runs none, said by `none_why`.
+  repeated RouteState routes = 1;
+  // Why there are none ("no routes"), so an empty list is never read as a blank (AX5).
+  string none_why = 2;
+}
+
+// One route and where it stands, a field each, so every face renders one typed value (D m/83754).
+message RouteState {
+  // `[a-z][a-z0-9-]{0,63}`, and its reviewed version from 1.
+  string name = 1;
+  uint32 version = 2;
+  // The producer it follows, and the kinds of that producer it decides on.
+  string producer = 3;
+  repeated string kinds = 4;
+  // What its target is: "product" or "identity".
+  string role = 5;
+  // The principal its calls go as, by name only.
+  string principal = 6;
+  // It is its kinds' default owner.
+  bool default_owner = 7;
+  // The layer its content came from: "product", "house" or "instance".
+  string layer = 8;
+  // Where it stands here: "held" (this instance follows it), "standing-by", "handing-off", "stopped", "ended" or
+  // "held-out".
+  string state = 9;
+  // Its holder's lease token, while held here; 0 otherwise.
+  uint64 token = 10;
+  // Its committed position in its producer's log, when read; absent when never committed.
+  optional uint64 position = 11;
+  // Its lag as Health says it ("12 behind", "unread"), and whether that reads may read low (any replica).
+  string lag = 12;
+  bool lag_may_read_low = 13;
+  // How many of its facts are parked.
+  uint64 parked = 14;
+  // Why it is held out of the set, or why it ended, with the layer that holds it out; empty when it runs.
+  string why = 15;
+}
+
 message WatchRequest {
   // One `hydramq_events::wire::watch_request`.
   bytes request = 1;

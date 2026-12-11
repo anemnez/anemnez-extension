@@ -200,6 +200,10 @@ message ServiceOptions {
   // product's own (shared-carries-own-option). Exactly one service is the product's own (own-missing, own-twice),
   // and no two name one contract (contract-twice). Absent reads as false: one-contract descriptors are unchanged.
   bool shared = 7;
+  // The product runs routes (ROUTER-WIRE §6; D m/83754): it serves Routes (events.proto), and a flattened face lists
+  // the `routes` tool beside `events`. The product's own, never a shared contract's. Absent reads as false: a product
+  // that runs none lists no such tool, so no other tool list moves.
+  bool routes_served = 8;
 }
 
 enum CursorScope {

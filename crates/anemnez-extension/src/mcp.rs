@@ -22,6 +22,12 @@ pub const LOG_TOOL: &str = "log_read";
 /// The path the log tool calls (`events.proto`): its request and reply are hydramq-events' wire, carried opaquely.
 pub const LOG_PATH: &str = "/anemnez.extension.v1.Events/Call";
 
+/// The tool a face lists when its product runs routes (`routes_served`): the routes and where each stands.
+pub const ROUTES_TOOL: &str = "routes";
+
+/// The path the routes tool calls (`events.proto`).
+pub const ROUTES_PATH: &str = "/anemnez.extension.v1.Routes/Routes";
+
 /// What a tool is to its host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -35,6 +41,9 @@ pub enum ToolKind {
     /// encodes hydramq-events' wire read for it, so the arguments name no proto (O's ask, D's ruling on
     /// ergon:O/o-history-face: history is read by cursor, never by an rpc beside Events).
     Log,
+    /// The product's routes and where each stands, through `Routes` (ROUTER-WIRE §6): one unary call, `route` naming
+    /// one or none for all.
+    Routes,
 }
 
 /// One MCP tool, unqualified: the host names it `<namespace>__<name>`.
@@ -181,8 +190,10 @@ pub fn flatten_served(
     methods: &[Method],
     registry: &crate::describe::Registry,
 ) -> Result<Vec<Tool>, Vec<FlattenRefusal>> {
-    let events = served.iter().find(|s| !s.options.shared).is_some_and(|own| own.options.events_kept > 0);
-    flatten_named(methods, events, registry, |path| tool_name(path, served))
+    let own = served.iter().find(|s| !s.options.shared);
+    let events = own.is_some_and(|own| own.options.events_kept > 0);
+    let routes = own.is_some_and(|own| own.options.routes_served);
+    flatten_named(methods, (events, routes), registry, |path| tool_name(path, served))
 }
 
 /// Every agent method as a tool, then the events tool when the service keeps events
@@ -199,12 +210,12 @@ pub fn flatten_with(
     methods: &[Method],
     registry: &crate::describe::Registry,
 ) -> Result<Vec<Tool>, Vec<FlattenRefusal>> {
-    flatten_named(methods, service.events_kept > 0, registry, op_name)
+    flatten_named(methods, (service.events_kept > 0, service.routes_served), registry, op_name)
 }
 
 fn flatten_named(
     methods: &[Method],
-    keeps_events: bool,
+    (keeps_events, runs_routes): (bool, bool),
     registry: &crate::describe::Registry,
     named: impl Fn(&str) -> String,
 ) -> Result<Vec<Tool>, Vec<FlattenRefusal>> {
@@ -246,6 +257,9 @@ fn flatten_named(
         tools.push(events_tool());
         tools.push(log_tool());
     }
+    if runs_routes {
+        tools.push(routes_tool());
+    }
     Ok(tools)
 }
 
@@ -285,6 +299,27 @@ fn events_tool() -> Tool {
         consent: Permission::Allow,
         long: false,
         result: ResultShape::Cursor,
+        session: None,
+        orient: false,
+        bound_secs: None,
+    }
+}
+
+fn routes_tool() -> Tool {
+    Tool {
+        name: ROUTES_TOOL.into(),
+        kind: ToolKind::Routes,
+        path: ROUTES_PATH.into(),
+        description: "The routes this product runs, each with where it stands: its producer and kinds, its layer, \
+                      whether this instance holds it, its position, lag and parked count, and why it is held out or \
+                      ended. `route` names one; empty lists them all. A name it doesn't run is refused route-unknown, \
+                      naming the routes it runs."
+            .into(),
+        input_schema: object([("route".to_owned(), json!({ "type": "string" }))]),
+        effect: Effect::Read,
+        consent: Permission::Allow,
+        long: false,
+        result: ResultShape::Bound(1),
         session: None,
         orient: false,
         bound_secs: None,

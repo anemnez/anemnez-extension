@@ -49,12 +49,18 @@ fn a_product_serves_its_own_contract_and_a_shared_one() {
 /// never silently not read.
 #[test]
 fn a_shared_service_carrying_an_own_option_is_refused_by_name() {
-    let carrying =
-        wire::ServiceOptions { guidance: "Forge.".into(), cursor_scope: 1, parts_depth: 1, events_kept: 8, ..forge() };
+    let carrying = wire::ServiceOptions {
+        guidance: "Forge.".into(),
+        cursor_scope: 1,
+        parts_depth: 1,
+        events_kept: 8,
+        routes_served: true,
+        ..forge()
+    };
     let refused =
         services_of(&services(&[("Herald", Some(&herald())), ("Discovery", Some(&carrying))])).expect_err("refused");
     let named: Vec<String> = refused.iter().map(ToString::to_string).collect();
-    for option in ["guidance", "cursor_scope", "parts_depth", "events_kept"] {
+    for option in ["guidance", "cursor_scope", "parts_depth", "events_kept", "routes_served"] {
         assert!(
             refused.contains(&DescriptorRefusal::SharedCarriesOwnOption("herald.v2.Discovery".into(), option)),
             "{option}: {named:?}"

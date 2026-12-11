@@ -142,6 +142,7 @@ pub(super) fn herald() -> wire::ServiceOptions {
         events_kept: 64,
         guidance: String::new(),
         shared: false,
+        routes_served: false,
     }
 }
 
@@ -931,6 +932,7 @@ mod registry {
             events_kept: 0,
             guidance: String::new(),
             shared: false,
+            routes_served: false,
         };
         let fds = causing(&["train.landed"]);
         let served = Registry::Declared(
