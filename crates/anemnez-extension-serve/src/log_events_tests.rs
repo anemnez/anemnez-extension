@@ -1062,3 +1062,78 @@ fn faces_say_whether_their_events_is_a_log() {
     let journaled = crate::ApiFaces::new(crate::Describe::new(Vec::new()), crate::Board::new(journal), events);
     assert!(!journaled.events_is_log(), "a Journal refuses Call and Watch");
 }
+
+/// ergon:M/asked-names-its-log (I m/84324): the product's decision is asked with the log each request names, so a face
+/// of two logs admits a caller to one and refuses the other, on Events, Call and Watch alike. A request naming none on a
+/// one-log face asks of that log by name; bytes that aren't a request name none, and the read refuses them in its own
+/// answer as before. SEEN RED with each handler passing None.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_decision_is_asked_with_the_log_each_request_names() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let log_clock = ManualClock::new();
+    let open = |name: &str| -> Arc<dyn crate::log_events::Log> {
+        let log = Events::open(
+            &dir.path().join(name),
+            "irisd",
+            name,
+            hydramq_events::Settings::default(),
+            &log_clock.clock(),
+        )
+        .expect("the log opens");
+        let body = hydramq_events::body("iris.asked", &[]).expect("encodes");
+        log.publish_next("ask/x", "asked", &body, 1).expect("published");
+        Arc::new(Arc::new(log))
+    };
+    let manual = ManualClock::new();
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&asked);
+    let only_a = Authorize::new(move |a| {
+        seen.lock().unwrap().push(a.log.clone());
+        let ok = a.log.as_deref() == Some("a");
+        async move { if ok { Ok(()) } else { Err("only a".to_owned()) } }
+    });
+    let logs = vec![("a".to_owned(), open("a")), ("b".to_owned(), open("b"))];
+    let face = LogEvents::over_many(logs, crate::principal_tests::verifier(&manual, true), only_a, manual.clock())
+        .expect("two named logs");
+    let at = |log: &str| Position { log: log.to_owned(), offset: 0 };
+    let call = |log: &str| {
+        tonic::Request::new(pb::CallRequest { request: read_request(&at(log), 10, Duration::ZERO).expect("a request") })
+    };
+    let watching = |log: &str| {
+        let request = watch_request(&at(log), 10, Duration::from_secs(10)).expect("a request");
+        tonic::Request::new(pb::WatchRequest { request })
+    };
+
+    let read = read_reply(&face.call(call("a")).await.expect("a is admitted").into_inner().reply).expect("a read");
+    assert!(matches!(read, Read::Events { ref events, .. } if events.len() == 1), "{read:?}");
+    let refused = face.call(call("b")).await.expect_err("b is refused");
+    assert_eq!((refused.code(), refused.message()), (tonic::Code::PermissionDenied, "unauthorized: only a"));
+    drop(face.watch(watching("a")).await.expect("a's watch opens"));
+    let refused = face.watch(watching("b")).await.err().expect("b's watch is refused");
+    assert_eq!(refused.message(), "unauthorized: only a");
+    assert_eq!(events_after(&face, "a:").await.expect("a's events").len(), 1);
+    let refused = events_after(&face, "b:0").await.expect_err("b's events are refused");
+    assert_eq!(refused.message(), "unauthorized: only a");
+    let names = |logs: &[&str]| logs.iter().map(|l| Some((*l).to_owned())).collect::<Vec<_>>();
+    assert_eq!(*asked.lock().unwrap(), names(&["a", "b", "a", "b", "a", "b"]), "each decision named its log");
+
+    // Naming none: a latest over the producer's own on a many-log face is None; bytes that aren't a request are None,
+    // refused by the read itself; on a one-log face, its one log by name.
+    asked.lock().unwrap().clear();
+    let latest = hydramq_events::wire::latest_request("ask/").expect("a request");
+    let _ = face.call(tonic::Request::new(pb::CallRequest { request: latest })).await;
+    let _ = face.call(tonic::Request::new(pb::CallRequest { request: b"not a request".to_vec() })).await;
+    assert_eq!(*asked.lock().unwrap(), vec![None, None]);
+    asked.lock().unwrap().clear();
+    let seen = Arc::clone(&asked);
+    let one = Authorize::new(move |a| {
+        seen.lock().unwrap().push(a.log.clone());
+        async { Ok(()) }
+    });
+    let one = LogEvents::over(open("one"), crate::principal_tests::verifier(&manual, true), one, manual.clock());
+    let latest = hydramq_events::wire::latest_request("ask/").expect("a request");
+    one.call(tonic::Request::new(pb::CallRequest { request: latest })).await.expect("served");
+    assert_eq!(events_after(&one, "").await.expect("its events").len(), 1);
+    assert_eq!(*asked.lock().unwrap(), names(&["one", "one"]), "the one log, by name");
+    drop(log_clock);
+}

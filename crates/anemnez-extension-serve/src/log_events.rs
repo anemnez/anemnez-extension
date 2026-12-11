@@ -107,6 +107,14 @@ pub struct Asked {
     /// (Agora's stamp naming the lane, `mcp::Stamp`). It attributes, never authorizes: a decision reads `judged` and
     /// `admitted`.
     pub metadata: tonic::metadata::MetadataMap,
+    /// The log the request asks of (ergon:M/asked-names-its-log, I m/84324), read from the request before it is asked,
+    /// so a face serving several logs is authorized per log: `Events/Events` from its cursor's `<log>:`, `Events/Call`
+    /// and `Events/Watch` from hydramq-events' own `wire::request_log`. On a one-log face, a request that names none
+    /// asks of that log, said by name. `None` for a request that names no log on a many-log face (a latest over the
+    /// producer's own) and for bytes that aren't a request, which the read then refuses as it always has. It is what was
+    /// asked, not what is served: a log the face doesn't serve is refused after the decision, by the read, as before,
+    /// so a caller nobody admitted never learns the logs' names.
+    pub log: Option<String>,
 }
 
 /// A house principal (D m/39080, m/40623): a caller signed by the house's team, read by its code identity with no
@@ -606,6 +614,7 @@ impl LogEvents {
         path: &str,
         method: Method,
         request: &tonic::Request<M>,
+        log: Option<String>,
         deadline: Mono,
     ) -> Result<(Option<Admitted>, Admit), tonic::Status> {
         let judged = crate::accepted::judged(request);
@@ -624,6 +633,7 @@ impl LogEvents {
             admitted: admitted.clone(),
             house,
             metadata: request.metadata().clone(),
+            log,
         };
         let within = self.authorize_within.min(self.left(deadline));
         match self.clock.timeout(within, (self.authorize.0)(asked)).await {
@@ -766,6 +776,27 @@ impl LogEvents {
         }
         let offset = offset.map_or(Some(0), |at| at.checked_add(1)).ok_or_else(|| not_a_cursor(after))?;
         Ok(Position { log, offset })
+    }
+
+    /// The log an `Events/Events` cursor asks of, for [`Asked::log`]: its `<log>:` prefix, or, empty on a one-log face,
+    /// that log. Only named: [`Self::start_of`] refuses a cursor that isn't one, or a log not served, after the decision.
+    fn asks_of(&self, after: &str) -> Option<String> {
+        match (after.rsplit_once(':'), &self.log) {
+            (Some((log, _)), _) => Some(log.to_owned()),
+            (None, crate::many::Logs::One(one)) if after.is_empty() => Some(one.name().to_owned()),
+            (None, _) => None,
+        }
+    }
+
+    /// The log a wire request (Call's or Watch's) asks of, for [`Asked::log`], read by hydramq-events' own reader (rule
+    /// 2): the log it names, or, naming none on a one-log face, that log. Bytes that aren't a request name none: the
+    /// read refuses them in its own answer, as before.
+    fn named_by(&self, request: &[u8]) -> Option<String> {
+        match (hydramq_events::wire::request_log(request), &self.log) {
+            (Ok(Some(log)), _) => Some(log),
+            (Ok(None), crate::many::Logs::One(one)) => Some(one.name().to_owned()),
+            (Ok(None), crate::many::Logs::Many { .. }) | (Err(_), _) => None,
+        }
     }
 
     fn take_slot(&self) -> Option<Slot> {
@@ -934,7 +965,8 @@ impl pb::events_server::Events for LogEvents {
     ) -> Result<tonic::Response<Self::EventsStream>, tonic::Status> {
         self.declared()?;
         let deadline = self.clock.now_mono() + FACE_WITHIN;
-        self.admit(EVENTS_METHOD, Method::Call, &request, deadline).await?;
+        let log = self.asks_of(&request.get_ref().after);
+        self.admit(EVENTS_METHOD, Method::Call, &request, log, deadline).await?;
         let asked = request.into_inner();
         let mut from = self.start_of(&asked.after)?;
         // Asked for its start ("<log>:" or empty), not past a cursor: a compacted start begins at the floor.
@@ -1022,7 +1054,8 @@ impl pb::events_server::Events for LogEvents {
     ) -> Result<tonic::Response<Self::WatchStream>, tonic::Status> {
         self.declared()?;
         let deadline = self.clock.now_mono() + FACE_WITHIN;
-        let (admitted, admit) = self.admit(WATCH_METHOD, Method::Watch, &request, deadline).await?;
+        let log = self.named_by(&request.get_ref().request);
+        let (admitted, admit) = self.admit(WATCH_METHOD, Method::Watch, &request, log, deadline).await?;
         // A stream admitted without a token still ends within a token's life, so it re-opens, and is authorized
         // again, at least that often.
         let expires = admitted.map_or_else(
@@ -1122,7 +1155,8 @@ impl pb::events_server::Events for LogEvents {
     ) -> Result<tonic::Response<pb::CallReply>, tonic::Status> {
         self.declared()?;
         let deadline = self.clock.now_mono() + FACE_WITHIN;
-        self.admit(CALL_METHOD, Method::Call, &request, deadline).await?;
+        let log = self.named_by(&request.get_ref().request);
+        self.admit(CALL_METHOD, Method::Call, &request, log, deadline).await?;
         let (reply, seen) = self.read_once(request.into_inner().request, deadline).await?;
         let mut response = tonic::Response::new(pb::CallReply { reply });
         self.said().say(response.metadata_mut(), seen.end);

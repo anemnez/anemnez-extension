@@ -217,6 +217,16 @@ and an empty one on a face of several logs `read-needs-its-log`, each by name. E
 `Authorize` decides within `AUTHORIZE_WITHIN`: a refusal, or no answer, is `unauthorized` with its reason, and nothing
 of the log is served. There is no default: a product whose log is everyone's passes `Authorize::allow_all` by name.
 
+<!-- claim: the-decision-is-asked-with-the-log-each-request-names -->
+**The decision is asked with the log each request names** (I m/84324; ergon:M/asked-names-its-log). `Asked::log` is the
+log the request asks of, read before `Authorize` is asked, so a face of several logs is authorized per log (Iris serves
+`questions` to the house and `answers` to stoad alone): `Events/Events` from its cursor's `<log>:`, `Events/Call` and
+`Events/Watch` from hydramq-events' own `wire::request_log` (rule 2: one reader of the wire). On a one-log face, a
+request that names none asks of that log, by name. `None` is a request that names no log on a face of several (a latest
+over the producer's own) and bytes that aren't a request, which the read refuses in its own answer as before. It is what
+was asked, never what is served: a log the face doesn't serve is still refused after the decision, by the read
+(`cursor-not-mine`, the wire's foreign log), so a caller nobody admitted never learns the logs' names.
+
 <!-- claim: a-call-is-bounded-by-one-deadline -->
 **A call's time on the face is one deadline, from admit** (E m/20675; rule 4, nested bounds). `FACE_WITHIN` is a
 caller's minute (`CALLER_WITHIN`) less a hop, started when the call is admitted, and the product's `Authorize` and the

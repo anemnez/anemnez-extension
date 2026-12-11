@@ -218,6 +218,7 @@ spoken_for("a-product-serves-its-own-log-through-the-face (Events, a compacted s
 spoken_for("a-product-serves-its-own-log-through-the-face (Events, a many-log face)", "log_events_tests::an_empty_cursor_on_a_many_log_face_is_refused_naming_its_logs")
 spoken_for("a-product-serves-its-own-log-through-the-face (Events, a scan cut mid-read)", "log_events_tests::a_scan_the_deadline_cuts_mid_read_names_where_to_read_on")
 spoken_for("a-product-serves-its-own-log-through-the-face (Events, busy mid-scan)", "log_events_tests::a_scan_refused_busy_mid_read_names_where_to_read_on")
+spoken_for("the-decision-is-asked-with-the-log-each-request-names", "log_events_tests::the_decision_is_asked_with_the_log_each_request_names")
 spoken_for("a-call-is-bounded-by-one-deadline", "log_events_tests::a_late_authorization_leaves_the_read_only_what_remains")
 spoken_for("a-call-is-bounded-by-one-deadline (cap)", "log_events_tests::calls_past_the_cap_are_refused_at_once")
 spoken_for("busy-is-typed-by-its-teaching (call cap)", "log_events_tests::calls_past_the_cap_are_refused_at_once")
