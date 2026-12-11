@@ -31,6 +31,12 @@ service Routes {
 message RoutesRequest {
   // One route by name; empty for every route.
   string route = 1;
+  // One route's parked facts, paged (ROUTER-WIRE §6 head 2; E m/83804), read only when `route` names one: a list of
+  // every route carries counts alone. The page starts after `parked_after` (a fact's address, as a reply's
+  // `parked_next` gives; empty for the first page) and holds at most `parked_limit` facts, 0 for the product's own page,
+  // and never more than its own cap, so asking for more answers fewer with `parked_next`, never an error.
+  string parked_after = 2;
+  uint32 parked_limit = 3;
 }
 
 message RoutesReply {
@@ -38,6 +44,21 @@ message RoutesReply {
   repeated RouteState routes = 1;
   // Why there are none ("no routes"), so an empty list is never read as a blank (AX5).
   string none_why = 2;
+  // The named route's parked facts, one page, in address order; empty for a list of every route.
+  repeated ParkedFact parked = 3;
+  // The address to pass as `parked_after` for the next page; empty when this page is the last.
+  string parked_next = 4;
+}
+
+// One parked fact of a route: what it is and why it was parked, said as its route's parked log keeps it.
+message ParkedFact {
+  // The fact's address, `<producer>:<subject>#<seq>`, which `retry` and `explain` name it by.
+  string address = 1;
+  // Why it was parked, and the target's refusal code by name when one refused it (`not-found`); empty when none did.
+  string why = 2;
+  string code = 3;
+  // When it was last parked, in Unix milliseconds of the parking instance's wall clock.
+  uint64 parked_at_ms = 4;
 }
 
 // One route and where it stands, a field each, so every face renders one typed value (D m/83754).
