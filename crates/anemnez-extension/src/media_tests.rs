@@ -24,23 +24,33 @@ fn ld(field: u32, bytes: &[u8]) -> Vec<u8> {
 
 /// A raw field, with `media` written as protoc writes `[(anemnez.extension.v1.anemnez_field).media = "…"]`.
 fn field(name: &str, number: i32, ty: Type, media: Option<&str>) -> Vec<u8> {
+    let options = media.map(|media| wire::FieldOptions { media: media.into(), filled: 0 });
+    tagged_field(name, number, (ty, Label::Optional), options)
+}
+
+/// A raw field of `ty` and `label`, with `anemnez_field` written as protoc writes it when `options` is given.
+pub(crate) fn tagged_field(
+    name: &str,
+    number: i32,
+    (ty, label): (Type, Label),
+    options: Option<wire::FieldOptions>,
+) -> Vec<u8> {
     let mut bytes = FieldDescriptorProto {
         name: Some(name.into()),
         number: Some(number),
         r#type: Some(ty as i32),
-        label: Some(Label::Optional as i32),
+        label: Some(label as i32),
         ..Default::default()
     }
     .encode_to_vec();
-    if let Some(media) = media {
-        let options = wire::FieldOptions { media: media.into() }.encode_to_vec();
-        bytes.extend(ld(8, &ld(FIELD_OPTIONS_FIELD, &options)));
+    if let Some(options) = options {
+        bytes.extend(ld(8, &ld(FIELD_OPTIONS_FIELD, &options.encode_to_vec())));
     }
     bytes
 }
 
 /// A raw message of `fields`, with `nested` messages inside it.
-fn message(name: &str, fields: Vec<Vec<u8>>, nested: Vec<Vec<u8>>) -> Vec<u8> {
+pub(crate) fn message(name: &str, fields: Vec<Vec<u8>>, nested: Vec<Vec<u8>>) -> Vec<u8> {
     let mut bytes = prost_types::DescriptorProto { name: Some(name.into()), ..Default::default() }.encode_to_vec();
     for f in fields {
         bytes.extend(ld(2, &f));
@@ -51,7 +61,7 @@ fn message(name: &str, fields: Vec<Vec<u8>>, nested: Vec<Vec<u8>>) -> Vec<u8> {
     bytes
 }
 
-fn set(messages: Vec<Vec<u8>>) -> Vec<u8> {
+pub(crate) fn set(messages: Vec<Vec<u8>>) -> Vec<u8> {
     let mut file = FileDescriptorProto {
         name: Some("look.proto".into()),
         package: Some("minion.v1".into()),

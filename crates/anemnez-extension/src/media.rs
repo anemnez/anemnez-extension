@@ -67,6 +67,53 @@ pub struct MediaField {
 /// # Errors
 /// Every [`DescriptorRefusal`] found, in descriptor order.
 pub fn media_fields(file_descriptor_set: &[u8]) -> Result<Vec<MediaField>, Vec<DescriptorRefusal>> {
+    let mut found = Vec::new();
+    let mut refused = Vec::new();
+    for tagged in tagged(file_descriptor_set)? {
+        if tagged.options.media.is_empty() {
+            continue;
+        }
+        let Some(media) = Media::from_mime(&tagged.options.media) else {
+            refused.push(DescriptorRefusal::MediaUnknown(tagged.path, tagged.options.media));
+            continue;
+        };
+        if tagged.field.r#type() != Type::Bytes {
+            refused.push(DescriptorRefusal::MediaNotBytes(tagged.path));
+            continue;
+        }
+        found.push(MediaField { message: tagged.message, field: tagged.field.name().to_owned(), media });
+    }
+    if refused.is_empty() { Ok(found) } else { Err(refused) }
+}
+
+/// The tagged top-level fields of message `type_name` (`.pkg.Message`), by field name: what a bridge reads to show
+/// one reply's images as images.
+///
+/// # Errors
+/// As [`media_fields`].
+pub fn media_of(file_descriptor_set: &[u8], type_name: &str) -> Result<Vec<(String, Media)>, Vec<DescriptorRefusal>> {
+    Ok(media_fields(file_descriptor_set)?
+        .into_iter()
+        .filter(|f| f.message == type_name)
+        .map(|f| (f.field, f.media))
+        .collect())
+}
+
+/// One field that carries `anemnez_field`: its message (`.pkg.Message`), the field, its path as a refusal names it
+/// (`pkg.Message.field`), and its options read.
+pub(crate) struct Tagged {
+    pub(crate) message: String,
+    pub(crate) field: prost_types::FieldDescriptorProto,
+    pub(crate) path: String,
+    pub(crate) options: wire::FieldOptions,
+}
+
+/// Every field in the set that carries `anemnez_field`, in descriptor order: the one walk every field option is read
+/// by (`media`, `filled`; rule 2). Option bytes that don't read are refused `field-options-malformed`, by path.
+///
+/// # Errors
+/// A set that doesn't read raw ([`DescriptorRefusal::Malformed`]), or every malformed field option.
+pub(crate) fn tagged(file_descriptor_set: &[u8]) -> Result<Vec<Tagged>, Vec<DescriptorRefusal>> {
     let set = FileDescriptorSet::decode(file_descriptor_set)
         .map_err(|e| vec![DescriptorRefusal::Malformed(e.to_string())])?;
     let raw_files = repeated(file_descriptor_set, 1).map_err(|why| vec![DescriptorRefusal::Malformed(why.into())])?;
@@ -92,19 +139,6 @@ pub fn media_fields(file_descriptor_set: &[u8]) -> Result<Vec<MediaField>, Vec<D
     if refused.is_empty() { Ok(found) } else { Err(refused) }
 }
 
-/// The tagged top-level fields of message `type_name` (`.pkg.Message`), by field name: what a bridge reads to show
-/// one reply's images as images.
-///
-/// # Errors
-/// As [`media_fields`].
-pub fn media_of(file_descriptor_set: &[u8], type_name: &str) -> Result<Vec<(String, Media)>, Vec<DescriptorRefusal>> {
-    Ok(media_fields(file_descriptor_set)?
-        .into_iter()
-        .filter(|f| f.message == type_name)
-        .map(|f| (f.field, f.media))
-        .collect())
-}
-
 fn malformed(file: &str, why: &str) -> DescriptorRefusal {
     DescriptorRefusal::Malformed(format!("{file}: {why}"))
 }
@@ -113,7 +147,7 @@ fn walk(
     parent: &str,
     message: &DescriptorProto,
     raw: &[u8],
-    found: &mut Vec<MediaField>,
+    found: &mut Vec<Tagged>,
     refused: &mut Vec<DescriptorRefusal>,
 ) -> Result<(), &'static str> {
     let name = format!("{parent}.{}", message.name());
@@ -135,18 +169,7 @@ fn walk(
             refused.push(DescriptorRefusal::FieldOptionsMalformed(path));
             continue;
         };
-        if options.media.is_empty() {
-            continue;
-        }
-        let Some(media) = Media::from_mime(&options.media) else {
-            refused.push(DescriptorRefusal::MediaUnknown(path, options.media));
-            continue;
-        };
-        if field.r#type() != Type::Bytes {
-            refused.push(DescriptorRefusal::MediaNotBytes(path));
-            continue;
-        }
-        found.push(MediaField { message: name.clone(), field: field.name().to_owned(), media });
+        found.push(Tagged { message: name.clone(), field: field.clone(), path, options });
     }
     let raw_nested = repeated(raw, 3)?;
     if raw_nested.len() != message.nested_type.len() {
@@ -165,9 +188,11 @@ pub(crate) mod wire {
     pub struct FieldOptions {
         #[prost(string, tag = "1")]
         pub media: String,
+        #[prost(int32, tag = "2")]
+        pub filled: i32,
     }
 }
 
 #[cfg(test)]
 #[path = "media_tests.rs"]
-mod tests;
+pub(crate) mod tests;

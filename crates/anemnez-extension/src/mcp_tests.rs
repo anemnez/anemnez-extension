@@ -10,7 +10,7 @@ use crate::options::{
 };
 
 fn field(name: &str, kind: FieldKind) -> Field {
-    Field { name: name.into(), number: 1, kind, repeated: false, optional: false, map: false }
+    Field { name: name.into(), number: 1, kind, repeated: false, optional: false, map: false, filled: None }
 }
 
 /// A service keeping `events_kept` events.
