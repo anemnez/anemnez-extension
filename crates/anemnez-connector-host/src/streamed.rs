@@ -23,7 +23,7 @@ use http::{HeaderMap, Method, StatusCode};
 use http_body_util::BodyExt;
 use url::Url;
 
-use crate::{Asked, Client, Failed, Opened, Refused, admit};
+use crate::{Asked, Client, Failed, Opened, Refused};
 
 /// One request whose answer is read as it arrives.
 #[derive(Clone, Debug)]
@@ -140,7 +140,7 @@ impl Client {
             Ok(url) => url,
             Err(_) => return Answering::Refused(Refused::Malformed { url: request.url }),
         };
-        if let Err(refused) = admit(&self.list, &url, "https") {
+        if let Err(refused) = self.admit(&url, "https") {
             return Answering::Refused(refused);
         }
         let StreamedRequest { method, headers, body, bound, silence, credentials, .. } = request;

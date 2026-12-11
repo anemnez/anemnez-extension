@@ -70,6 +70,11 @@ pub(crate) struct SimDial {
 }
 
 impl SimDial {
+    /// The connector's dial on `net`, nothing dialled yet.
+    pub(crate) fn on(net: &SimNet) -> SimDial {
+        SimDial { host: net.host("connector", "connector"), dialled: Mutex::new(Vec::new()) }
+    }
+
     pub(crate) fn dialled(&self) -> Vec<String> {
         self.dialled.lock().map(|d| d.clone()).unwrap_or_default()
     }
@@ -199,7 +204,7 @@ pub(crate) fn world(listed: &[u16], trust: &Pki) -> World {
 pub(crate) fn world_on(listed: &[(&str, u16)], trust: &Pki) -> World {
     let net = SimNet::new();
     let clock = ManualClock::new();
-    let dial = Arc::new(SimDial { host: net.host("connector", "connector"), dialled: Mutex::new(Vec::new()) });
+    let dial = Arc::new(SimDial::on(&net));
     let list = listed.iter().map(|(host, port)| Egress::new(host, "the rows' vendor").on_port(*port)).collect();
     let as_dial: Arc<dyn Dial> = Arc::clone(&dial) as Arc<dyn Dial>;
     let client = Client::with_dial(list, roots(trust), as_dial, clock.clock()).expect("a client");
@@ -235,7 +240,7 @@ fn url(port: u16, path: &str) -> String {
 }
 
 /// The answered body, or a panic naming what the wire did instead.
-fn answered(outcome: Outcome) -> (StatusCode, Bytes) {
+pub(crate) fn answered(outcome: Outcome) -> (StatusCode, Bytes) {
     match outcome {
         Outcome::Answered { status, body, .. } => (status, body),
         other @ (Outcome::AnsweredOverCap { .. }

@@ -36,7 +36,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use url::{Host, Url};
 
-use crate::{Client, Io, Refused, admit};
+use crate::{Client, Io, Refused};
 
 /// One stream to open: `bound` covers the dial, TLS and the upgrade's answer, and nothing after.
 #[derive(Clone, Debug)]
@@ -159,7 +159,7 @@ impl Client {
             Ok(url) => url,
             Err(_) => return Opening::Refused(Refused::Malformed { url: request.url }),
         };
-        if let Err(refused) = admit(&self.list, &url, "wss") {
+        if let Err(refused) = self.admit(&url, "wss") {
             return Opening::Refused(refused);
         }
         let written = Arc::new(AtomicBool::new(false));
