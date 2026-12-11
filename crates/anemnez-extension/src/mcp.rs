@@ -28,6 +28,16 @@ pub const ROUTES_TOOL: &str = "routes";
 /// The path the routes tool calls (`events.proto`).
 pub const ROUTES_PATH: &str = "/anemnez.extension.v1.Routes/Routes";
 
+/// The tool a face lists when its product serves its configuration (`config_served`): set or unset one knob.
+pub const CONFIG_SET_TOOL: &str = "config_set";
+
+/// The path the config_set tool calls (`config.proto`).
+pub const CONFIG_SET_PATH: &str = "/anemnez.extension.v1.Config/Set";
+
+/// How long a knob's set may take, said as the tool's bound: the product's wait for its instances to show it (20 s,
+/// anemnez-service's `SET_ANSWER_WITHIN`) with room for the write, under MCP's 60 s call bound.
+pub const CONFIG_SET_BOUND_SECS: u32 = 30;
+
 /// What a tool is to its host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -44,6 +54,9 @@ pub enum ToolKind {
     /// The product's routes and where each stands, through `Routes` (ROUTER-WIRE §6): one unary call, `route` naming
     /// one or none for all.
     Routes,
+    /// Set or unset one knob, through `Config.Set` (CONFIG_STANDARD §2c): one unary call, judged by the product
+    /// against the call's proven actor.
+    ConfigSet,
 }
 
 /// One MCP tool, unqualified: the host names it `<namespace>__<name>`.
@@ -193,7 +206,8 @@ pub fn flatten_served(
     let own = served.iter().find(|s| !s.options.shared);
     let events = own.is_some_and(|own| own.options.events_kept > 0);
     let routes = own.is_some_and(|own| own.options.routes_served);
-    flatten_named(methods, (events, routes), registry, |path| tool_name(path, served))
+    let config = own.is_some_and(|own| own.options.config_served);
+    flatten_named(methods, (events, routes, config), registry, |path| tool_name(path, served))
 }
 
 /// Every agent method as a tool, then the events tool when the service keeps events
@@ -210,12 +224,13 @@ pub fn flatten_with(
     methods: &[Method],
     registry: &crate::describe::Registry,
 ) -> Result<Vec<Tool>, Vec<FlattenRefusal>> {
-    flatten_named(methods, (service.events_kept > 0, service.routes_served), registry, op_name)
+    let own = (service.events_kept > 0, service.routes_served, service.config_served);
+    flatten_named(methods, own, registry, op_name)
 }
 
 fn flatten_named(
     methods: &[Method],
-    (keeps_events, runs_routes): (bool, bool),
+    (keeps_events, runs_routes, serves_config): (bool, bool, bool),
     registry: &crate::describe::Registry,
     named: impl Fn(&str) -> String,
 ) -> Result<Vec<Tool>, Vec<FlattenRefusal>> {
@@ -259,6 +274,9 @@ fn flatten_named(
     }
     if runs_routes {
         tools.push(routes_tool());
+    }
+    if serves_config {
+        tools.push(config_set_tool());
     }
     Ok(tools)
 }
@@ -330,6 +348,38 @@ fn routes_tool() -> Tool {
         session: None,
         orient: false,
         bound_secs: None,
+    }
+}
+
+fn config_set_tool() -> Tool {
+    let string = || json!({ "type": "string" });
+    Tool {
+        name: CONFIG_SET_TOOL.into(),
+        kind: ToolKind::ConfigSet,
+        path: CONFIG_SET_PATH.into(),
+        description: "Set or unset one knob of this product: `key` (dotted), `target` swarm, host (with `node`) or \
+                      instance (with `instance`), `value` as TOML or `unset`, and `why`. Judged against you as the \
+                      caller: a refusal lists every unmet precondition with its fix, and nothing is written. Pass \
+                      the answer's `set_id` when you ask again after not-landed or unclear, so a write that did land \
+                      reads as yours."
+            .into(),
+        input_schema: object([
+            ("key".to_owned(), string()),
+            ("target".to_owned(), json!({ "type": "string", "enum": ["swarm", "host", "instance"] })),
+            ("node".to_owned(), string()),
+            ("instance".to_owned(), string()),
+            ("value".to_owned(), string()),
+            ("unset".to_owned(), json!({ "type": "boolean" })),
+            ("why".to_owned(), string()),
+            ("set_id".to_owned(), string()),
+        ]),
+        effect: Effect::Write,
+        consent: Permission::Allow,
+        long: false,
+        result: ResultShape::Bound(1),
+        session: None,
+        orient: false,
+        bound_secs: Some(CONFIG_SET_BOUND_SECS),
     }
 }
 

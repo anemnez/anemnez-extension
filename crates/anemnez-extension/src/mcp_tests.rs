@@ -1,8 +1,8 @@
 use serde_json::json;
 
 use super::{
-    EVENTS_PATH, EVENTS_TOOL, FlattenRefusal, LOG_PATH, LOG_TOOL, ROUTES_PATH, ROUTES_TOOL, Stamp, StampLease,
-    ToolKind, flatten, instructions, op_name, resolve,
+    CONFIG_SET_BOUND_SECS, CONFIG_SET_PATH, CONFIG_SET_TOOL, EVENTS_PATH, EVENTS_TOOL, FlattenRefusal, LOG_PATH,
+    LOG_TOOL, ROUTES_PATH, ROUTES_TOOL, Stamp, StampLease, ToolKind, flatten, instructions, op_name, resolve,
 };
 use crate::descriptor::{Field, FieldKind, Method};
 use crate::options::{
@@ -24,6 +24,7 @@ fn service(events_kept: u32) -> ServiceOptions {
         guidance: String::new(),
         shared: false,
         routes_served: false,
+        config_served: false,
     }
 }
 
@@ -418,4 +419,34 @@ fn a_product_running_routes_lists_the_routes_tool_and_no_other_does() {
     let alone = ServiceOptions { routes_served: true, ..service(0) };
     let names: Vec<String> = flatten(&alone, &[]).expect("flattens").into_iter().map(|t| t.name).collect();
     assert_eq!(names, [ROUTES_TOOL], "a product keeping no events still lists its routes");
+}
+
+/// CONFIG_STANDARD §2c: a product whose own service states config_served lists `config_set` last, a write of one unary
+/// call through Config.Set with ConfigSetRequest's fields as its arguments and its bound said; a product with no knobs
+/// lists no such tool, so no other product's tool list moves.
+#[test]
+fn a_product_serving_config_lists_the_config_set_tool_and_no_other_does() {
+    assert!(resolve(&flatten(&service(64), &[]).expect("flattens"), CONFIG_SET_TOOL).is_none(), "no knobs: no tool");
+    let serves = ServiceOptions { routes_served: true, config_served: true, ..service(64) };
+    let tools = flatten(&serves, &[]).expect("flattens");
+    let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, [EVENTS_TOOL, LOG_TOOL, ROUTES_TOOL, CONFIG_SET_TOOL], "after events, log and routes");
+    let set = resolve(&tools, CONFIG_SET_TOOL).expect("the config_set tool");
+    assert_eq!((set.kind, set.path.as_str()), (ToolKind::ConfigSet, CONFIG_SET_PATH));
+    assert_eq!(CONFIG_SET_PATH, "/anemnez.extension.v1.Config/Set");
+    assert_eq!(
+        (set.effect, set.consent, set.long, set.result, set.bound_secs),
+        (Effect::Write, Permission::Allow, false, ResultShape::Bound(1), Some(CONFIG_SET_BOUND_SECS))
+    );
+    let fields: Vec<&str> =
+        set.input_schema["properties"].as_object().expect("properties").keys().map(String::as_str).collect();
+    let mut want = ["key", "target", "node", "instance", "value", "unset", "why", "set_id"];
+    want.sort_unstable();
+    let mut fields = fields;
+    fields.sort_unstable();
+    assert_eq!(fields, want, "ConfigSetRequest's fields by their proto names");
+    assert_eq!(set.to_json()["_meta"]["anemnez"]["bound_secs"], json!(30));
+    let alone = ServiceOptions { config_served: true, ..service(0) };
+    let names: Vec<String> = flatten(&alone, &[]).expect("flattens").into_iter().map(|t| t.name).collect();
+    assert_eq!(names, [CONFIG_SET_TOOL], "a product keeping no events still lists its config_set");
 }

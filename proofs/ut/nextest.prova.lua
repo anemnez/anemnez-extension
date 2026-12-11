@@ -202,6 +202,8 @@ spoken_for("a-product-says-what-it-tells (served)", "describe_tests::describe_se
 spoken_for("a-registry-is-checked-as-the-descriptor-is (served)", "descriptor::tests::registry::served_entries_are_judged_apart_from_built_ones")
 spoken_for("a-same-by-is-proven-not-declared", "repeat::repeat_tests::a_same_by_method_is_proven_to_keep_its_promise")
 spoken_for("a-same-by-is-proven-not-declared (bounded)", "repeat::repeat_tests::a_call_that_never_answers_is_named_at_its_bound")
+spoken_for("the-config-set-tool-is-listed-where-config-is-served", "mcp::tests::a_product_serving_config_lists_the_config_set_tool_and_no_other_does")
+spoken_for("the-config-set-tool-is-listed-where-config-is-served (own option)", "descriptor::services_tests::a_shared_service_carrying_an_own_option_is_refused_by_name")
 spoken_for("the-routes-tool-is-listed-where-routes-run", "mcp::tests::a_product_running_routes_lists_the_routes_tool_and_no_other_does")
 spoken_for("the-routes-tool-is-listed-where-routes-run (own option)", "descriptor::services_tests::a_shared_service_carrying_an_own_option_is_refused_by_name")
 spoken_for("the-routes-tool-is-listed-where-routes-run (typed sets)", "describe_tests::a_route_states_closed_sets_are_enums_and_its_lag_is_typed")

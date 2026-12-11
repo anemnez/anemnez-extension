@@ -55,12 +55,13 @@ fn a_shared_service_carrying_an_own_option_is_refused_by_name() {
         parts_depth: 1,
         events_kept: 8,
         routes_served: true,
+        config_served: true,
         ..forge()
     };
     let refused =
         services_of(&services(&[("Herald", Some(&herald())), ("Discovery", Some(&carrying))])).expect_err("refused");
     let named: Vec<String> = refused.iter().map(ToString::to_string).collect();
-    for option in ["guidance", "cursor_scope", "parts_depth", "events_kept", "routes_served"] {
+    for option in ["guidance", "cursor_scope", "parts_depth", "events_kept", "routes_served", "config_served"] {
         assert!(
             refused.contains(&DescriptorRefusal::SharedCarriesOwnOption("herald.v2.Discovery".into(), option)),
             "{option}: {named:?}"

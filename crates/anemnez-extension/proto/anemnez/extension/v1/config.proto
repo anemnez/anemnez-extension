@@ -1,0 +1,75 @@
+// A product's configuration capability (anemnez-service CONFIG_STANDARD §2c): served only by a product whose own
+// service states `config_served`. Admitted like Describe's: it carries its Caller, and who may set a knob is judged
+// against that proven actor, never a field of the request.
+syntax = "proto3";
+
+package anemnez.extension.v1;
+
+service Config {
+  // Set or unset one knob (CONFIG_STANDARD §2): judged before any write (the key is a knob, the caller is its `who`,
+  // the target is one its scope admits, every host in scope is at its floor), then written to the product's own knob
+  // fact on what was read, never blind, and settled by value. Every unmet precondition is answered at once, as
+  // `refused` with `unmet`; nothing is written then. A product with no knobs refuses the call `config-set-unserved`.
+  rpc Set(ConfigSetRequest) returns (ConfigSetReply);
+}
+
+message ConfigSetRequest {
+  // The key, dotted as the settings file writes it (`router.held.orders`).
+  string key = 1;
+  // Where the set applies: "swarm", "host" (with `node`) or "instance" (with `instance`). Never the key's scope,
+  // which the product's key table holds.
+  string target = 2;
+  // The Fabric node id, for target "host".
+  string node = 3;
+  // The instance id, for target "instance".
+  string instance = 4;
+  // The value as a TOML value (`true`, `30`, `"paused"`); ignored when `unset`.
+  string value = 5;
+  // Unset the knob: its fact is deleted and the layer below speaks again.
+  bool unset = 6;
+  // Why, said with the set and kept on its fact, so `config explain` names it.
+  string why = 7;
+  // The ask's id, minted by the caller and kept when it asks again: a retry under the same id reads its own earlier
+  // write as landed, never as lost (rule 5). Empty: the product mints one and answers it.
+  string set_id = 8;
+}
+
+message ConfigSetReply {
+  // What came of it: "landed", "already-so" (nothing to write), "not-landed" (unanswered, and nothing landed: ask
+  // again under `set_id`), "lost" (another set got there first: `winner`), "over-quota", "unclear" (unknown even
+  // after reading back: ask again under `set_id`), or "refused" (every precondition not met, in `unmet`).
+  string outcome = 1;
+  // The ask's id, as asked or as minted: the one to ask again under.
+  string set_id = 2;
+  // The knob's value here before the set, when it had one (`from_set` says whether it did).
+  string from = 3;
+  bool from_set = 4;
+  // The value now, when set (`to_set` false for an unset).
+  string to = 5;
+  bool to_set = 6;
+  // The set that won, for "lost"; absent when another unset removed it.
+  KnobSet winner = 7;
+  // Why, in words, for "not-landed", "over-quota" and "unclear".
+  string why = 8;
+  // Every precondition not met, for "refused", in the order judged.
+  repeated Unmet unmet = 9;
+}
+
+// A knob's set, as its fact keeps it.
+message KnobSet {
+  // The value as TOML.
+  string value = 1;
+  // Who set it: the call's proven actor.
+  string who = 2;
+  string why = 3;
+  string set_id = 4;
+  // When, in Unix milliseconds.
+  uint64 at_ms = 5;
+}
+
+// One precondition a set didn't meet: its name (`not-a-knob`, `target-refused`, `not-its-who`, `below-floor`,
+// `floor-unread`, `undeclared-key`) and what meets it.
+message Unmet {
+  string name = 1;
+  string fix = 2;
+}

@@ -204,6 +204,10 @@ message ServiceOptions {
   // the `routes` tool beside `events`. The product's own, never a shared contract's. Absent reads as false: a product
   // that runs none lists no such tool, so no other tool list moves.
   bool routes_served = 8;
+  // The product serves its configuration capability (config.proto; anemnez-service CONFIG_STANDARD §2c): a flattened
+  // face lists the `config_set` tool. The product's own, never a shared contract's. Absent reads as false: a product
+  // with no knobs lists no such tool, so no other tool list moves.
+  bool config_served = 9;
 }
 
 enum CursorScope {

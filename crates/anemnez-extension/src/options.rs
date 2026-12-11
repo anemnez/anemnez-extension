@@ -134,6 +134,11 @@ pub struct ServiceOptions {
     /// [`crate::mcp::ROUTES_TOOL`]. The product's own option. False, the default, lists none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub routes_served: bool,
+    /// The product serves its configuration capability, `Config` (config.proto; anemnez-service CONFIG_STANDARD
+    /// §2c): its flattened face lists the [`crate::mcp::CONFIG_SET_TOOL`]. The product's own option. False, the
+    /// default, lists none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub config_served: bool,
 }
 
 /// The most characters a product's guidance may hold (`guidance-too-long`).

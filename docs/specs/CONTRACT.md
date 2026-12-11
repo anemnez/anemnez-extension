@@ -975,6 +975,18 @@ proto, and answers the events with their positions and the `next` to pass as `fr
 its floor, and a product whose events aren't on its log refuses `events-call-unserved`, said by name. A method that
 flattens to `log_read` is a reserved name, as one flattening to `events` is.
 
+<!-- claim: the-config-set-tool-is-listed-where-config-is-served -->
+**The `config_set` tool is listed where a product serves its configuration** (M, 2026-12-11; anemnez-service
+CONFIG_STANDARD §2c; ergon:M/config-knob-set-verbs, D m/84823). A product whose own service states `config_served`
+serves `Config` (`config.proto`), whose one call `Set` sets or unsets one knob, and its flattened face lists
+`config_set` last, a write with ConfigSetRequest's fields as its arguments by their proto names (`key`, `target`,
+`node`, `instance`, `value`, `unset`, `why`, `set_id`) and its bound said, 30 s, under MCP's call bound. Who may set
+is judged by the product against the call's proven actor, never a field. A refusal is answered as `refused` with every
+unmet precondition typed in `unmet` ({name, fix}), so every face reads the one list. `set_id` is the caller's, kept
+when it asks again, so a write that landed reads as its own. A product with no knobs lists no such tool, so no other
+tool list moves. `config_served` is the product's own option, and a shared contract stating it is
+`shared-carries-own-option`.
+
 <!-- claim: the-routes-tool-is-listed-where-routes-run -->
 **The `routes` tool is listed where routes run** (M, 2026-12-11; anemnez-service ROUTER-WIRE §6; D m/83752, m/83754).
 A product whose own service states `routes_served` serves `Routes` (`events.proto`), one read-only unary call, and its

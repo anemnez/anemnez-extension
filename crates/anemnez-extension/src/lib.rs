@@ -39,14 +39,18 @@ pub mod protos {
     pub const TEACHING: &str = include_str!("../proto/anemnez/extension/v1/teaching.proto");
     /// The cursor face (CONTRACT.md §2a): offered only where a product declares it.
     pub const CURSOR: &str = include_str!("../proto/anemnez/extension/v1/cursor.proto");
+    /// The configuration capability (anemnez-service CONFIG_STANDARD §2c): served only where a product states
+    /// `config_served`.
+    pub const CONFIG: &str = include_str!("../proto/anemnez/extension/v1/config.proto");
 
     /// Where each proto sits under an include root, as `import` names it.
-    pub const FILES: [(&str, &str); 5] = [
+    pub const FILES: [(&str, &str); 6] = [
         ("anemnez/extension/v1/options.proto", OPTIONS),
         ("anemnez/extension/v1/events.proto", EVENTS),
         ("anemnez/extension/v1/health.proto", HEALTH),
         ("anemnez/extension/v1/teaching.proto", TEACHING),
         ("anemnez/extension/v1/cursor.proto", CURSOR),
+        ("anemnez/extension/v1/config.proto", CONFIG),
     ];
 
     /// Write every proto under `root` (`root/anemnez/extension/v1/…`), for a build script that
