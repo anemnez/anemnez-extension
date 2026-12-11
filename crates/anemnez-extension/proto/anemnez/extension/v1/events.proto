@@ -43,7 +43,9 @@ message RoutesReply {
 // One route and where it stands, a field each, so every face renders one typed value (D m/83754).
 message RouteState {
   // Retired before any product served them (J's should route-state-closed-sets-typed, m/83806): the closed sets were
-  // strings and the lag a sentence. Never reused.
+  // strings and the lag a sentence. The numbers are never reused. The names role, layer and lag were reused under new
+  // numbers and types, which was safe only because nothing yet served RouteState: a JSON or text reader of 0.12.58
+  // would mis-decode them (J m/83920). Once a message is served, a retired name is reserved too, never reused.
   reserved 5, 8, 9, 12, 13;
   reserved "state", "lag_may_read_low";
   // `[a-z][a-z0-9-]{0,63}`, and its reviewed version from 1.
