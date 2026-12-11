@@ -1,0 +1,85 @@
+// `swift package --allow-writing-to-package-directory anemnez-protos [--target T]... [--check]`
+// (ergon:M/swift-protos-plugin; W m/83888, M m/83893).
+//
+// For each target with a grpc-swift-protobuf config (every one, or those named), it writes the anemnez-extension
+// protos the target's own protos import into `anemnez/extension/v1/` beside that config, from the anemnez-extension
+// this package resolved, wherever SwiftPM or Xcode keeps it. Commit what it writes. `--check` writes nothing and
+// fails by name on a copy that differs from the pinned one, so a bump that changes them is caught, never drifted.
+// What to write is ExtensionProtos.swift's (pure, its rows in AnemnezProtosCoreTests); this file only reads and
+// writes. Its last line says what it left (rule 13).
+import Foundation
+import PackagePlugin
+
+@main
+struct AnemnezProtos: CommandPlugin {
+    func performCommand(context: PluginContext, arguments: [String]) async throws {
+        var extractor = ArgumentExtractor(arguments)
+        let named = extractor.extractOption(named: "target")
+        let check = extractor.extractFlag(named: "check") > 0
+        guard let pinned = try pinnedProtos(context.package) else {
+            throw Refused(
+                "extension-unresolved: \(context.package.displayName) doesn't depend on anemnez-extension: add it to Package.swift's dependencies"
+            )
+        }
+        let configName = "grpc-swift-proto-generator-config.json"
+        var said: [String] = []
+        var refused: [String] = []
+        for target in context.package.targets {
+            guard let source = target as? SourceModuleTarget, named.isEmpty || named.contains(target.name) else { continue }
+            let configs = source.sourceFiles.filter { $0.url.lastPathComponent == configName }
+            for config in configs {
+                let root = config.url.deletingLastPathComponent()
+                let into = root.appending(path: extensionProtoDir)
+                let own = source.sourceFiles
+                    .filter { $0.url.pathExtension == "proto" && !$0.url.path.hasPrefix(into.path) }
+                    .compactMap { try? String(contentsOf: $0.url, encoding: .utf8) }
+                var held: [String: String] = [:]
+                for name in pinned.keys {
+                    held[name] = try? String(contentsOf: into.appending(path: name), encoding: .utf8)
+                }
+                let judged = plan(own: own, pinned: pinned, held: held)
+                if let why = refusal(judged, target: target.name, check: check) {
+                    refused.append(why)
+                    continue
+                }
+                if !check, !judged.stale.isEmpty {
+                    try FileManager.default.createDirectory(at: into, withIntermediateDirectories: true)
+                    for name in judged.stale {
+                        try Data(pinned[name, default: ""].utf8).write(to: into.appending(path: name), options: .atomic)
+                    }
+                    said.append("\(target.name): wrote \(judged.stale.joined(separator: ", "))")
+                } else if !judged.current.isEmpty {
+                    said.append("\(target.name): \(judged.current.joined(separator: ", ")) current")
+                }
+            }
+        }
+        if !refused.isEmpty { throw Refused(refused.joined(separator: "\n")) }
+        print(said.isEmpty ? "anemnez-protos: no target imports an extension proto; nothing written" : "anemnez-protos: " + said.joined(separator: "; "))
+    }
+
+    /// The pinned anemnez-extension's protos, by file name: this package's own when it is anemnez-extension, else the
+    /// dependency's, found by its manifest name through the plugin context, never by a checkout path.
+    private func pinnedProtos(_ package: Package) throws -> [String: String]? {
+        guard let found = find(package) else { return nil }
+        let dir = found.directoryURL.appending(path: "crates/anemnez-extension/proto").appending(path: extensionProtoDir)
+        var protos: [String: String] = [:]
+        for url in try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        where url.pathExtension == "proto" {
+            protos[url.lastPathComponent] = try String(contentsOf: url, encoding: .utf8)
+        }
+        return protos
+    }
+
+    private func find(_ package: Package) -> Package? {
+        if package.displayName == "AnemnezExtension" { return package }
+        for dependency in package.dependencies {
+            if let found = find(dependency.package) { return found }
+        }
+        return nil
+    }
+}
+
+struct Refused: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+}
