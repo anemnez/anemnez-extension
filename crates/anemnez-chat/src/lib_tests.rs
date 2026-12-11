@@ -75,3 +75,75 @@ fn every_chat_proto_is_written_where_its_import_names_it() {
         assert_eq!(std::fs::read_to_string(dir.path().join(path)).expect("read"), text, "{path}");
     }
 }
+
+/// The `stubs` feature's stubs are chat.v1 whole (M m/83792): its descriptor set names the Chat service and every
+/// method the proto declares, the server and client are there to serve and call, and a message round-trips. Red with a
+/// method missing from the stubs.
+#[test]
+fn the_stubs_are_chat_v1_whole() {
+    use prost::Message;
+
+    let set = prost_types::FileDescriptorSet::decode(crate::pb::FILE_DESCRIPTOR_SET).expect("protoc's set");
+    let chat = set.file.iter().find(|f| f.package() == "anemnez.chat.v1").expect("chat.v1 in its own set");
+    let service = chat.service.iter().find(|s| s.name() == "Chat").expect("the Chat service");
+    let methods: Vec<&str> = service.method.iter().map(|m| m.name()).collect();
+    let declared: Vec<&str> = super::protos::CHAT
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("rpc "))
+        .filter_map(|rest| rest.split('(').next())
+        .collect();
+    assert_eq!(methods, declared, "every rpc the proto declares");
+    let _serve = crate::pb::chat_server::ChatServer::<Never>::new;
+    let _call = crate::pb::chat_client::ChatClient::<tonic::transport::Channel>::new;
+    let me = crate::pb::MeRequest::default();
+    assert_eq!(crate::pb::MeRequest::decode(me.encode_to_vec().as_slice()).expect("decoded"), me);
+}
+
+/// A server type for the row's name only: it is never built.
+enum Never {}
+
+#[tonic::async_trait]
+impl crate::pb::chat_server::Chat for Never {
+    async fn me(
+        &self,
+        _: tonic::Request<crate::pb::MeRequest>,
+    ) -> Result<tonic::Response<crate::pb::MeReply>, tonic::Status> {
+        match *self {}
+    }
+    async fn channels(
+        &self,
+        _: tonic::Request<crate::pb::ChannelsRequest>,
+    ) -> Result<tonic::Response<crate::pb::ChannelsReply>, tonic::Status> {
+        match *self {}
+    }
+    async fn send(
+        &self,
+        _: tonic::Request<crate::pb::SendRequest>,
+    ) -> Result<tonic::Response<crate::pb::SendReply>, tonic::Status> {
+        match *self {}
+    }
+    async fn edit(
+        &self,
+        _: tonic::Request<crate::pb::EditRequest>,
+    ) -> Result<tonic::Response<crate::pb::EditReply>, tonic::Status> {
+        match *self {}
+    }
+    async fn outcome(
+        &self,
+        _: tonic::Request<crate::pb::OutcomeRequest>,
+    ) -> Result<tonic::Response<crate::pb::OutcomeReply>, tonic::Status> {
+        match *self {}
+    }
+    async fn inbox(
+        &self,
+        _: tonic::Request<crate::pb::InboxRequest>,
+    ) -> Result<tonic::Response<crate::pb::InboxReply>, tonic::Status> {
+        match *self {}
+    }
+    async fn channel_inbox(
+        &self,
+        _: tonic::Request<crate::pb::ChannelInboxRequest>,
+    ) -> Result<tonic::Response<crate::pb::InboxReply>, tonic::Status> {
+        match *self {}
+    }
+}
