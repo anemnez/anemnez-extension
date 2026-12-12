@@ -15,7 +15,8 @@ asked for it is SLACK.md §2. It lives beside anemnez-forge and anemnez-tracker,
   `protos::FILES`, written by `anemnez_extension::protos::write_files`, the one writer. Slack and Telegram serve the
   same stubs, so they ship here as the `stubs` feature (M m/83792, rule 2): `pb`, the `Chat` server trait, its client,
   the messages, and `pb::FILE_DESCRIPTOR_SET` for the serving product's Describe. It's off by default, so a reader of
-  the protos alone takes no tonic.
+  the protos alone takes no tonic. With `stubs` on, the consumer's build runs protoc, as anemnez-extension's own does
+  (J's [protoc-on-the-reader], m/83923): a serving product's build already has it.
 
 <!-- claim: chats-stubs-are-chat-v1-whole -->
 **The stubs are chat.v1 whole.** The `stubs` feature's descriptor set names the Chat service with every method the

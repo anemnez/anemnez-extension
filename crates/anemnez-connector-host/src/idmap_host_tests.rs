@@ -317,3 +317,40 @@ fn base32_is_rfc4648_lowercase_unpadded() {
     assert_eq!(base32([0; 16]), "a".repeat(26));
     assert_eq!(base32([0xff; 16]), format!("{}4", "7".repeat(25)));
 }
+
+/// An id another host minted resolves through a stale fold: the chain is read to its tail, a short page at a time,
+/// before anything is said. Red with resolve answering from the fold alone.
+#[tokio::test(flavor = "current_thread")]
+async fn another_hosts_id_resolves_through_a_stale_fold() {
+    let (chain, clock) = (Chain::new(), ManualClock::new());
+    let (a, b) = (host(&chain, &clock, 1, 1), host(&chain, &clock, 1, 2));
+    for key in ["10001", "10002", "10003"] {
+        a.mint("site", key, "b1", BOUND).await;
+    }
+    let theirs = a.id_of("site", "10003").expect("a minted it");
+    *chain.page.lock().expect("the chain") = Some(1);
+    assert_eq!(b.resolve(&theirs, BOUND).await, Resolved::Key { host: "site".into(), key: "10003".into() });
+    assert_eq!(b.tail().0, 3, "read to the chain's tail");
+}
+
+/// An id no host minted is Unknown, said only once the chain is read whole; a read that never reaches the tail is
+/// NotYet at the bound, never Unknown (rule 5). Red with Unknown said from a stale fold.
+#[tokio::test(flavor = "current_thread")]
+async fn an_unminted_id_is_unknown_only_once_the_chain_is_read_whole() {
+    let (chain, clock) = (Chain::new(), ManualClock::new());
+    let (a, b) = (host(&chain, &clock, 1, 1), host(&chain, &clock, 1, 2));
+    a.mint("site", "10001", "b1", BOUND).await;
+    assert_eq!(b.resolve("tracker:nevermintedhere", BOUND).await, Resolved::Unknown);
+    assert_eq!(b.tail().0, 1, "unknown was said with the chain read to its tail");
+
+    let c = host(&chain, &clock, 1, 3);
+    *chain.page.lock().expect("the chain") = Some(0);
+    let stuck = tokio::spawn(async move { c.resolve("tracker:nevermintedhere", Duration::from_secs(5)).await });
+    for _ in 0..20 {
+        clock.settle().await;
+        clock.advance(Duration::from_secs(1)).await;
+    }
+    clock.settle().await;
+    let answer = stuck.await.expect("the task");
+    assert!(matches!(&answer, Resolved::NotYet { why } if why.contains("bound")), "{answer:?}");
+}

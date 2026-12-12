@@ -744,6 +744,12 @@ records on the registry's replicated chain, the same log as the audit records (Â
   record. The id stays, so Ergon's `tracker:<id>` never changes.
 - **Reads.** `id_of(host, key)` and `key_of(id)` are served only by the owning extension on its host. The map never
   appears in a fact, a post or an event body.
+<!-- claim: an-id-is-unknown-only-once-the-chain-is-read -->
+- **Resolving an id a caller hands back** is `IdMaps::resolve(id, bound) -> Resolved`: `Key { host, key }` from the
+  fold, else after reading the chain to its tail, since another host may have minted it since this fold last read.
+  `Unknown` is said only once that read is whole, so an id this server never minted is refused by value. A read that
+  doesn't reach the tail within the bound, or a broken chain, is `NotYet` with why, never `Unknown` (rule 5). Rows:
+  another host's id resolves through a stale fold, a page at a time; an unminted id is unknown only once read whole.
 
 <!-- claim: a-mint-never-gives-a-key-two-ids -->
 <!-- claim: the-first-mapped-wins-by-value -->
