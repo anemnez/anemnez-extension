@@ -32,9 +32,10 @@ message RoutesRequest {
   // One route by name; empty for every route.
   string route = 1;
   // One route's parked facts, paged (ROUTER-WIRE §6 head 2; E m/83804), read only when `route` names one: a list of
-  // every route carries counts alone. The page starts after `parked_after` (a fact's address, as a reply's
-  // `parked_next` gives; empty for the first page) and holds at most `parked_limit` facts, 0 for the product's own page,
-  // and never more than its own cap, so asking for more answers fewer with `parked_next`, never an error.
+  // every route carries counts alone, and either field given with an empty `route` is refused by name
+  // (`parked-page-needs-a-route`; J's nit), never ignored. The page starts after `parked_after` (a fact's address, as a
+  // reply's `parked_next` gives; empty for the first page) and holds at most `parked_limit` facts, 0 for the product's
+  // own page, and never more than its own cap, so asking for more answers fewer with `parked_next`, never an error.
   string parked_after = 2;
   uint32 parked_limit = 3;
 }
@@ -44,10 +45,15 @@ message RoutesReply {
   repeated RouteState routes = 1;
   // Why there are none ("no routes"), so an empty list is never read as a blank (AX5).
   string none_why = 2;
-  // The named route's parked facts, one page, in address order; empty for a list of every route.
+  // The named route's parked facts, one page, in the byte order of their address strings, the parked log's own key
+  // order, so `#10` comes before `#9` (E's and J's nits); empty for a list of every route, and empty with
+  // `parked_unread_why` said when the page went unread.
   repeated ParkedFact parked = 3;
   // The address to pass as `parked_after` for the next page; empty when this page is the last.
   string parked_next = 4;
+  // Why the named route's page went unread (its parked log unread, or not read within the product's bound), so an empty
+  // `parked` is never read as none parked (E's should unread-is-not-none-parked); empty when the page was read.
+  string parked_unread_why = 5;
 }
 
 // One parked fact of a route: what it is and why it was parked, said as its route's parked log keeps it.
