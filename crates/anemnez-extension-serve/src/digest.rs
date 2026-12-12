@@ -103,6 +103,11 @@ pub fn unread() -> tonic::Status {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RequestDigest(pub [u8; 32]);
 
+/// A request message's bytes as received, beside its [`RequestDigest`]: what a verifier reads a field the caller fills
+/// from, the very bytes the token binds (ergon:M/field-filled).
+#[derive(Debug, Clone)]
+pub(crate) struct RequestMessage(pub(crate) Bytes);
+
 /// The digest of a buffered gRPC request body: exactly one uncompressed frame, whose message bytes
 /// are hashed. `None` for a compressed frame (a token-checked method takes none: the token binds the
 /// bytes the method decodes), for more or fewer than one frame, or for a short body.
@@ -195,8 +200,9 @@ where
                 Err(Unbuffered::TooLarge) => return Ok(too_large().into_http()),
                 Err(Unbuffered::Unreadable | Unbuffered::Unread) => return Ok(unread().into_http()),
             };
-            if let Some(digest) = digest_frame(&bytes) {
-                parts.extensions.insert(digest);
+            if let Some(message) = one_frame(&bytes) {
+                parts.extensions.insert(RequestDigest(Sha256::digest(message).into()));
+                parts.extensions.insert(RequestMessage(bytes.slice_ref(message)));
             }
             inner.call(http::Request::from_parts(parts, replay(bytes))).await
         })

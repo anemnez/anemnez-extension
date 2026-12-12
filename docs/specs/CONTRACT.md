@@ -446,12 +446,26 @@ face's user's to supply. `[(anemnez.extension.v1.anemnez_field).filled = FILLED_
 identity (`member`), which a face fills from who is calling. `FILLED_FACE` marks a value the face computes whole from
 its own state (`now_ms`, a lease, a session). A user's knob on such a value is a separate, named field. Every face hides
 a declared field, and AX4's parity check skips it, reading the descriptor and never a list. Hiding is presentation,
-not the check: a CALLER value that isn't the caller's own is refused by the server (-serve's admission, the next head),
-never believed. The set is closed. A number this build doesn't know is `filled-unknown`, `filled` on a repeated or
-message field is `filled-not-scalar`, and CALLER on a field that isn't a string is `filled-caller-not-string`. Each
-refuses the descriptor at connect. `filled::filled_fields(set)` is the one reader, over the same walk as `media`, and
-`check_descriptor` answers each offered method's input fields with their `filled`. Readers first: the fixture's `Wait`
-declares one of each (`member` and `now_ms`) once this reader is published, with the admission head.
+not the check: a CALLER value that isn't the caller's own is refused by the server, never believed. `filled` counts
+only on a method's top-level input fields. The set is closed. A number this build doesn't know is `filled-unknown`,
+`filled` on a repeated or message field is `filled-not-scalar`, CALLER on a field that isn't a string is
+`filled-caller-not-string`, and `filled` on a field of a message no method takes as its input is `filled-not-input` (J
+m/83933), so a nested or reply field is never ignored in silence. Each refuses the descriptor at connect.
+`filled::filled_fields(set)` is the one reader, over the same walk as `media`, and `check_descriptor` answers each
+offered method's input fields with their `filled`. The fixture's `Wait` declares one of each (`member` and `now_ms`).
+
+<!-- claim: a-caller-field-is-the-callers-own -->
+**A caller field is the caller's own** (D m/83881 caller-never-trusted). A verifier handed its product's methods
+(`Verifier::caller_fields`, which the SDK hands in) checks each CALLER field a call carries once its token is admitted,
+in `verify_grpc`, which every face's call meets: a value that isn't the token's own caller is refused
+`caller-field-not-yours`, permission denied, the field's name following and never its value. The bytes judged are the
+ones the token binds, as received (`DigestLayer`), and every occurrence is judged, not only the one a decoder keeps. A
+field absent or empty is admitted: the face fills it, or the product reads the caller from the call. Whose a value is
+defaults to `principal::own_caller`: the token's delegation (the Role acting) when it has one, else its subject, byte
+for byte. A product whose names aren't the token's (a lane name for an agent's address) says its own rule with
+`Verifier::caller_owns`. A call the rollout admits with no token has no caller to compare, and isn't checked. Readers
+first for a new `Filled` value (E m/83934): the reader is released and in service on every host, and on the build it
+would roll back to, before any product declares it, since this reader refuses a value it doesn't know at connect.
 
 ## 1a. The event registry: what a product tells (DESIGN, M, 2026-11-28; nomos ROUTING.md §3, step 2)
 

@@ -89,6 +89,55 @@ pub fn filled_fields(file_descriptor_set: &[u8]) -> Result<Vec<FilledField>, Vec
     if refused.is_empty() { Ok(found) } else { Err(refused) }
 }
 
+/// A method input's `CALLER` fields, by number and name: what a verifier checks a request's values against.
+#[must_use]
+pub fn caller_fields(input: &[crate::descriptor::Field]) -> Vec<(u32, String)> {
+    input
+        .iter()
+        .filter(|f| f.filled == Some(Filled::Caller))
+        .filter_map(|f| u32::try_from(f.number).ok().map(|n| (n, f.name.clone())))
+        .collect()
+}
+
+/// Whether every value `message` (one request message's bytes, as received) carries in a `CALLER` field of `fields`
+/// is the caller's own, by `owns`: the must caller-never-trusted (D m/83881), checked where the caller is known and
+/// never only hidden by a face. A field absent or empty is admitted: the face fills it, or the product reads the caller
+/// from the call. Each occurrence is checked, not only the last a decoder keeps. Pure, so the rule has its rows.
+///
+/// # Errors
+/// The name of the first field whose value isn't the caller's own; `message` itself when its bytes don't read as a
+/// message, a value that isn't UTF-8 included (fail closed).
+pub fn caller_fields_admit(
+    message: &[u8],
+    fields: &[(u32, String)],
+    owns: impl Fn(&str) -> bool,
+) -> Result<(), String> {
+    use prost::encoding::{DecodeContext, WireType, decode_key, decode_varint, skip_field};
+    if fields.is_empty() {
+        return Ok(());
+    }
+    let unread = || "message".to_owned();
+    let mut buf = message;
+    while !buf.is_empty() {
+        let (number, wire) = decode_key(&mut buf).map_err(|_| unread())?;
+        let Some((_, name)) = fields.iter().find(|(n, _)| *n == number) else {
+            skip_field(wire, number, &mut buf, DecodeContext::default()).map_err(|_| unread())?;
+            continue;
+        };
+        if wire != WireType::LengthDelimited {
+            return Err(name.clone());
+        }
+        let len = usize::try_from(decode_varint(&mut buf).map_err(|_| unread())?).map_err(|_| unread())?;
+        let (value, rest) = buf.split_at_checked(len).ok_or_else(unread)?;
+        buf = rest;
+        let value = std::str::from_utf8(value).map_err(|_| unread())?;
+        if !value.is_empty() && !owns(value) {
+            return Err(name.clone());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "filled_tests.rs"]
 mod tests;
