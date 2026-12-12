@@ -102,6 +102,10 @@ message RunRequest {}
 message RunReply {}
 message WaitRequest {
   uint64 timeout_ms = 1;
+  // Filled by the face, never its user (CONTRACT.md a-field-may-say-who-fills-it): the caller's own name, and the
+  // face's own clock.
+  string member = 2 [(anemnez.extension.v1.anemnez_field).filled = FILLED_CALLER];
+  uint64 now_ms = 3 [(anemnez.extension.v1.anemnez_field).filled = FILLED_FACE];
 }
 message WaitReply {
   uint64 waited_ms = 1;

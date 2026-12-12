@@ -150,6 +150,21 @@ pub struct Verifier {
     unanswered: Arc<Mutex<std::collections::BTreeMap<Lookup, Unanswered>>>,
     /// The key-record cache and each flight's waiters.
     cache: Arc<Mutex<Cached>>,
+    /// Each method's fields its caller fills (`anemnez_field.filled = CALLER`), by path: [`Verifier::caller_fields`].
+    callers: Arc<HashMap<String, Vec<(u32, String)>>>,
+    /// Whether a value is the token's own caller: [`Verifier::caller_owns`], else [`own_caller`].
+    owns: Owns,
+}
+
+/// A product's rule for whether a `CALLER` field's value names the token's caller.
+type Owns = Arc<dyn Fn(&Claims, &str) -> bool + Send + Sync>;
+
+/// The default rule for a `CALLER` field: its value is the token's delegation (the Role acting) when it has one, else
+/// its subject, byte for byte.
+#[must_use]
+pub fn own_caller(claims: &Claims, value: &str) -> bool {
+    let caller = if claims.delegation.is_empty() { &claims.subject } else { &claims.delegation };
+    caller == value
 }
 
 /// The cache's machine and, for each flight in the air, what its waiters read the answer from.
@@ -210,7 +225,32 @@ impl Verifier {
             writes: Arc::new(tokio::sync::Semaphore::new(NONCE_WRITES_AT_MOST)),
             unanswered: Arc::default(),
             cache: Arc::default(),
+            callers: Arc::default(),
+            owns: Arc::new(own_caller),
         }
+    }
+
+    /// Check the fields `methods` say their caller fills (`anemnez_field.filled = CALLER`, CONTRACT.md
+    /// `#a-field-may-say-who-fills-it`): [`Self::verify_grpc`] then refuses `caller-field-not-yours` a call whose value
+    /// in one isn't its token's own caller, whichever face sent it (D m/83881 caller-never-trusted). The SDK hands its
+    /// product's methods in, so no product wires it.
+    #[must_use]
+    pub fn caller_fields(mut self, methods: &[anemnez_extension::descriptor::Method]) -> Verifier {
+        let callers = methods
+            .iter()
+            .map(|m| (m.path.clone(), anemnez_extension::filled::caller_fields(&m.input)))
+            .filter(|(_, fields)| !fields.is_empty())
+            .collect();
+        self.callers = Arc::new(callers);
+        self
+    }
+
+    /// The product's own rule for whether a `CALLER` field's value is the token's caller, for a product whose names
+    /// aren't the token's (a lane name for an agent's address): in place of [`own_caller`].
+    #[must_use]
+    pub fn caller_owns(mut self, owns: impl Fn(&Claims, &str) -> bool + Send + Sync + 'static) -> Verifier {
+        self.owns = Arc::new(owns);
+        self
     }
 
     /// The clock the verifier reads.
@@ -400,7 +440,16 @@ impl Verifier {
         let RequestDigest(body) = *request.extensions().get::<RequestDigest>().ok_or_else(|| {
             Refusal::Malformed("no request digest: serve the method through DigestLayer, uncompressed".into())
         })?;
-        self.verify(token, method, &body).await
+        let admitted = self.verify(token, method, &body).await?;
+        if let Some(fields) = self.callers.get(method) {
+            let message = request.extensions().get::<crate::digest::RequestMessage>().ok_or_else(|| {
+                Refusal::Malformed("no request message: serve the method through DigestLayer, uncompressed".into())
+            })?;
+            let owns = |value: &str| (self.owns)(&admitted.claims, value);
+            anemnez_extension::filled::caller_fields_admit(&message.0, fields, owns)
+                .map_err(Refusal::CallerFieldNotYours)?;
+        }
+        Ok(admitted)
     }
 }
 

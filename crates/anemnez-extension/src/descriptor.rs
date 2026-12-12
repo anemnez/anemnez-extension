@@ -217,6 +217,10 @@ pub enum DescriptorRefusal {
     FilledNotScalar(String),
     /// A field that isn't a string says the caller fills it (the field named): a caller's identity is a name.
     FilledCallerNotString(String),
+    /// A field of a message no method takes as its input says who fills it (the field named): `filled` counts only on
+    /// a method's top-level input fields, so one nested or on a reply would be ignored in silence (J's nit
+    /// nested-inputs, m/83933).
+    FilledNotInput(String),
     /// The service's guidance is longer than [`crate::options::GUIDANCE_MAX_CHARS`] (the service named, and its
     /// length in characters).
     GuidanceTooLong(String, usize),
@@ -302,6 +306,7 @@ impl DescriptorRefusal {
             Self::FilledUnknown(..) => "filled-unknown",
             Self::FilledNotScalar(_) => "filled-not-scalar",
             Self::FilledCallerNotString(_) => "filled-caller-not-string",
+            Self::FilledNotInput(_) => "filled-not-input",
             Self::GuidanceTooLong(..) => "guidance-too-long",
             Self::GuidanceSummaryTooLong(..) => "guidance-summary-too-long",
             Self::OrientTwice(..) => "orient-twice",
@@ -458,6 +463,7 @@ impl std::fmt::Display for DescriptorRefusal {
             | Self::MediaNotBytes(p)
             | Self::FilledNotScalar(p)
             | Self::FilledCallerNotString(p)
+            | Self::FilledNotInput(p)
             | Self::OrientNotARead(p)
             | Self::OrientTakesInput(p)
             | Self::OrientNotForAgents(p)
@@ -517,6 +523,23 @@ fn paths_where(
     Ok(paths)
 }
 
+/// Each `filled` field on a message no method takes as its input, refused by name: `filled` counts only on a method's
+/// top-level input fields (J's nit nested-inputs, m/83933).
+fn filled_not_input(set: &FileDescriptorSet, filled: &[crate::filled::FilledField]) -> Vec<DescriptorRefusal> {
+    let inputs: std::collections::HashSet<&str> = set
+        .file
+        .iter()
+        .flat_map(|file| &file.service)
+        .flat_map(|service| &service.method)
+        .map(|method| method.input_type())
+        .collect();
+    filled
+        .iter()
+        .filter(|f| !inputs.contains(f.message.as_str()))
+        .map(|f| DescriptorRefusal::FilledNotInput(format!("{}.{}", f.message, f.field)))
+        .collect()
+}
+
 /// Check an encoded `FileDescriptorSet`: every offered method, with every refusal.
 ///
 /// # Errors
@@ -547,6 +570,7 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
             Vec::new()
         }
     };
+    refused.extend(filled_not_input(&set, &filled));
     for (file, raw_file) in set.file.iter().zip(raw_files) {
         for (service, raw_service) in file_services(file, raw_file).map_err(|r| vec![r])? {
             let raw_methods =
