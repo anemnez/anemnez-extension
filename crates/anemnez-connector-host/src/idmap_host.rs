@@ -72,6 +72,18 @@ pub enum Minted {
     NotYet { why: String },
 }
 
+/// What an id resolves to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Resolved {
+    /// The vendor host and key the chain mapped it to.
+    Key { host: String, key: String },
+    /// The chain, read to its tail, maps no key to it: an id this server never minted.
+    Unknown,
+    /// Not read to the tail within the bound, or the chain is broken; said by name. Never read as unknown.
+    NotYet { why: String },
+}
+
 /// How the host mints.
 #[derive(Clone)]
 pub struct MintPolicy {
@@ -139,6 +151,38 @@ impl IdMaps {
     #[must_use]
     pub fn id_of(&self, host: &str, key: &str) -> Option<String> {
         self.state().map.id_of(host, key).map(str::to_owned)
+    }
+
+    /// What `id` names, within `bound`: from the fold, else read from the chain to its tail first, so an id another
+    /// host minted since this fold last read is found, and [`Resolved::Unknown`] is said only once the read is whole
+    /// (rule 5: absent by value, never by a stale fold).
+    pub async fn resolve(&self, id: &str, bound: Duration) -> Resolved {
+        let deadline = self.inner.clock.now_mono() + bound;
+        let mut misses = 0u32;
+        loop {
+            if let Some((host, key)) = self.state().map.key_of(id) {
+                return Resolved::Key { host: host.to_owned(), key: key.to_owned() };
+            }
+            let Some(left) = self.left(deadline) else {
+                return Resolved::NotYet { why: "the bound passed reading the chain".to_owned() };
+            };
+            match self.read(left).await {
+                Ok(Some(true)) => {
+                    let state = self.state();
+                    return state.map.key_of(id).map_or(Resolved::Unknown, |(host, key)| Resolved::Key {
+                        host: host.to_owned(),
+                        key: key.to_owned(),
+                    });
+                }
+                Ok(Some(false)) => continue,
+                Ok(None) => {}
+                Err(why) => return Resolved::NotYet { why: format!("the chain is broken: {why}") },
+            }
+            let jitter = self.state().draws.next();
+            let wait = self.inner.policy.backoff.next_delay(misses, jitter).min(left);
+            misses = misses.saturating_add(1);
+            self.inner.clock.sleep(wait).await;
+        }
     }
 
     /// The seq the fold is current to, and how many duplicates it has folded away.
