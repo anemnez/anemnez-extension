@@ -766,6 +766,17 @@ bound, then answers `NotYet` (M's should [the-second-caller-has-its-own-bound], 
 stale fold race a mint for one key, and both answer the first `Mapped`'s id; a walk interleaves two mints'
 appends, reads and refusals, and holds that every answered id is the chain's first for the key.
 
+**The chain a product runs it on** (`anemnez_connector_host::idmap_log::LogMapChain`; M m/85708, rule 12): the one
+`MapChain`, on the product's own embedded hydramq-log at `<data>/idmap`, owned as the calls log's is (`owned`), so
+no product writes its own (rule 2). One stream; a record at position `p` is seq `p + 1`, and the tail is the stream's
+next position. An append is conditional on the tail through hydramq-log's expected position (`Moved` with the tail
+now), and carries its fence in the entry: one older than the tail's, the newest since fences only rise along the
+chain, is `Fenced`. The condition holds only within the one owner: hydramq-log admits one writer per partition and
+the owner's thread runs each ask whole, so across instances the Holder's fence is what deposes the older holder.
+Each ask is bounded by its caller's bound, past it `Unclear`; the log keeps no retention, since a dropped `Mapped`
+would give its key a second id. Rows: an append lands only at its tail and under the newest fence, every record reads
+back by seq after a restart, and `IdMaps` mints one id per key over it across two holders.
+
 ### 6c. Reach (adopted: `hydramq_message::Reach`, MESSAGE.md §7)
 
 `reach_of(host, owner_or_project, swarm_orgs) -> Reach` is pure and denies by default.
