@@ -248,6 +248,10 @@ pub mod refusal {
     /// `Cursor/Next` or `Cursor/Commit` from a caller that is neither the recipient named nor a product on the face's
     /// `callers = PRODUCT` list (CONTRACT.md §2a): another's marks are never read or moved.
     pub const CURSOR_NOT_YOURS: &str = "cursor-not-yours";
+    /// A request carrying a value in a field its descriptor says the caller fills (`anemnez_field.filled = CALLER`)
+    /// that isn't the caller's own, as its verified principal says (D m/83881 caller-never-trusted): refused on every
+    /// face, the field's name following, never its value.
+    pub const CALLER_FIELD_NOT_YOURS: &str = "caller-field-not-yours";
     /// `Cursor/Commit` through a position past the log's end (CONTRACT.md §2a): no client was handed it, and committing
     /// it would skip the items between for good. The end follows the name.
     pub const COMMIT_PAST_END: &str = "commit-past-end";
