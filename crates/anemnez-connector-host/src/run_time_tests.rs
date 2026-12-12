@@ -8,11 +8,10 @@ use anemnez_clock::ManualClock;
 use http::{HeaderMap, Method, StatusCode};
 
 use crate::tests::{
-    NAME, SimDial, World, answered, granted, granted_world, ok, pki, read_head, redirect, roots, serve,
+    NAME, V4, V6, answered, configured_world, granted, granted_world, ok, pki, redirect, roots, serve, serve_plain,
 };
 use crate::{
-    BuildError, Class, Client, Dial, EGRESS_CLASS_UNDECLARED, Egress, EgressClass, Hosts, Outcome, Refused, Request,
-    RunTime,
+    BuildError, Class, Client, Dial, EGRESS_CLASS_UNDECLARED, Egress, EgressClass, Outcome, Refused, Request, RunTime,
 };
 
 /// The loopback host, as a loopback entry names it.
@@ -109,47 +108,6 @@ fn a_client_of_classes_alone_builds_and_one_of_nothing_is_empty() {
     assert!(matches!(build(vec![bounded]), Err(BuildError::Malformed { .. })), "a person-granted class takes no bound");
 }
 
-/// A world whose client lists `NAME` on 443 and declares the operator-configured class bound within atlassian.net
-/// (artichoke's and Jira's shape), and its one writer.
-fn configured_world(pki: &crate::tests::Pki) -> (World, Hosts) {
-    let net = anemnez_sim::net::SimNet::new();
-    let clock = ManualClock::new();
-    let dial = Arc::new(SimDial::on(&net));
-    let as_dial: Arc<dyn Dial> = Arc::clone(&dial) as Arc<dyn Dial>;
-    let classes = vec![EgressClass::new(Class::OperatorConfigured, "the site's API").within("atlassian.net")];
-    let list = vec![Egress::new(NAME, "the rows' vendor")];
-    let (client, hosts) = Client::with_dial_classes(list, classes, roots(pki), as_dial, clock.clock()).expect("client");
-    (World { net, clock, dial, client }, hosts)
-}
-
-/// A plain HTTP server at the loopback host's `port` on `net` (a SimNet name, never the host's own), answering every
-/// request `ok(body)`: the instance's own cache.
-fn serve_plain(net: &anemnez_sim::net::SimNet, port: u16, body: &'static str) -> Arc<std::sync::atomic::AtomicUsize> {
-    let server = net.host(&format!("{LO}-{port}"), "self");
-    let mut listener = server.listen(&format!("{LO}:{port}")).expect("a listener");
-    let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let count = Arc::clone(&accepted);
-    tokio::spawn(async move {
-        let _server = server;
-        while let Ok(mut stream) = listener.accept().await {
-            count.fetch_add(1, Ordering::SeqCst);
-            tokio::spawn(async move {
-                // A TLS hello (its first byte 0x16) is no plain request: closed at once, so a client wrongly speaking
-                // TLS here fails by name instead of waiting on a bound the row's clock never passes.
-                let mut first = [0_u8; 1];
-                if !matches!(tokio::io::AsyncReadExt::read(&mut stream, &mut first).await, Ok(1)) || first[0] == 0x16 {
-                    return;
-                }
-                if read_head(&mut stream).await.is_some() {
-                    let _ = tokio::io::AsyncWriteExt::write_all(&mut stream, ok(body).as_bytes()).await;
-                    let _ = tokio::io::AsyncWriteExt::shutdown(&mut stream).await;
-                }
-            });
-        }
-    });
-    accepted
-}
-
 /// An operator's loopback entry is reached over plain http on its port, and only there: refused before it is set, on
 /// another port, and over https (a loopback entry is plain or nothing). Health says the class, its bound and the
 /// loopback port, never a site, and a reload adding a host shows as its count. SEEN RED with a request's http admitted
@@ -158,10 +116,11 @@ fn serve_plain(net: &anemnez_sim::net::SimNet, port: u16, body: &'static str) ->
 async fn an_operators_loopback_entry_is_plain_http_on_its_port_and_said_on_health() {
     let pki = pki(&[NAME]);
     let (w, hosts) = configured_world(&pki);
-    let accepted = serve_plain(&w.net, 8080, "cached");
+    let accepted = serve_plain(&w.net, V4, 8080, "cached");
     let url = &format!("http://{LO}:8080/v1");
     let before = w.client.send(get(url)).await;
-    assert!(matches!(before, Outcome::Refused(Refused::NotHttps { .. })), "{before:?}");
+    let Outcome::Refused(refused @ Refused::NotHttps { .. }) = before else { panic!("{before:?}") };
+    assert!(refused.fix().contains("loopback = true on"), "the fix names the entry: {}", refused.fix());
     assert_eq!(hosts.said(), ["operator-configured within atlassian.net: 0 hosts"]);
 
     hosts.set(vec![RunTime::loopback(8080, "the instance's own cache")]).expect("configured");
@@ -172,7 +131,7 @@ async fn an_operators_loopback_entry_is_plain_http_on_its_port_and_said_on_healt
     let tls = w.client.send(get(&format!("https://{LO}:8080/"))).await;
     assert!(matches!(tls, Outcome::Refused(Refused::NotListed { .. })), "a loopback entry is plain: {tls:?}");
     assert_eq!(accepted.load(Ordering::SeqCst), 1);
-    assert_eq!(w.dial.dialled(), vec![format!("{LO}:8080")]);
+    assert_eq!(w.dial.dialled(), vec![format!("{V4}:8080")], "by address, never the resolver's word");
 
     let site = RunTime::new(Class::OperatorConfigured, Egress::new("acme.atlassian.net", "the site"));
     hosts.set(vec![site, RunTime::loopback(8080, "the instance's own cache")]).expect("reloaded");
@@ -191,7 +150,7 @@ async fn a_redirect_never_reaches_a_loopback_entry() {
     let pki = pki(&[NAME]);
     let (w, hosts) = configured_world(&pki);
     hosts.set(vec![RunTime::loopback(8080, "the instance's own cache")]).expect("configured");
-    let accepted = serve_plain(&w.net, 8080, "cached");
+    let accepted = serve_plain(&w.net, V4, 8080, "cached");
     let _vendor = serve(&w.net, 443, &pki, |_| redirect(&format!("http://{LO}:8080/v1")));
     let refused = w.client.send(get(&format!("https://{NAME}/"))).await;
     assert!(matches!(refused, Outcome::Refused(Refused::RedirectOffList { .. })), "{refused:?}");
@@ -222,4 +181,18 @@ fn loopback_is_an_operators_entry_to_its_own_host_alone() {
     assert!(refused[1].contains(&format!("names {LO}")), "{}", refused[1]);
     assert!(refused[2].contains("port is 0"), "{}", refused[2]);
     assert!(client.run_time().is_empty(), "the refused set changed nothing");
+}
+
+/// A loopback entry is dialled at 127.0.0.1 and then ::1, never by name: an instance listening on ::1 alone is reached
+/// once the first refuses. SEEN RED with `localhost` handed to the dial.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_loopback_entry_is_dialled_by_its_addresses_in_turn() {
+    let pki = pki(&[NAME]);
+    let (w, hosts) = configured_world(&pki);
+    hosts.set(vec![RunTime::loopback(8080, "the instance's own cache")]).expect("configured");
+    let accepted = serve_plain(&w.net, V6, 8080, "cached");
+    let (status, body) = answered(w.client.send(get(&format!("http://{LO}:8080/v1"))).await);
+    assert_eq!((status, &body[..]), (StatusCode::OK, &b"cached"[..]));
+    assert_eq!(accepted.load(Ordering::SeqCst), 1);
+    assert_eq!(w.dial.dialled(), vec![format!("{V4}:8080"), format!("{V6}:8080")]);
 }

@@ -514,11 +514,12 @@ product's own config. An operator's loopback entry (D m/83287; ergon:M/egress-op
 `RunTime::loopback(port, why)`: an operator-configured entry for `localhost` on its port, set only by an operator's
 config that says `loopback = true` (a person-granted loopback, or one naming any other host or port 0, is
 `egress-malformed`). No bound applies to it, as it names the instance's own host, not a site. A request or streamed
-request whose own URL is `http://localhost:<port>` is dialled over plain http to it, and only there: a redirect is
-admitted as https alone, so loopback is never reached through one (`redirect-off-list`), a stream is wss alone, and
-https to `localhost` isn't admitted by a loopback entry. `Hosts::said()` is what the product says on Health: each
-declared class with its bound and how many hosts it has now, and each loopback entry by its port, never a site's name. A
-reload that adds a host shows there as its class's count.
+request whose own URL is `http://localhost:<port>` is dialled over plain http to it, at 127.0.0.1 and then ::1 by
+address, never `localhost` handed to the resolver, so it never leaves the host whatever /etc/hosts says (E m/87043); and
+only there: a redirect is admitted as https alone, so loopback is never reached through one (`redirect-off-list`), a
+stream is wss alone, and https to `localhost` isn't admitted by a loopback entry. `Hosts::said()` is what the product
+says on Health: each declared class with its bound and how many hosts it has now, and each loopback entry by its port,
+never a site's name. A reload that adds a host shows there as its class's count.
 
 ### 5a. The stream face, and the stream machine (Socket Mode; SLACK.md §4, K's must m/69545)
 

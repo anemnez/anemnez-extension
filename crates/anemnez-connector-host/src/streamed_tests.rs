@@ -7,7 +7,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc};
 
 use super::*;
-use crate::tests::{NAME, Pki, acceptor, granted, granted_world, pki, read_head, serve, within, world};
+use crate::tests::{
+    NAME, Pki, V4, acceptor, configured_world, granted, granted_world, pki, read_head, serve, within, world,
+};
+use crate::{Io, RunTime};
 
 /// What a row's server is told to say next: a chunk, or the body's end.
 type Say = mpsc::UnboundedSender<Option<&'static str>>;
@@ -21,19 +24,29 @@ struct Vendor {
     closed: Arc<Notify>,
 }
 
-/// An SSE server at `NAME:port`: it reads one request's head, answers a chunked 200, then writes each chunk it is told
-/// to, or ends the body; and it says when the client closes its side.
+/// An SSE server at `NAME:port` over TLS.
 fn serve_sse(net: &SimNet, port: u16, pki: &Pki) -> Vendor {
-    let acceptor = acceptor(pki);
-    let server = net.host(&format!("{NAME}-{port}"), "vendor");
-    let mut listener = server.listen(&format!("{NAME}:{port}")).expect("a listener");
+    serve_sse_at(net, &format!("{NAME}:{port}"), Some(acceptor(pki)))
+}
+
+/// An SSE server at `at`, over TLS with `tls` or plain without: it reads one request's head, answers a chunked 200,
+/// then writes each chunk it is told to, or ends the body; and it says when the client closes its side.
+fn serve_sse_at(net: &SimNet, at: &str, tls: Option<tokio_rustls::TlsAcceptor>) -> Vendor {
+    let server = net.host(&format!("vendor-{at}"), "vendor");
+    let mut listener = server.listen(at).expect("a listener");
     let (say, mut told) = mpsc::unbounded_channel::<Option<&'static str>>();
     let (headed, closed) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let (head_rung, close_rung) = (Arc::clone(&headed), Arc::clone(&closed));
     tokio::spawn(async move {
         let _server = server;
         let Ok(stream) = listener.accept().await else { return };
-        let Ok(mut tls) = acceptor.accept(stream).await else { return };
+        let mut tls: Box<dyn Io> = match tls {
+            Some(acceptor) => match acceptor.accept(stream).await {
+                Ok(tls) => Box::new(tls),
+                Err(_) => return,
+            },
+            None => Box::new(stream),
+        };
         if read_head(&mut tls).await.is_none() {
             return;
         }
@@ -203,4 +216,25 @@ async fn a_streamed_body_from_a_host_no_longer_granted_ends_and_closes() {
     assert!(matches!(&chunk, Chunk::Broke { why } if why.contains("no longer granted")), "{chunk:?}");
     assert_eq!(stream.next().await, chunk, "over, and said again");
     within(&w.clock, "the vendor sees it closed, the stream still held", vendor.closed.notified()).await;
+}
+
+/// E's should streamed-loopback-has-no-row (m/87043): a streamed body from an operator's loopback entry (artichoke's
+/// object tier) is read over plain http at its address, and is over once a set drops the entry, its connection closed
+/// with the stream held. SEEN RED with a streamed request admitted as https alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_streamed_body_from_a_loopback_entry_ends_once_the_entry_is_dropped() {
+    let pki = pki(&[NAME]);
+    let (w, hosts) = configured_world(&pki);
+    hosts.set(vec![RunTime::loopback(8080, "the instance's own object store")]).expect("configured");
+    let vendor = serve_sse_at(&w.net, &format!("{V4}:8080"), None);
+    let url = format!("http://{}:8080/objects", crate::EGRESS_LOOPBACK_HOST);
+    let mut stream = answering(w.client.streamed(streamed(url)).await);
+    vendor.say.send(Some("chunk one")).expect("said");
+    assert_eq!(stream.next().await, Chunk::Data(Bytes::from_static(b"chunk one")));
+    let (chunk, ()) = within(&w.clock, "the read the dropped entry ends", async {
+        tokio::join!(stream.next(), async { hosts.set(Vec::new()).expect("dropped") })
+    })
+    .await;
+    assert!(matches!(&chunk, Chunk::Broke { why } if why.contains("no longer granted")), "{chunk:?}");
+    within(&w.clock, "the loopback sees it closed, the stream still held", vendor.closed.notified()).await;
 }

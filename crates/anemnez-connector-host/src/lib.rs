@@ -85,6 +85,10 @@ impl Dial for TcpDial {
     }
 }
 
+/// Where a loopback entry is dialled, in order: the addresses themselves, never `localhost` handed to the resolver, so
+/// plain http never leaves the host whatever /etc/hosts says (E's should loopback-is-the-resolvers-word, m/87043).
+pub(crate) const LOOPBACK_ADDRESSES: [&str; 2] = ["127.0.0.1", "::1"];
+
 /// A list or a trust store that can't be served, said by name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BuildError {
@@ -137,6 +141,10 @@ impl Refused {
     pub fn fix(&self) -> String {
         match self {
             Refused::Malformed { url } => format!("{url:?} doesn't parse as a URL: build it from the binding's base"),
+            Refused::NotHttps { url } if url.starts_with(&format!("http://{EGRESS_LOOPBACK_HOST}")) => format!(
+                "use an https URL, or, for the instance's own host, an entry of the product's config saying \
+                 loopback = true on {url}'s port"
+            ),
             Refused::NotHttps { .. } => "use an https URL".into(),
             Refused::NotWss { .. } => "open a stream on a wss URL".into(),
             Refused::IpLiteral { .. } => "name the host; an IP literal is never listed".into(),
@@ -508,6 +516,19 @@ impl Client {
         Err(Failed::Refused(Refused::RedirectUnfollowable { why: format!("more than {MAX_REDIRECTS} redirects") }))
     }
 
+    /// A loopback entry's `port`, dialled at each of [`LOOPBACK_ADDRESSES`] in turn: the first that answers, or the
+    /// last refusal.
+    async fn dial_loopback(&self, port: u16) -> io::Result<Box<dyn Io>> {
+        let mut last = io::Error::new(io::ErrorKind::NotFound, "no loopback address");
+        for address in LOOPBACK_ADDRESSES {
+            match self.dial.dial(address, port).await {
+                Ok(stream) => return Ok(stream),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
     /// One exchange with `url`, already admitted: its response's head, its body still to read.
     async fn hop(
         &self,
@@ -524,12 +545,14 @@ impl Client {
             Ok(name) => name,
             Err(e) => return Err(Failed::Refused(Refused::IpLiteral { host: format!("{host}: {e}") })),
         };
-        let stream = match self.dial.dial(host, port).await {
+        let plain = url.scheme() == "http";
+        let dialled = if plain { self.dial_loopback(port).await } else { self.dial.dial(host, port).await };
+        let stream = match dialled {
             Ok(stream) => stream,
             Err(e) => return Err(Failed::NotSent(format!("dial {host}:{port}: {e}"))),
         };
         // Plain only for a loopback entry, which admit_request alone lets through: every other hop is TLS.
-        let io: Box<dyn Io> = if url.scheme() == "http" {
+        let io: Box<dyn Io> = if plain {
             stream
         } else {
             match self.tls.connect(name, stream).await {

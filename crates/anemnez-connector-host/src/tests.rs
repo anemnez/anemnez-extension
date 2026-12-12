@@ -223,6 +223,51 @@ pub(crate) fn granted_world(trust: &Pki) -> (World, Hosts) {
     (World { net, clock, dial, client }, hosts)
 }
 
+/// A world whose client lists `NAME` on 443 and declares the operator-configured class bound within atlassian.net
+/// (artichoke's and Jira's shape), and its one writer.
+pub(crate) fn configured_world(pki: &Pki) -> (World, Hosts) {
+    let net = SimNet::new();
+    let clock = ManualClock::new();
+    let dial = Arc::new(SimDial::on(&net));
+    let as_dial: Arc<dyn Dial> = Arc::clone(&dial) as Arc<dyn Dial>;
+    let classes = vec![EgressClass::new(Class::OperatorConfigured, "the site's API").within("atlassian.net")];
+    let list = vec![Egress::new(NAME, "the rows' vendor")];
+    let (client, hosts) = Client::with_dial_classes(list, classes, roots(pki), as_dial, clock.clock()).expect("client");
+    (World { net, clock, dial, client }, hosts)
+}
+
+/// The loopback addresses a loopback entry is dialled at, as the client names them.
+pub(crate) const V4: &str = LOOPBACK_ADDRESSES[0];
+pub(crate) const V6: &str = LOOPBACK_ADDRESSES[1];
+
+/// A plain HTTP server at `address`:`port` on `net` (a SimNet name, never the host's own loopback), answering every
+/// request `ok(body)`: the instance's own cache.
+pub(crate) fn serve_plain(net: &SimNet, address: &str, port: u16, body: &'static str) -> Arc<AtomicUsize> {
+    let server = net.host(&format!("self-{address}-{port}"), "self");
+    let mut listener = server.listen(&format!("{address}:{port}")).expect("a listener");
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&accepted);
+    tokio::spawn(async move {
+        let _server = server;
+        while let Ok(mut stream) = listener.accept().await {
+            count.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                // A TLS hello (its first byte 0x16) is no plain request: closed at once, so a client wrongly speaking
+                // TLS here fails by name instead of waiting on a bound the row's clock never passes.
+                let mut first = [0_u8; 1];
+                if !matches!(stream.read(&mut first).await, Ok(1)) || first[0] == 0x16 {
+                    return;
+                }
+                if read_head(&mut stream).await.is_some() {
+                    let _ = stream.write_all(ok(body).as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                }
+            });
+        }
+    });
+    accepted
+}
+
 /// `host` on 443, as a person granted it.
 pub(crate) fn granted(host: &str) -> RunTime {
     RunTime::new(Class::PersonGranted, Egress::new(host, "the person granted it on its card"))
