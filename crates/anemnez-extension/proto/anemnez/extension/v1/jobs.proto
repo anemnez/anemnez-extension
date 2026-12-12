@@ -9,17 +9,23 @@ package anemnez.extension.v1;
 import "anemnez/extension/v1/teaching.proto";
 
 service Jobs {
-  // Start one call of a long method (`blocks` or `runs_to_completion`) as a job, and answer its name at once. The job's
-  // `started` is on the product's log before this answers and before anything runs. The call then runs through the same
-  // router, caller and gates a direct call of the method takes, so a caller a direct call refuses is refused here, by
-  // the same name. The same `call_id` from the same caller answers the job it already started, whatever its state, and
-  // never runs the work again. Refused, by name: `call-id-missing`, `method-unknown`, `method-not-long` (call it
-  // directly), `jobs-at-most` (naming the cap reached, per caller or per product), `job-host-starting`.
+  // Start one call of a long method (`blocks` or `runs_to_completion`) as a job, and answer its name at once. The
+  // method's gates (its caller, consent, the router's) are judged here first, as a direct call of it judges them: a
+  // refusal is answered by Start itself, by the same name, and no job is made, since nothing ran; a gate that waits on a
+  // person answers here too, naming the request (manual §7.2). Then the job's `started` is on the product's log before
+  // this answers and before anything runs, and the call runs through the same router a direct call takes.
+  // The same `call_id` from the same caller, with the same method and request, answers the job it already started,
+  // whatever its state, and never runs the work again. With another method or request it is refused `call-id-taken`,
+  // naming that job: the job keeps a digest of its method and request to judge by, never on the log (a short request
+  // could be guessed from it). A call_id is remembered as long as its job is, at least 24 h past its ending, and a
+  // restart forgets none of them: a Start asked again across a restart answers the job it started.
+  // Refused, by name: `call-id-missing`, `call-id-taken`, `method-unknown`, `method-not-long` (call it directly),
+  // `jobs-at-most` (naming the cap reached, per caller or per product), `job-host-starting`, and each gate's own.
   rpc Start(JobStartRequest) returns (JobStartReply);
   // A job's state, waiting for its ending at most `within_secs`. Answers the ending (and, to its caller, the reply) once
   // there is one, else the state at the bound: a bounded wait by name, never a hold. Asked only by the job's own
   // caller: anyone else is refused `job-not-yours`, naming who started it. A name this product doesn't hold is refused
-  // `job-not-here`, naming the holder its name says; one it holds no more is `job-unknown`.
+  // `job-not-here`, naming the holder its name says; one it holds no more is `job-unknown`, and its call_id is then free.
   rpc Get(JobGetRequest) returns (JobGetReply);
   // The caller's own jobs on this product, newest first, a page at a time. Never another caller's.
   rpc List(JobListRequest) returns (JobListReply);
@@ -36,7 +42,9 @@ message JobStartRequest {
 }
 
 message JobStartReply {
-  // The job's name, `job/<instance>/<id>`: the instance that holds it, so a face on another host reaches that one.
+  // The job's name, `job/<instance>/<id>`: `<instance>` is the holding instance's id, never its product or a label,
+  // since many hosts run one product, so a face on another host reaches that one. A product running alone uses an id
+  // it keeps in its own data, so a name still holds after a restart.
   string job = 1;
   // The method it runs, as asked.
   string method = 2;
@@ -88,7 +96,7 @@ enum Ending {
   ENDING_UNSPECIFIED = 0;
   // The method answered: `reply`.
   REPLIED = 1;
-  // The method, or a gate before it, refused: `teaching`.
+  // The method itself refused: `teaching`. A gate's refusal is Start's own answer, never a job's.
   REFUSED = 2;
   // Unknown whether it acted: its bound passed, or the holder restarted while it ran (`teaching`). Never failed.
   UNCLEAR = 3;

@@ -958,10 +958,15 @@ log. Its rules come with it: `started` is on the log before anything runs, one e
 Unclear (never failed), a job open across a restart ends Unclear, and caps per caller and per product (`jobs-at-most`).
 - **Start is its own call.** A long method's typed reply has no room for a job's name, so the method keeps its plain
   call, unchanged for every typed client, and `Jobs.Start {method, request, call_id}` answers `{job, method}` at once.
-  The call runs through the same router, caller and gates a direct call takes, so it is refused where that is, by the
-  same name. `call_id` is the caller's and required (`call-id-missing`): the same id from the same caller answers the
-  same job (`again`), so a retry after an Unclear Start never runs the work twice (rule 5). A method that isn't long is
-  `method-not-long`: call it directly.
+  The method's gates (caller, consent, router) are judged at Start, before `started` is recorded, as a direct call
+  judges them: a refusal is Start's own answer by the same name and makes no job, since nothing ran, and a gate that
+  waits on a person answers there too, naming the request (manual §7.2). An ending's `REFUSED` is then the method's own.
+  `call_id` is the caller's and required (`call-id-missing`): the same id from the same caller with the same method and
+  request answers the same job (`again`), so a retry after an Unclear Start never runs the work twice (rule 5); with
+  another method or request it is `call-id-taken`, naming that job, judged by a digest the job keeps off the log. An id
+  is remembered as long as its job, at least 24 h past its ending, and across a restart, so the retry the id exists for
+  never runs twice; `job-unknown` also says the id is free. A method that isn't long is `method-not-long`: call it
+  directly.
 - **Get is the one bounded wait by name** (rule 14). `Jobs.Get {job, within_secs}` answers the ending (`REPLIED` with
   the reply, `REFUSED` or `UNCLEAR` with its `Teaching`), or the job's state at its bound. `within_secs` 0 is the state
   now, and the holder waits at most 25 s (inside a 30 s call: inner shorter), saying the wait it held. `Jobs.List`
@@ -973,8 +978,9 @@ Unclear (never failed), a job open across a restart ends Unclear, and caps per c
   `outcome`, carrying the method, the ending, a refusal's code, the duration and the reply's length. The reply is kept
   apart, bounded in size and age and counted in the host's disk budget, written before its outcome, read only by its
   caller, and re-read the same until its bound; past a bound it is gone and said (`reply_gone`).
-- **The name finds its holder.** A job's name is `job/<instance>/<id>`, so a face on another host reaches the
-  instance that holds it. Another instance asked for it refuses `job-not-here`, naming that holder.
+- **The name finds its holder.** A job's name is `job/<instance>/<id>`, `<instance>` the holding instance's id, never
+  its product or a label (three hosts run one product); a product running alone keeps its id in its data, so a name
+  holds across a restart. A face on another host reaches the instance that holds it. Another instance asked for it refuses `job-not-here`, naming that holder.
 - **One job, not two.** A face reads `jobs_served` from the product's Describe, never from its version. Where it is
   stated, Agora starts the job at the product and holds none itself, and `agora__job` reads the holder's Get. Where it
   isn't, Agora holds the job as above. Serving `Jobs` adds no flattened tool: the long tool's shape is the same.
