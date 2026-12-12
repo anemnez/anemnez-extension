@@ -81,3 +81,65 @@ fn the_filled_option_is_the_protos() {
         assert!(proto.contains(&line), "{line}");
     }
 }
+
+/// A request's bytes: `member` (1) and `text` (3) as strings, `now_ms` (2) as a varint.
+fn request(member: &[&str], now_ms: u64, text: &str) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for value in member {
+        prost::encoding::string::encode(1, &(*value).to_owned(), &mut bytes);
+    }
+    prost::encoding::uint64::encode(2, &now_ms, &mut bytes);
+    prost::encoding::string::encode(3, &text.to_owned(), &mut bytes);
+    bytes
+}
+
+/// The must caller-never-trusted (D m/83881), pure: a `CALLER` value is admitted only when the caller owns it; absent
+/// or empty is the face's to fill; every occurrence is judged, not only the one a decoder keeps; and a value that isn't
+/// a string, or bytes that don't read, are refused (fail closed). Only the field's name is said, never its value.
+/// SEEN RED with only the last occurrence judged (a second, owned `member` hid the first).
+#[test]
+fn a_caller_field_is_admitted_only_as_the_callers_own() {
+    let fields = vec![(1, "member".to_owned())];
+    let owns = |v: &str| v == "lane:M";
+    assert_eq!(super::caller_fields_admit(&request(&["lane:M"], 7, "hi"), &fields, owns), Ok(()));
+    assert_eq!(super::caller_fields_admit(&request(&[], 7, "lane:E"), &fields, owns), Ok(()), "absent: not said");
+    assert_eq!(super::caller_fields_admit(&request(&[""], 7, "hi"), &fields, owns), Ok(()), "empty: the face fills it");
+    assert_eq!(super::caller_fields_admit(&request(&["lane:E"], 7, "hi"), &fields, owns), Err("member".to_owned()));
+    let twice = request(&["lane:E", "lane:M"], 7, "hi");
+    assert_eq!(super::caller_fields_admit(&twice, &fields, owns), Err("member".to_owned()), "every occurrence");
+    let as_varint = vec![(2, "now_ms".to_owned())];
+    assert_eq!(super::caller_fields_admit(&request(&[], 7, "hi"), &as_varint, owns), Err("now_ms".to_owned()));
+    assert_eq!(super::caller_fields_admit(&[0x0a, 0x09, b'x'], &fields, owns), Err("message".to_owned()), "short");
+    assert_eq!(super::caller_fields_admit(&[0x0a, 0x09, b'x'], &[], owns), Ok(()), "no field to judge, nothing read");
+}
+
+/// A method's input fields, read to the `CALLER` ones by number and name: what a verifier is handed.
+#[test]
+fn caller_fields_are_the_inputs_the_caller_fills() {
+    use crate::descriptor::{Field, FieldKind};
+    let field = |name: &str, number, filled| Field {
+        name: name.into(),
+        number,
+        kind: FieldKind::String,
+        repeated: false,
+        optional: false,
+        map: false,
+        filled,
+    };
+    let input =
+        [field("member", 1, Some(Filled::Caller)), field("now_ms", 2, Some(Filled::Face)), field("text", 3, None)];
+    assert_eq!(super::caller_fields(&input), vec![(1, "member".to_owned())]);
+}
+
+/// J's nit nested-inputs (m/83933): `filled` counts only on a method's top-level input fields, so one on a message no
+/// method takes is refused by name, never ignored in silence. SEEN RED with the inputs' check left out.
+#[test]
+fn filled_on_a_message_no_method_takes_is_refused_by_name() {
+    let fds = set(vec![message(
+        "Reply",
+        vec![tagged_field("member", 1, (Type::String, Label::Optional), filled(1))],
+        vec![],
+    )]);
+    let refused = crate::descriptor::check_descriptor(&fds).expect_err("refused");
+    assert!(refused.contains(&DescriptorRefusal::FilledNotInput(".minion.v1.Reply.member".into())), "{refused:?}");
+}

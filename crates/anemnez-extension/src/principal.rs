@@ -103,6 +103,9 @@ pub enum Refusal {
     /// [`NONCE_WITHIN_MS`]): Unclear, never admitted. Retried only with a fresh token, since the nonce's write
     /// may still land and the same token would meet `replay` for its own write (D m/15580).
     LookupUnanswered(Lookup),
+    /// After 8, the token admitted: a field the method's descriptor says the caller fills carries a value that isn't
+    /// the token's own caller ([`crate::filled::caller_fields_admit`]). The field's name, never its value.
+    CallerFieldNotYours(String),
 }
 
 /// Which of a verifier's waits didn't answer, said under the one name `lookup-unanswered`. Each is Unclear:
@@ -148,6 +151,7 @@ impl Refusal {
             Self::BadSignature => "bad-signature",
             Self::Replay => "replay",
             Self::LookupUnanswered(_) => "lookup-unanswered",
+            Self::CallerFieldNotYours(_) => crate::refusal::CALLER_FIELD_NOT_YOURS,
         }
     }
 
@@ -167,6 +171,7 @@ impl std::fmt::Display for Refusal {
         match self {
             Self::Malformed(why) => write!(f, "malformed: {why}"),
             Self::LookupUnanswered(lookup) => write!(f, "lookup-unanswered: {}", lookup.name()),
+            Self::CallerFieldNotYours(field) => write!(f, "{}: {field}", crate::refusal::CALLER_FIELD_NOT_YOURS),
             other => f.write_str(other.name()),
         }
     }
