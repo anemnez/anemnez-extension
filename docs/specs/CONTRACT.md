@@ -765,17 +765,16 @@ mark logic of its own: it maps the two calls onto `Marks::decide` and the store 
 - its **cursors** (`Cursors<S>` over its replicated store);
 - **`Whose`**, the predicate `(event, recipient) -> bool` that says whose an item is. For a routed product it is
   Nomos's decision through the Decide port, never route logic copied into the face;
-- **callers**: the recipient's own carried call, or a product caller on the face's `callers = PRODUCT` list (Agora's
-  and Substrate's identifiers, as `ApiFaces::product_callers` keeps). Anyone else is refused `cursor-not-yours` by
-  name, for `Next` and `Commit` alike. A recipient is a Subject's name, a lane, never an opaque subject (D m/59574).
-  Interim (D m/60067, m/60192): until the Caller host lands, the face admits only a proven listed product on its own
-  host (the near, unstamped local presenter path). Every carried call is `cursor-not-yours` by name, a recipient's own
-  and a house-coded listed product's alike, refused before the product is judged: a carried product's reach waits on
-  the Caller host, as a carried lane's does. A bound principal
-  proves some principal, not that a lane the stamp claims is theirs, and lending the one to the other is the identity
-  ruling's "never lent". This leaves unserved a lane calling another host's product directly, of which there are none
-  today. The Caller host's head removes it: the face then asks the caller's name at least as Placed, or the
-  principal's Seat::Is.
+- **callers**: a product caller on the face's `callers = PRODUCT` list (Agora's and Substrate's identifiers, as
+  `ApiFaces::product_callers` keeps), proven by `product_admits` near or carried alike, so another host's Agora reaches
+  a producer here. A presenter's stamped call is whoever's it relays, never its own, and is refused. Anyone else is
+  refused `cursor-not-yours` by name, for `Next` and `Commit` alike. A recipient is a Subject's name, a lane, never an
+  opaque subject (D m/59574). D's ruling on ergon:H/cursor-face-caller-port-shape (2026-12-12) ended the near-only
+  interim (m/60192) and sets step 2, built when a recipient first calls for itself: the face asks the SDK's judged
+  Caller through a port, only when the product check doesn't admit, its bound fitted inside a commit's 1.4 s, and admits
+  `name_at_least(Proof::Placed)` alone (a seat's name is already Proof::Token, a far stamp Claimed). A call made for
+  someone, by stamp, hop or route, never falls back to the product's own standing. A bound principal proves some
+  principal, not that a lane the stamp claims is theirs (D m/60067, "never lent").
 
 **Bounds.** Every call is bounded by the caller (DELIVERY §1b: `SOURCE_WITHIN`, 1.5 s, inside the carrier point's
 own). An unanswered `Commit` is Unclear and read back by the next `Next`, whose marks say where it stands. That `Next`
@@ -1344,9 +1343,10 @@ step that judges its local callers. A carried call to an unnamed method is still
 a house reader keep their own rules (Describe alone; the contract's faces). A presenter (`caller::PRESENTERS`, the one
 list: Agora) relays agents' calls, so its call carrying a caller's stamp, well formed or not, is that caller's, never its
 own: to a method products call it is refused `product-caller-stamped` by name on every role, near or carried, even where
-the list names it, so no agent reaches a product method as Agora (N m/43758, D m/59578). A presenter's carried call is
-refused by that name unstamped too, until it marks every call it relays to another host (an agent with no lane crosses
-unstamped today). Only its own call on this host, unstamped, is judged as a product caller. A product's stamp on its own
+the list names it, so no agent reaches a product method as Agora (N m/43758, D m/59578). Its own call, unstamped, is
+judged as a product caller near and carried alike: Agora marks every call it relays to another host (cef3a8c), so an
+unstamped carried call is its own (D's ruling on ergon:H/cursor-face-caller-port-shape, 2026-12-12, ending m/59578 (b)).
+No product's list names a presenter today but the cursor face a producer gives Agora's. A product's stamp on its own
 call, as themisd's on Import, is its own and unread here.
 
 <!-- claim: a-call-has-one-caller-judged-once -->

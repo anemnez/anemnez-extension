@@ -639,8 +639,8 @@ pub struct ProductCaller {
 /// # Errors
 /// [`PRODUCT_CALLERS_UNNAMED`] when the method has no list; [`PRODUCT_CALLER_UNPROVEN`] with no code identity (a local
 /// peer's unreadable at accept, or no preface or no code in it), one meaning whatever the cause;
-/// [`PRODUCT_CALLER_UNTRUSTED`] for another team; [`PRODUCT_CALLER_STAMPED`] for a presenter's stamped call, or any carried
-/// one; [`PRODUCT_CALLER_NOT_ALLOWED`] for an identifier not on the list.
+/// [`PRODUCT_CALLER_UNTRUSTED`] for another team; [`PRODUCT_CALLER_STAMPED`] for a presenter's stamped call, near or
+/// carried; [`PRODUCT_CALLER_NOT_ALLOWED`] for an identifier not on the list.
 pub fn product_admits(
     judged: &Judged,
     stamped: bool,
@@ -648,10 +648,11 @@ pub fn product_admits(
 ) -> Result<ProductCaller, &'static str> {
     let Some(allowed) = allowed else { return Err(PlaneRefusal::ProductCallersUnnamed.name()) };
     let caller = if judged.role == Role::Carried { house_signed(judged)? } else { local_signed(judged)? };
-    // A carried presenter's call is refused unstamped too, until every relayed call is marked: Agora's `carried_of` drops
-    // the stamp of an agent with no lane. Drop that half in the head that takes I's marking (D m/59578 (b)).
+    // A presenter's stamped call is whoever's it relays, near or carried; an unstamped one is its own, judged by the list.
+    // Every relayed call is marked since Agora's cef3a8c, so the carried half no longer refuses unstamped (D's ruling on
+    // ergon:H/cursor-face-caller-port-shape, ending D m/59578 (b)).
     let presenter = judged.role == Role::Agora || PRESENTERS.contains(&caller.identity.identifier.as_str());
-    if presenter && (stamped || judged.role == Role::Carried) {
+    if presenter && stamped {
         return Err(PlaneRefusal::ProductCallerStamped.name());
     }
     if !allowed.contains(&caller.identity.identifier) {

@@ -115,10 +115,12 @@ async fn a_stamped_agora_call_is_never_agoras_own() {
     assert!(seen.is_none(), "never reaches the handler as Agora");
 }
 
-/// D m/59578: a presenter's relayed call is never its own, on any role. Stamped Agora is refused near and carried, and
-/// carried unstamped too until every relayed call is marked; its own near call, unstamped, is served. A product's stamp
-/// on its own call is its own: themisd stamps the Import it carries to another host's leader, and is served near and far.
-/// The list naming Agora never helps. Red with the stamp unread, with either role skipped, and with any stamp refused.
+/// D m/59578: a presenter's relayed call is never its own, on any role. Stamped Agora is refused near and carried; its
+/// own call, unstamped, is served near and carried alike, since every relayed call is marked (Agora cef3a8c; D's ruling
+/// on ergon:H/cursor-face-caller-port-shape, must stamped-is-never-its-own). A product's stamp on its own call is its
+/// own: themisd stamps the Import it carries to another host's leader, and is served near and far. The list naming
+/// Agora never helps. Red with the stamp unread, with either role skipped, with any stamp refused, and with carried
+/// unstamped refused (the interim this ends).
 #[test]
 fn a_presenters_relayed_call_is_never_its_own_and_a_products_stamp_is() {
     use crate::plane::product_admits;
@@ -135,11 +137,7 @@ fn a_presenters_relayed_call_is_never_its_own_and_a_products_stamp_is() {
     }
     let far = carried_signed(house, agora);
     assert_eq!(judge(&far, true), Err(PRODUCT_CALLER_STAMPED), "carried, relayed");
-    assert_eq!(
-        judge(&far, false),
-        Err(PRODUCT_CALLER_STAMPED),
-        "carried, unmarked: a laneless agent's crosses unstamped"
-    );
+    assert_eq!(judge(&far, false), Ok(agora.to_owned()), "carried, its own: every relayed call is marked");
     let themisd = "ai.anemnez.themisd";
     for stamped in [true, false] {
         assert_eq!(judge(&carried_signed(house, themisd), stamped), Ok(themisd.to_owned()), "its own name, carried");

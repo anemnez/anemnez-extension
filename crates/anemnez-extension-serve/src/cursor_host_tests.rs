@@ -318,8 +318,10 @@ async fn a_commit_past_the_end_is_refused_naming_it() {
     assert_eq!(f.log.next_offset(), Some(1));
 }
 
-/// D m/59578: an agent's call Agora relays is never Agora's own at the face, near or carried, well formed or not, so no
-/// agent reads or moves another's marks as Agora. Agora's own near call, unstamped, is served. Red with the stamp unread.
+/// D m/59578, and D's must stamped-is-never-its-own (ergon:H/cursor-face-caller-port-shape): an agent's call Agora relays
+/// is never Agora's own at the face, near or carried, its stamp naming a lane, naming none, or not decoding, so no agent
+/// reads or moves another's marks as Agora. Agora's own call, unstamped, is served near and carried alike. Red with the
+/// stamp unread, and with a carried call refused whatever it carries (the interim this ends).
 #[tokio::test]
 async fn a_call_agora_relays_is_never_served_as_agoras_own() {
     use anemnez_extension::mcp::{STAMP_METADATA_KEY, Stamp};
@@ -348,14 +350,19 @@ async fn a_call_agora_relays_is_never_served_as_agoras_own() {
         request
     };
     let lane = Stamp::new(Some("K".into()), None, None).to_metadata();
-    for (far, stamp) in [(false, Some(&lane[..])), (false, Some(b"junk")), (true, Some(&lane[..])), (true, None)] {
-        let asked = request(far, stamp);
-        refused(face.next_for(&asked, &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
-        refused(face.commit_for(&asked, &commit("h", 1, None)).await, CURSOR_NOT_YOURS);
+    let laneless = Stamp::new(None, None, None).to_metadata();
+    for far in [false, true] {
+        for stamp in [&lane[..], &laneless[..], b"junk"] {
+            let asked = request(far, Some(stamp));
+            refused(face.next_for(&asked, &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
+            refused(face.commit_for(&asked, &commit("h", 1, None)).await, CURSOR_NOT_YOURS);
+        }
     }
-    let own = face.next_for(&request(false, None), &next("h", 0, 10)).await.expect("Agora's own");
-    assert_eq!(items(&own), [(1, "h/1".to_owned())]);
-    assert_eq!(own.marks.map(|m| m.acked), Some(0), "no refused commit moved it");
+    for far in [false, true] {
+        let own = face.next_for(&request(far, None), &next("h", 0, 10)).await.expect("Agora's own");
+        assert_eq!(items(&own), [(1, "h/1".to_owned())], "far: {far}");
+        assert_eq!(own.marks.map(|m| m.acked), Some(0), "no refused commit moved it");
+    }
 }
 
 /// M m/59538, M's two probes: a replica whose log lags reads less of the range than the leader holds. It answers how
@@ -465,20 +472,26 @@ async fn only_a_proven_listed_product_reads_or_moves_marks_for_now() {
     refused(f.face.next_for(&product("ai.anemnez.typhond", ()), &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
 }
 
-/// D m/60192, interim: the near local path only. A carried call from a product the plane would prove (the house's code,
-/// on this face's list) is refused cursor-not-yours by name, for Next and Commit alike, naming the recipient's own host
-/// as the fix. A carried product's reach waits on the Caller host. Red with Role::Carried left to product_admits.
+/// D's ruling on ergon:H/cursor-face-caller-port-shape (ending D m/60192's near-only interim): a carried call from a
+/// product the plane proves (the house's code, on this face's list) reads and moves marks as that product, as a near one
+/// does, so another host's Agora reaches a producer here. A carried product not on the list, or not the house's, is
+/// cursor-not-yours. Red with the carried refusal back.
 #[tokio::test]
-async fn a_carried_listed_product_is_refused_until_the_caller_host() {
+async fn a_carried_listed_product_is_served_as_a_near_one_is() {
     let f = fixture(&[("h/1", "posted")]);
-    let carried = |message| {
-        let mut request = tonic::Request::new(message);
-        request.extensions_mut().insert(crate::plane_tests::carried_signed(anemnez_trust::ANEMNEZ_TEAM, "agora"));
+    let carried = |team: &str, identifier: &str| {
+        let mut request = tonic::Request::new(());
+        request.extensions_mut().insert(crate::plane_tests::carried_signed(team, identifier));
         request
     };
-    let message = refused(f.face.next_for(&carried(()), &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
-    assert!(message.contains("carried from another host"), "{message}");
-    refused(f.face.commit_for(&carried(()), &commit("h", 1, None)).await, CURSOR_NOT_YOURS);
+    let house = anemnez_trust::ANEMNEZ_TEAM;
+    let reply = f.face.next_for(&carried(house, "agora"), &next("h", 0, 10)).await.expect("served, carried");
+    assert_eq!(items(&reply), [(1, "h/1".to_owned())]);
+    let committed =
+        f.face.commit_for(&carried(house, "agora"), &commit("h", 1, None)).await.expect("committed, carried");
+    assert_eq!(committed.marks.map(|m| m.acked), Some(1));
+    refused(f.face.next_for(&carried(house, "ai.anemnez.typhond"), &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
+    refused(f.face.commit_for(&carried("ABCDE12345", "agora"), &commit("h", 2, None)).await, CURSOR_NOT_YOURS);
 }
 
 /// One served plane through `serve`, over a socket, each connection a near peer judged as Agora and signed by the
