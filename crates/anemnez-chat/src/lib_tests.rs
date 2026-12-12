@@ -99,6 +99,21 @@ fn the_stubs_are_chat_v1_whole() {
     assert_eq!(crate::pb::MeRequest::decode(me.encode_to_vec().as_slice()).expect("decoded"), me);
 }
 
+/// A refusal names the parts that stood, in part order, and survives the wire; a Refused an older server wrote, with
+/// no landed, reads as nothing landed (M m/86235). Red with Refused carrying no landed.
+#[test]
+fn a_refusal_names_what_stood() {
+    use prost::Message;
+
+    let landed = vec![crate::pb::Landed { part: 0, message: "chat:m0".into() }];
+    let refused = crate::pb::Refused { unmet: vec![crate::pb::Unmet::default()], landed: landed.clone() };
+    let read = crate::pb::Refused::decode(refused.encode_to_vec().as_slice()).expect("decoded");
+    assert_eq!(read.landed, landed, "the parts that stood, read back");
+    let older = crate::pb::Refused { unmet: vec![crate::pb::Unmet::default()], ..Default::default() };
+    let read = crate::pb::Refused::decode(older.encode_to_vec().as_slice()).expect("decoded");
+    assert!(read.landed.is_empty(), "no landed written: nothing landed");
+}
+
 /// A server type for the row's name only: it is never built.
 enum Never {}
 

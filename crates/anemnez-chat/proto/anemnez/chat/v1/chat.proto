@@ -232,6 +232,9 @@ message Unsettleable {
 }
 message Refused {
   repeated Unmet unmet = 1;
+  // The parts of a split send that landed before the refusal, in part order: they stand, only the rest is refused,
+  // and a caller never sends them again. Empty when nothing left.
+  repeated Landed landed = 2;
 }
 
 // Why a call can't go (CHAT.md §6): one list, every face.

@@ -92,7 +92,12 @@ descriptor set, built by protoc from the text a consumer gets, goes through
 | `SENT { messages[] }` | every part landed, each with its message id | none |
 | `UNCLEAR { landed[] }` | a part went out unanswered, and the server is reading by its intent to find it or prove it absent | ask `Outcome` again: it settles, never sends twice |
 | `UNSETTLEABLE { landed[] }` | a part **left** and went unanswered, and the vendor has no read that can find it (Telegram: a bot can't read history, CONNECTOR §1 `Marker::None`), so it is at-most-once and never resent | said, final: the message may be lost, never doubled |
-| `REFUSED { unmet[] }` | nothing left; every unmet precondition is named with its fix and whose it is (rule 15) | the fix |
+| `REFUSED { unmet[], landed[] }` | the rest didn't leave; every unmet precondition is named with its fix and whose it is (rule 15), and the parts that landed before it are in `landed[]` (empty when nothing left) | the fix, for what didn't leave |
+
+<!-- claim: a-refusal-names-what-stood -->
+**A refusal names what stood** (rule 5; M m/86235). A split send refused after some of its parts landed is
+`REFUSED` with those parts in `landed`, in part order as `SENT`'s are: they stand, only the rest is refused, and a
+caller never sends a landed part again. `landed` is said by value, as `UNCLEAR` and `UNSETTLEABLE` say it.
 
 <!-- claim: absent-only-past-the-bound -->
 An `UNCLEAR` send settles by the server's read by intent. Slack reads the message by the metadata stamped with its
