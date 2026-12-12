@@ -23,8 +23,9 @@ service Jobs {
   // any other refuses it `job-not-here` and runs nothing, so a Start asked again reaches the one that may hold it or is
   // refused. A face picks the instance once, for the first Start, keeps it with the call_id, and if that one can't be
   // reached says Unclear naming it, never a Start elsewhere.
-  // Refused, by name: `call-id-missing`, `instance-missing`, `job-not-here`, `instance-data-lost`, `call-id-taken`, `method-unknown`, `method-not-long` (call it directly),
-  // `jobs-at-most` (naming the cap reached, per caller or per product), `job-host-starting`, and each gate's own.
+  // Refused, by name: `call-id-missing`, `instance-missing`, `job-not-here`, `instance-data-lost`, `call-id-taken`,
+  // `method-unknown`, `method-not-long` (call it directly), `jobs-at-most` (naming the cap reached, per caller or per
+  // product), `job-host-starting`, and each gate's own.
   rpc Start(JobStartRequest) returns (JobStartReply);
   // A job's state, waiting for its ending at most `within_secs`. Answers the ending (and, to its caller, the reply) once
   // there is one, else the state at the bound: a bounded wait by name, never a hold. Asked only by the job's own
