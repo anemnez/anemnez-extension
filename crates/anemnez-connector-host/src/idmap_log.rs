@@ -145,7 +145,12 @@ fn append(log: &mut Partition, entry: &Entry, at: u64, stamp: i64) -> Appended {
     match newest_fence(log, tail) {
         Ok(Some(newest)) if newest > entry.fence => return Appended::Fenced,
         Ok(_) => {}
-        Err(why) => return Appended::Refused { why },
+        // A read the disk failed this once is asked again; nothing landed (E's [read-fault-is-not-refused]).
+        Err(Fault::Unread(why)) => {
+            tracing::warn!(%why, "the id map's tail didn't read: unclear");
+            return Appended::Unclear;
+        }
+        Err(Fault::Broken(why)) => return Appended::Refused { why },
     }
     let bytes = match serde_json::to_string(entry).map_err(|e| e.to_string()).and_then(|text| encode(KIND, &text)) {
         Ok(bytes) => bytes,
@@ -159,12 +164,21 @@ fn append(log: &mut Partition, entry: &Entry, at: u64, stamp: i64) -> Appended {
     }
 }
 
+/// Why the tail's fence wasn't read.
+#[derive(Debug, PartialEq, Eq)]
+enum Fault {
+    /// The read failed this once: unclear, asked again.
+    Unread(String),
+    /// The entry read but isn't an id map record: a broken chain, refused by name.
+    Broken(String),
+}
+
 /// The fence the tail's record was written under: the newest on the chain, since fences only rise along it.
-fn newest_fence(log: &Partition, tail: u64) -> Result<Option<u64>, String> {
+fn newest_fence(log: &Partition, tail: u64) -> Result<Option<u64>, Fault> {
     let Some(last) = tail.checked_sub(1) else { return Ok(None) };
-    let read = log.read_stream(STREAM, last, 1).map_err(|e| format!("idmap: read the tail: {e}"))?;
+    let read = log.read_stream(STREAM, last, 1).map_err(|e| Fault::Unread(format!("idmap: read the tail: {e}")))?;
     let Some((_, entry)) = read.entries.into_iter().next() else { return Ok(None) };
-    Ok(Some(entry_at(&entry.message, last)?.fence))
+    Ok(Some(entry_at(&entry.message, last).map_err(Fault::Broken)?.fence))
 }
 
 /// The records after seq `from`, a page at most, with the last seq read and the tail.

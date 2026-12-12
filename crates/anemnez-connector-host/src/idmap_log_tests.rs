@@ -113,3 +113,26 @@ async fn the_id_maps_host_mints_one_id_per_key_over_the_log() {
     let resumed = IdMaps::new(chain, clock.clock(), policy(1), draws(3), &records, tail);
     assert_eq!(resumed.id_of("slack.com", "C1"), Some(id));
 }
+
+/// An entry on the stream that reads but isn't an id map record is a broken chain: the next append is refused by name,
+/// never taken as unclear and tried again forever (E's [read-fault-is-not-refused]: only a read the disk failed is
+/// unclear). Red with every tail fault answered Unclear.
+#[tokio::test]
+async fn a_broken_tail_refuses_the_append_by_name() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let chain = open(dir.path());
+    let foreign = encode("another.kind", "{}").expect("encoded");
+    chain
+        .log
+        .with(move |log| log.append_stream_expecting(STREAM, &[foreign.as_slice()], Append::default(), Some(0)).is_ok())
+        .await
+        .expect("the owner answers")
+        .then_some(())
+        .expect("the foreign entry landed");
+    match chain.append(&mapped("tracker:a", "C1"), 1, 1, BOUND).await {
+        Appended::Refused { why } => assert!(why.starts_with("idmap: the record at 0"), "{why}"),
+        other @ (Appended::Recorded { .. } | Appended::Moved { .. } | Appended::Fenced | Appended::Unclear) => {
+            panic!("a broken chain is refused by name: {other:?}")
+        }
+    }
+}
