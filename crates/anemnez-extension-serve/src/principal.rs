@@ -62,13 +62,10 @@ pub trait Keys: Send + Sync + 'static {
 /// swarm-backed keys when a swarm is handed, and this only when none is (D m/77174: a public trait, an internal backend,
 /// and no product naming the backend).
 ///
-/// SUNSET: Owner J; exit: every swarm-placed product builds its Verifier's keys with
-/// `anemnez_service::principal_keys::keys` (released, anemnez-service 2b79856f), never `Unpublished` directly: minion,
-/// agora, artichoke and the product archetype construct it themselves today, so on a swarm they still admit every call
-/// with no token. Ends 2026-12-19 (J m/15234; D m/15228, E m/15226; moved by its owner 2026-12-07: the swarm-backed keys
-/// landed before 12-12, and the four products' wiring is asked of their owners). Renewed before by M (2026-11-29) and K
-/// (2026-11-22) while the adoption was unbuilt. Until then a product on this interim says so in Health ([`UNPUBLISHED`]),
-/// and past the date the sunset row in proofs/quality is red by name.
+/// Its sunset ended early, on 2026-12-12 (owner J; dated 2026-12-19): every swarm-placed product (minion, agora,
+/// artichoke and the product archetype) builds its Verifier's keys with `anemnez_service::principal_keys::keys` or
+/// `keys_standing`, so on a swarm none admits a call with no token. A product run with no swarm keeps this, and says
+/// so in Health ([`UNPUBLISHED`]).
 pub struct Unpublished;
 
 /// What a product on [`Unpublished`] says in Health, so the gap stays visible, not only logged (D).
