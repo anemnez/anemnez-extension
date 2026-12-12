@@ -535,8 +535,8 @@ change of state and after a restart answers it byte for byte. `shown` (field 3) 
 
 **Describe says this serve's run, outside the digest** (D m/87690). `DescribeReply` field 6, `string run`, is minted by
 the SDK once each time the process serves: never by a supervisor, so a product running alone has one too (rule 12).
-STARTED's body carries the same run. A kind about the process's own life (a state kind whose registry entry marks it
-per-run) is compared by it: a park on it fires only when the kind's latest fact carries the run that the instance's
+STARTED's body carries the same run. A kind about the process's own life (a state kind whose registry entry says
+`per_run`, a bool present only when true) is compared by it, matched by that field's name: a park on it fires only when the kind's latest fact carries the run that the instance's
 Describe answers now, so a start before this serve is never heard as this one's. Other kinds are never compared by
 run: a landed train is still landed after its producer restarts. The digest doesn't move on a restart, so a reader
 reads the run from a fresh Describe, never one cached by digest. Empty (a product built before the SDK mints it, or
