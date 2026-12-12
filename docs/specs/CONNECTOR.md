@@ -510,8 +510,15 @@ once when a set drops that host, even mid-read (`Frame::Closed`, or `Chunk::Brok
 so again on every read, and sends nothing more. A host the manifest lists is never revoked by a set. A request in
 flight ends at its own bound. A product with only a class (agora) builds with
 an empty list; a client of neither is still `Empty`. The hosts themselves stay out of the signed manifest, kept in the
-product's own config. An operator-configured loopback (plain http on `localhost`, said on Health) isn't served here
-yet: every run-time host is https to a name.
+product's own config. An operator's loopback entry (D m/83287; ergon:M/egress-operator-configured) is
+`RunTime::loopback(port, why)`: an operator-configured entry for `localhost` on its port, set only by an operator's
+config that says `loopback = true` (a person-granted loopback, or one naming any other host or port 0, is
+`egress-malformed`). No bound applies to it, as it names the instance's own host, not a site. A request or streamed
+request whose own URL is `http://localhost:<port>` is dialled over plain http to it, and only there: a redirect is
+admitted as https alone, so loopback is never reached through one (`redirect-off-list`), a stream is wss alone, and
+https to `localhost` isn't admitted by a loopback entry. `Hosts::said()` is what the product says on Health: each
+declared class with its bound and how many hosts it has now, and each loopback entry by its port, never a site's name. A
+reload that adds a host shows there as its class's count.
 
 ### 5a. The stream face, and the stream machine (Socket Mode; SLACK.md §4, K's must m/69545)
 

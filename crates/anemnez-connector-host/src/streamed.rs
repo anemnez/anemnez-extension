@@ -146,7 +146,7 @@ impl Client {
             Ok(url) => url,
             Err(_) => return Answering::Refused(Refused::Malformed { url: request.url }),
         };
-        if let Err(refused) = self.admit(&url, "https") {
+        if let Err(refused) = self.admit_request(&url) {
             return Answering::Refused(refused);
         }
         let StreamedRequest { method, headers, body, bound, silence, credentials, .. } = request;

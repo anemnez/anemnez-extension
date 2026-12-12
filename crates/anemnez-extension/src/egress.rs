@@ -71,6 +71,29 @@ impl Egress {
     }
 }
 
+/// The one host a loopback entry names (D m/83287): the instance's own host, never an address, a private range or
+/// another name.
+pub const EGRESS_LOOPBACK_HOST: &str = "localhost";
+
+impl Egress {
+    /// Whether it is a loopback entry of an operator's config: [`EGRESS_LOOPBACK_HOST`] exactly, a port past 0, and
+    /// `why` as any entry's. A loopback entry is dialled over plain http and is never a manifest's (D m/83287).
+    ///
+    /// # Errors
+    /// [`EGRESS_MALFORMED`], saying which.
+    pub fn check_loopback(&self) -> Result<(), String> {
+        if self.host != EGRESS_LOOPBACK_HOST {
+            return Err(format!(
+                "{EGRESS_MALFORMED}: a loopback entry names {EGRESS_LOOPBACK_HOST} and its port, never another host"
+            ));
+        }
+        if self.port == 0 {
+            return Err(format!("{EGRESS_MALFORMED}: a loopback entry's port is 0"));
+        }
+        check_why(&format!("loopback :{}", self.port), &self.why)
+    }
+}
+
 /// `host`, an exact lowercase DNS name of two labels or more, each `[a-z0-9-]` of 1 to 63 not starting or ending with
 /// `-`, at most 253 in all, its last label not all digits (no IP literal). The one rule for an entry's host and a
 /// class's bound.

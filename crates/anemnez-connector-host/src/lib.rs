@@ -38,7 +38,8 @@ use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_rustls::rustls::{self, ClientConfig, RootCertStore};
 use url::{Host, Url};
 
-pub use anemnez_extension::egress::{Class, Egress, EgressClass};
+use anemnez_extension::egress::EGRESS_MALFORMED;
+pub use anemnez_extension::egress::{Class, EGRESS_LOOPBACK_HOST, Egress, EgressClass};
 
 pub mod bindings;
 pub mod call_host;
@@ -201,12 +202,23 @@ pub const MAX_REDIRECTS: usize = 5;
 pub struct RunTime {
     pub class: Class,
     pub entry: Egress,
+    /// An operator's loopback entry (D m/83287): [`EGRESS_LOOPBACK_HOST`] on its port, dialled over plain http by a
+    /// request, never by a redirect or a stream, and said on Health ([`Hosts::said`]).
+    pub loopback: bool,
 }
 
 impl RunTime {
     #[must_use]
     pub fn new(class: Class, entry: Egress) -> Self {
-        Self { class, entry }
+        Self { class, entry, loopback: false }
+    }
+
+    /// An operator-configured loopback entry: plain http to [`EGRESS_LOOPBACK_HOST`] on `port`, for `why`, as an entry
+    /// of the product's own config says `loopback = true`.
+    #[must_use]
+    pub fn loopback(port: u16, why: &str) -> Self {
+        let entry = Egress::new(EGRESS_LOOPBACK_HOST, why).on_port(port);
+        Self { class: Class::OperatorConfigured, entry, loopback: true }
     }
 }
 
@@ -241,7 +253,17 @@ impl Hosts {
                 ));
                 continue;
             };
-            if let Err(why) = host.entry.check().and_then(|()| class.admits(&host.entry.host)) {
+            // A loopback entry is the instance's own host, not a site: no bound names it, and only an operator
+            // configures one (a person grants a remote, never this host).
+            let checked = match (host.loopback, host.class) {
+                (true, Class::OperatorConfigured) => host.entry.check_loopback(),
+                (true, class) => Err(format!(
+                    "{EGRESS_MALFORMED}: a {class} host is never loopback; only an operator's config says loopback = \
+                     true"
+                )),
+                (false, _) => host.entry.check().and_then(|()| class.admits(&host.entry.host)),
+            };
+            if let Err(why) = checked {
                 refused.push(why);
             }
         }
@@ -256,6 +278,27 @@ impl Hosts {
     #[must_use]
     pub fn now(&self) -> Arc<[RunTime]> {
         Arc::clone(&self.list.borrow())
+    }
+
+    /// What the product says on Health of its run-time hosts (D m/83287, m/83328): each declared class, its bound and
+    /// how many hosts it has now, and each loopback entry by its port, never a site's name. A reload that adds a host
+    /// shows here as its class's count. Pure over the last set.
+    #[must_use]
+    pub fn said(&self) -> Vec<String> {
+        let now = self.now();
+        let mut said = Vec::new();
+        for class in self.classes.iter() {
+            let hosts = now.iter().filter(|r| r.class == class.class && !r.loopback).count();
+            let noun = if hosts == 1 { "host" } else { "hosts" };
+            said.push(match &class.within {
+                Some(bound) => format!("{} within {bound}: {hosts} {noun}", class.class),
+                None => format!("{}: {hosts} {noun}", class.class),
+            });
+            for r in now.iter().filter(|r| r.class == class.class && r.loopback) {
+                said.push(format!("{}: loopback http on :{}", class.class, r.entry.port));
+            }
+        }
+        said
     }
 }
 
@@ -357,7 +400,24 @@ impl Client {
     /// reads it now.
     fn admit(&self, url: &Url, scheme: &str) -> Result<(), Refused> {
         let run_time = self.run_time.borrow();
-        admit(self.list.iter().chain(run_time.iter().map(|r| &r.entry)), url, scheme)
+        let remote = run_time.iter().filter(|r| !r.loopback).map(|r| &r.entry);
+        admit(self.list.iter().chain(remote), url, scheme)
+    }
+
+    /// Whether a request's first `url` may be dialled: https as [`Client::admit`] reads it, or plain http to an
+    /// operator's loopback entry on its port. Only a request's own URL: a redirect is read by [`Client::admit`] alone,
+    /// so loopback is never reached through one.
+    pub(crate) fn admit_request(&self, url: &Url) -> Result<(), Refused> {
+        if url.scheme() != "http" {
+            return self.admit(url, "https");
+        }
+        let run_time = self.run_time.borrow();
+        let loopback = run_time.iter().filter(|r| r.loopback).map(|r| &r.entry);
+        match admit(loopback, url, "http") {
+            Ok(()) => Ok(()),
+            Err(Refused::NotListed { .. }) => Err(Refused::NotHttps { url: url.as_str().to_owned() }),
+            Err(refused) => Err(refused),
+        }
     }
 
     /// One request, its redirects followed on the list only, all within `request.bound` on the injected clock.
@@ -366,7 +426,7 @@ impl Client {
             Ok(url) => url,
             Err(_) => return Outcome::Refused(Refused::Malformed { url: request.url }),
         };
-        if let Err(refused) = self.admit(&url, "https") {
+        if let Err(refused) = self.admit_request(&url) {
             return Outcome::Refused(refused);
         }
         let Request { method, headers, body, bound, max_body, credentials, .. } = request;
@@ -468,11 +528,16 @@ impl Client {
             Ok(stream) => stream,
             Err(e) => return Err(Failed::NotSent(format!("dial {host}:{port}: {e}"))),
         };
-        let tls = match self.tls.connect(name, stream).await {
-            Ok(tls) => tls,
-            Err(e) => return Err(Failed::NotSent(format!("TLS with {host}: {e}"))),
+        // Plain only for a loopback entry, which admit_request alone lets through: every other hop is TLS.
+        let io: Box<dyn Io> = if url.scheme() == "http" {
+            stream
+        } else {
+            match self.tls.connect(name, stream).await {
+                Ok(tls) => Box::new(tls),
+                Err(e) => return Err(Failed::NotSent(format!("TLS with {host}: {e}"))),
+            }
         };
-        let (mut sender, connection) = match hyper::client::conn::http1::handshake(TokioIo::new(tls)).await {
+        let (mut sender, connection) = match hyper::client::conn::http1::handshake(TokioIo::new(io)).await {
             Ok(pair) => pair,
             Err(e) => return Err(Failed::NotSent(format!("HTTP with {host}: {e}"))),
         };
@@ -480,7 +545,8 @@ impl Client {
         let mut out = http::Request::builder().method(method.clone()).uri(path_and_query(url));
         if let Some(map) = out.headers_mut() {
             map.extend(headers.iter().map(|(k, v)| (k.clone(), v.clone())));
-            let authority = if port == 443 { host.to_owned() } else { format!("{host}:{port}") };
+            let authority =
+                if Some(port) == default_port(url.scheme()) { host.to_owned() } else { format!("{host}:{port}") };
             if let Ok(value) = HeaderValue::from_str(&authority) {
                 map.insert(HOST, value);
             }
@@ -629,6 +695,15 @@ fn path_and_query(url: &Url) -> String {
     match url.query() {
         Some(query) => format!("{}?{query}", url.path()),
         None => url.path().to_owned(),
+    }
+}
+
+/// The port a URL of `scheme` means when it names none.
+fn default_port(scheme: &str) -> Option<u16> {
+    match scheme {
+        "https" => Some(443),
+        "http" => Some(80),
+        _ => None,
     }
 }
 
