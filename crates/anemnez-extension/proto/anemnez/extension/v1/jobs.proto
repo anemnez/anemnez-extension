@@ -23,7 +23,7 @@ service Jobs {
   // any other refuses it `job-not-here` and runs nothing, so a Start asked again reaches the one that may hold it or is
   // refused. A face picks the instance once, for the first Start, keeps it with the call_id, and if that one can't be
   // reached says Unclear naming it, never a Start elsewhere.
-  // Refused, by name: `call-id-missing`, `instance-missing`, `job-not-here`, `call-id-taken`, `method-unknown`, `method-not-long` (call it directly),
+  // Refused, by name: `call-id-missing`, `instance-missing`, `job-not-here`, `instance-data-lost`, `call-id-taken`, `method-unknown`, `method-not-long` (call it directly),
   // `jobs-at-most` (naming the cap reached, per caller or per product), `job-host-starting`, and each gate's own.
   rpc Start(JobStartRequest) returns (JobStartReply);
   // A job's state, waiting for its ending at most `within_secs`. Answers the ending (and, to its caller, the reply) once
@@ -43,13 +43,17 @@ message JobStartRequest {
   // The call's id, minted by the caller and kept when it asks again: a Start whose answer was lost (Unclear) is asked
   // again under the same id and answers the same job, so the work runs once (rule 5). Required.
   string call_id = 3;
-  // The instance meant to hold the job, by its id as its Describe says it (`DescribeReply.instance`): chosen by the
-  // caller for the first Start and kept with the call_id for every Start asked again. Required.
+  // The instance meant to hold the job, whole as its Describe says it (`DescribeReply.instance`,
+  // `<instance id>.<data id>`): chosen by the caller for the first Start and kept with the call_id for every Start
+  // asked again. Required. A face finds the host by the part before the dot; only the holder compares the rest. An
+  // instance whose id matches but whose data id doesn't lost its data since: it refuses `instance-data-lost`, saying
+  // whether the work ran is unknown (read the product), and runs nothing.
   string instance = 4;
 }
 
 message JobStartReply {
-  // The job's name, `job/<instance>/<id>`: `<instance>` is the holding instance's id, never its product or a label,
+  // The job's name, `job/<instance>/<id>`: `<instance>` is the holding instance whole (`<instance id>.<data id>`, as
+  // its Describe says it), never its product or a label,
   // since many hosts run one product, so a face on another host reaches that one. A product running alone uses an id
   // it keeps in its own data, so a name still holds after a restart.
   string job = 1;
