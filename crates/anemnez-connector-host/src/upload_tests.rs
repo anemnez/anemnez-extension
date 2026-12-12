@@ -154,7 +154,15 @@ async fn an_unreadable_file_is_refused_before_any_dial() {
     let dir = tempfile::tempdir().expect("a dir");
     let a_dir = Upload::new(Method::PUT, &format!("https://{NAME}/o"), dir.path(), SILENCE);
     assert!(matches!(w.client.upload(a_dir).await, Outcome::Refused(Refused::BodyUnreadable { .. })));
-    assert!(w.dial.dialled().is_empty());
+    // A file this process may not read (E's must unreadable-is-dialled, m/87245): its metadata reads and its body never
+    // does, so it is refused before the dial too.
+    let (locked, _) = file_of(16);
+    std::fs::set_permissions(locked.path(), std::os::unix::fs::PermissionsExt::from_mode(0o000)).expect("chmod");
+    let no_read = Upload::new(Method::PUT, &format!("https://{NAME}/o"), locked.path(), SILENCE);
+    let refused = w.client.upload(no_read).await;
+    let denied = matches!(&refused, Outcome::Refused(Refused::BodyUnreadable { why }) if why.contains("ermission"));
+    assert!(denied, "{refused:?}");
+    assert!(w.dial.dialled().is_empty(), "nothing dialled: {:?}", w.dial.dialled());
 }
 
 /// A 307 sends the file again from its start to where it points, and a 303 turns the PUT into a GET with no body, as

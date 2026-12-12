@@ -557,6 +557,13 @@ impl Client {
             Ok(name) => name,
             Err(e) => return Err(Failed::Refused(Refused::IpLiteral { host: format!("{host}: {e}") })),
         };
+        // A file is opened afresh for each hop, before anything is dialled: one this process can't read (absent, a
+        // directory, no permission) is refused with nothing dialled, and a 307 or 308 sends it again from its start
+        // (E's must unreadable-is-dialled, m/87245).
+        let sending = match body.open().await {
+            Ok(sending) => sending,
+            Err(why) => return Err(Failed::Refused(Refused::BodyUnreadable { why })),
+        };
         let plain = url.scheme() == "http";
         let dialled = if plain { self.dial_loopback(port).await } else { self.dial.dial(host, port).await };
         let stream = match dialled {
@@ -589,11 +596,6 @@ impl Client {
                 map.insert(CONTENT_LENGTH, HeaderValue::from(body.length()));
             }
         }
-        // A file is opened afresh for each hop, so a 307 or 308 sends it again from its start.
-        let sending = match body.open().await {
-            Ok(sending) => sending,
-            Err(why) => return Err(Failed::Refused(Refused::BodyUnreadable { why })),
-        };
         let out = match out.body(sending) {
             Ok(out) => out,
             Err(e) => return Err(Failed::Refused(Refused::NotHttps { url: format!("{url}: {e}") })),
