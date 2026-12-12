@@ -22,7 +22,7 @@ fn open(dir: &Path) -> LogMapChain {
 async fn read(chain: &LogMapChain, from: u64) -> (Vec<(u64, Record)>, u64, u64) {
     match chain.since(from, BOUND).await {
         Since::Read { records, through, tail } => (records, through, tail),
-        Since::Unclear => panic!("the log didn't read"),
+        other @ (Since::Unclear | Since::Refused { .. }) => panic!("the log didn't read: {other:?}"),
     }
 }
 
@@ -107,7 +107,7 @@ async fn the_id_maps_host_mints_one_id_per_key_over_the_log() {
     assert_eq!(second.mint("slack.com", "C1", "b1", BOUND).await, Minted::Id(id.clone()), "the first's id stands");
     let (records, _, tail) = match chain.since(0, BOUND).await {
         Since::Read { records, through, tail } => (records, through, tail),
-        Since::Unclear => panic!("the log didn't read"),
+        other @ (Since::Unclear | Since::Refused { .. }) => panic!("the log didn't read: {other:?}"),
     };
     assert_eq!(tail, 1, "one Mapped on the chain, never a second id");
     let resumed = IdMaps::new(chain, clock.clock(), policy(1), draws(3), &records, tail);
@@ -134,5 +134,32 @@ async fn a_broken_tail_refuses_the_append_by_name() {
         other @ (Appended::Recorded { .. } | Appended::Moved { .. } | Appended::Fenced | Appended::Unclear) => {
             panic!("a broken chain is refused by name: {other:?}")
         }
+    }
+}
+
+/// A record past the read's seq that isn't the id map's is a broken chain: the read says so by name, and a mint over
+/// it answers NotYet naming it, never reading again until its bound (M's [since-says-a-broken-record]). Red with the
+/// broken record read as unclear: the mint backs off and reads until its bound passes.
+#[tokio::test]
+async fn a_broken_record_is_said_by_the_read_and_the_mint() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let clock = ManualClock::new();
+    let chain = LogMapChain::open(dir.path(), clock.clock()).expect("opened").0;
+    let foreign = encode("another.kind", "{}").expect("encoded");
+    chain
+        .log
+        .with(move |log| log.append_stream_expecting(STREAM, &[foreign.as_slice()], Append::default(), Some(0)).is_ok())
+        .await
+        .expect("the owner answers")
+        .then_some(())
+        .expect("the foreign entry landed");
+    match chain.since(0, BOUND).await {
+        Since::Refused { why } => assert!(why.starts_with("idmap: the record at 0"), "{why}"),
+        other @ (Since::Read { .. } | Since::Unclear) => panic!("a broken chain is said by name: {other:?}"),
+    }
+    let maps = IdMaps::new(Arc::new(chain), clock.clock(), policy(1), draws(1), &[], 0);
+    match maps.mint("slack.com", "C1", "b1", BOUND).await {
+        Minted::NotYet { why } => assert!(why.starts_with("the chain is broken: idmap: the record at 0"), "{why}"),
+        Minted::Id(id) => panic!("no id over a broken chain: {id}"),
     }
 }

@@ -14,7 +14,8 @@
 //!   share one product's log: across instances, the Holder's fence is what deposes the older holder.
 //! - **Bounded** (rule 4): each ask is timed out at the bound its caller hands in; past it, the answer is unclear
 //!   ([`Appended::Unclear`], [`Since::Unclear`]), and an append that landed unseen is settled by the id map's read,
-//!   by value (rule 5).
+//!   by value (rule 5). A record that reads but isn't the id map's is a broken chain, refused by name on an append and
+//!   on a read ([`Appended::Refused`], [`Since::Refused`]), never retried.
 //! - **Never dropped**: the log keeps no retention, since a dropped `Mapped` would give its key a second id.
 
 use std::path::Path;
@@ -42,7 +43,9 @@ pub const KIND: &str = "connector.idmap";
 /// The most records one read answers: a page, and the id map's host reads on to the tail.
 pub const PAGE: usize = 256;
 
-/// The id map log's settings: synced appends, and no retention.
+/// The id map log's settings: synced appends, and no retention. The log grows with the map, and every byte of it counts
+/// against the host's disk budget (rule 12): a retention here would drop a `Mapped` and give its key a second id, so
+/// none is ever added (M's [idmap-retention-said]).
 #[must_use]
 pub fn settings() -> Settings {
     Settings { retention: Retention { max_age_ms: None, max_bytes: None, max_segments: None }, ..Settings::default() }
@@ -196,10 +199,8 @@ fn since(log: &Partition, from: u64) -> Since {
     for (at, entry) in read.entries {
         match entry_at(&entry.message, at) {
             Ok(entry) => records.push((at + 1, Record::from(entry.record))),
-            Err(why) => {
-                tracing::warn!(%why, "an id map record didn't read");
-                return Since::Unclear;
-            }
+            // It read but isn't an id map record: a broken chain, by name (M's [since-says-a-broken-record]).
+            Err(why) => return Since::Refused { why },
         }
         through = at + 1;
     }

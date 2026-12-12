@@ -773,9 +773,16 @@ next position. An append is conditional on the tail through hydramq-log's expect
 now), and carries its fence in the entry: one older than the tail's, the newest since fences only rise along the
 chain, is `Fenced`. The condition holds only within the one owner: hydramq-log admits one writer per partition and
 the owner's thread runs each ask whole, so across instances the Holder's fence is what deposes the older holder.
-Each ask is bounded by its caller's bound, past it `Unclear`; the log keeps no retention, since a dropped `Mapped`
-would give its key a second id. Rows: an append lands only at its tail and under the newest fence, every record reads
-back by seq after a restart, and `IdMaps` mints one id per key over it across two holders.
+Each ask is bounded by its caller's bound, past it `Unclear`, and a read the disk failed is `Unclear` too; a record
+that reads but isn't the id map's is a broken chain, `Refused` by name on an append and on a read (`Since::Refused`,
+which `IdMaps` answers as `NotYet` naming it, never reading again). The log keeps no retention, since a dropped
+`Mapped` would give its key a second id: it grows with the map, against the host's disk budget (rule 12). Rows: an
+append lands only at its tail and under the newest fence, every record reads back by seq after a restart, a broken
+record is said by the read and the mint, and `IdMaps` mints one id per key over it across two holders.
+
+**Breaking in 0.13** (M's [since-gains-a-variant-breaking], m/85825): `Since` gained `Refused`, and `Since` and
+`Appended` are `#[non_exhaustive]` from here, so a crate outside anemnez-connector-host that matches either needs a
+`_` arm; the next variant is additive.
 
 ### 6c. Reach (adopted: `hydramq_message::Reach`, MESSAGE.md §7)
 

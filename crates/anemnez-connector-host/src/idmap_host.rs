@@ -22,8 +22,9 @@ use tokio::sync::watch;
 use crate::host::Draws;
 use crate::stream_host::{Answer, inner};
 
-/// The chain's answer to one conditional append.
+/// The chain's answer to one conditional append. Non-exhaustive, so a variant added later breaks no matcher.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Appended {
     /// Appended as record `seq`, one past the tail it was conditional on.
     Recorded { seq: u64 },
@@ -37,17 +38,18 @@ pub enum Appended {
     Unclear,
 }
 
-/// The chain's answer to a read of the records after a seq.
+/// The chain's answer to a read of the records after a seq. Non-exhaustive (M's [since-gains-a-variant-breaking]).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Since {
     /// The id-map records in `(from, through]`, each with its seq: every one in that span, none skipped. `through` is
     /// the last seq the read covered, of any kind (a page may end short of the tail), and `tail` the chain's tail.
-    Read {
-        records: Vec<(u64, Record)>,
-        through: u64,
-        tail: u64,
-    },
+    Read { records: Vec<(u64, Record)>, through: u64, tail: u64 },
+    /// No plain answer: a timeout, a read the disk failed. Asked again.
     Unclear,
+    /// A record past `from` reads but isn't an id-map record: a broken chain, said by name and never retried (M's
+    /// [since-says-a-broken-record]). The why names no record's bytes.
+    Refused { why: String },
 }
 
 /// The registry's chain, as the id map's host sees it: Registry's id-map face (§4's host), typed, since the map reads
@@ -220,9 +222,10 @@ impl IdMaps {
             loop {
                 let Some(left) = self.left(deadline) else { return not_yet("the bound passed reading the chain") };
                 match self.read(left).await {
-                    Some(true) => break,
-                    Some(false) => continue,
-                    None => {}
+                    Ok(Some(true)) => break,
+                    Ok(Some(false)) => continue,
+                    Ok(None) => {}
+                    Err(why) => return not_yet(&format!("the chain is broken: {why}")),
                 }
                 let jitter = self.state().draws.next();
                 let wait = self.inner.policy.backoff.next_delay(misses, jitter).min(left);
@@ -238,8 +241,9 @@ impl IdMaps {
     }
 
     /// Read one page past the fold's tail and apply it: `Some(true)` when the fold has reached the chain's tail,
-    /// `Some(false)` when it moved but is behind, `None` when the read didn't answer or moved nothing.
-    async fn read(&self, left: Duration) -> Option<bool> {
+    /// `Some(false)` when it moved but is behind, `None` when the read didn't answer or moved nothing, and the chain's
+    /// why when it is broken.
+    async fn read(&self, left: Duration) -> Result<Option<bool>, String> {
         let from = self.state().tail;
         let call = self.inner.chain.since(from, inner(left));
         match self.inner.clock.timeout(inner(left), call).await {
@@ -247,11 +251,12 @@ impl IdMaps {
                 let mut state = self.state();
                 let moved = through > from;
                 if !take(&mut state, from, &records, through) || (!moved && tail > from) {
-                    return None;
+                    return Ok(None);
                 }
-                Some(state.tail >= tail)
+                Ok(Some(state.tail >= tail))
             }
-            Ok(Since::Unclear) | Err(_) => None,
+            Ok(Since::Refused { why }) => Err(why),
+            Ok(Since::Unclear) | Err(_) => Ok(None),
         }
     }
 
