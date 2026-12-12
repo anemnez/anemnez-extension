@@ -10,7 +10,9 @@
 //! - **What it carries:** text frames in and out, each at most `max_frame` bytes ([`Frame::TooLarge`] past it); pings
 //!   answered by the face itself, every frame or ping in counted as [`Frame::Progress`]; a close from either side said
 //!   as [`Frame::Closed`]. Past opening the face holds no bound of its own: the stream machine's silence bound ends a
-//!   quiet stream (rule 4), the host bounds each [`Stream::send`] on its clock, and dropping the stream closes it.
+//!   quiet stream (rule 4), the host bounds each [`Stream::send`] on its clock, and dropping the stream closes it. A
+//!   stream that is over (closed, too large, or its grant revoked) drops its socket at once, so the vendor sees the
+//!   connection end then, never only when the caller lets the stream go (E's nit revoked-closes-the-socket).
 //!
 //! What a frame means (an envelope, a disconnect, a hello) is the vendor's adapter's; when to open, ack or close is the
 //! stream machine's (`anemnez_connector::stream`).
@@ -92,7 +94,8 @@ type Socket = WebSocketStream<Flagged<TlsStream<Box<dyn Io>>>>;
 
 /// An open stream. Dropping it closes it.
 pub struct Stream {
-    ws: Box<Socket>,
+    /// The socket, until the stream is over: then dropped, closing the connection.
+    ws: Option<Box<Socket>>,
     max_frame: usize,
     over: Option<Frame>,
     grant: crate::Grant,
@@ -112,13 +115,16 @@ impl Stream {
         if let Some(over) = &self.over {
             return over.clone();
         }
+        let Some(ws) = self.ws.as_mut() else {
+            return Frame::Closed { why: "the stream is over".into() };
+        };
         let frame = tokio::select! {
             biased;
             why = self.grant.revoked() => Frame::Closed { why },
-            frame = read(&mut self.ws, self.max_frame) => frame,
+            frame = read(ws, self.max_frame) => frame,
         };
         if matches!(frame, Frame::TooLarge { .. } | Frame::Closed { .. }) {
-            self.over = Some(frame.clone());
+            self.end(frame.clone());
         }
         frame
     }
@@ -134,13 +140,20 @@ impl Stream {
         }
         if let Err(why) = self.grant.still() {
             let over = Frame::Closed { why };
-            self.over = Some(over.clone());
+            self.end(over.clone());
             return Err(format!("the stream is over: {over:?}"));
         }
         if text.len() > self.max_frame {
             return Err(format!("too large: {} bytes, past max_frame {}", text.len(), self.max_frame));
         }
-        self.ws.send(Message::text(text)).await.map_err(|e| format!("the stream broke while sending: {e}"))
+        let Some(ws) = self.ws.as_mut() else { return Err("the stream is over".into()) };
+        ws.send(Message::text(text)).await.map_err(|e| format!("the stream broke while sending: {e}"))
+    }
+
+    /// The stream is over: said again on every read, and its socket dropped now, so the connection closes.
+    fn end(&mut self, over: Frame) {
+        self.over = Some(over);
+        drop(self.ws.take());
     }
 }
 
@@ -219,7 +232,7 @@ impl Client {
         match tokio_tungstenite::client_async_with_config(upgrade, flagged, Some(config)).await {
             Ok((ws, _)) => {
                 let grant = self.grant(host, port);
-                Opening::Open(Stream { ws: Box::new(ws), max_frame: request.max_frame, over: None, grant })
+                Opening::Open(Stream { ws: Some(Box::new(ws)), max_frame: request.max_frame, over: None, grant })
             }
             Err(WsError::Http(response)) if response.status().is_redirection() => {
                 Opening::Refused(Refused::RedirectUnfollowable {

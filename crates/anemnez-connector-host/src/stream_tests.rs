@@ -277,16 +277,19 @@ async fn a_frame_past_max_frame_is_too_large_either_way() {
 
 /// J's should revoke-reaches-open-streams (m/84083): a stream opened to a granted host ends `Closed` once a set drops
 /// the host, even while its read is waiting on a vendor that keeps the socket open, and nothing more is sent on it.
-/// SEEN RED with the grant checked at open only.
+/// E's nit revoked-closes-the-socket (m/84089): the vendor sees the connection end at the revoke, while the caller
+/// still holds the stream. SEEN RED with the grant checked at open only, and with the socket kept until the drop.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stream_to_a_host_no_longer_granted_ends_while_it_waits() {
     let pki = pki(&[NAME]);
     let (w, hosts) = granted_world(&pki);
     hosts.set(vec![granted(NAME)]).expect("granted");
+    let (done, peer_closed) = tokio::sync::oneshot::channel();
     serve_ws(&w.net, 443, &pki, |mut ws, saw| async move {
         let _ = ws.send(Message::text("hello")).await;
         // Keeps the socket open, saying nothing more, until the client goes.
         while hear(&mut ws, &saw).await.is_some() {}
+        let _ = done.send(());
     });
     let mut stream = opened(w.client.stream(open(wss(443, "/link"))).await);
     assert_eq!(within(&w.clock, "the first frame", stream.next()).await, Frame::Text("hello".into()));
@@ -297,4 +300,6 @@ async fn a_stream_to_a_host_no_longer_granted_ends_while_it_waits() {
     assert!(matches!(&closed, Frame::Closed { why } if why.contains("no longer granted")), "{closed:?}");
     assert_eq!(within(&w.clock, "the next frame", stream.next()).await, closed, "over, and said again");
     assert!(stream.send("late".into()).await.is_err(), "nothing is sent on a revoked stream");
+    within(&w.clock, "the vendor seeing the connection end", peer_closed).await.expect("the vendor's read ended");
+    drop(stream);
 }
