@@ -47,6 +47,7 @@ pub mod decide_host;
 mod host;
 pub mod idmap_host;
 pub mod idmap_log;
+pub mod logged;
 pub mod owned;
 pub mod stream;
 pub mod stream_host;
