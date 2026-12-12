@@ -132,10 +132,11 @@ fn the_describe_reply_is_the_protos() {
             "string digest",
             "repeated MethodShown shown",
             "optional EventRegistry registry",
-            "string instance"
+            "string instance",
+            "string run"
         ],
         "DescribeReply holds 1 to 3; DescribeEvents holds 4 over the same bytes (CONTRACT.md §1a); 5 is the answering \
-         instance, outside the digest (§7)"
+         instance and 6 this serve's run, both outside the digest (§7, §1a)"
     );
     let events: Vec<String> = assignments(protos::OPTIONS, "message", "EventRegistry")
         .into_iter()
