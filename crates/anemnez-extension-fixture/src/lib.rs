@@ -361,7 +361,10 @@ async fn serve_with(
         clock.clone(),
         keys.unwrap_or_else(|| Arc::new(NoKeysYet)),
         Arc::new(MemoryNonces::new(clock.clone())),
-    );
+    )
+    // Its own methods' fields the caller fills (Wait's member), checked against each call's token as the SDK checks a
+    // product's (ergon:M/field-filled).
+    .caller_fields(&anemnez_extension::descriptor::check_descriptor(variant.file_descriptor_set()).unwrap_or_default());
     let unary = verifying.then(|| Arc::new(verifier.clone()));
     let orient =
         Arc::new(OrientHold { held: tokio::sync::watch::Sender::new(false), holding: tokio::sync::Notify::new() });

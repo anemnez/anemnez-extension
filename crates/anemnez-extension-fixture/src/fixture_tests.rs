@@ -170,7 +170,8 @@ async fn the_good_fixture_answers_over_its_socket() {
 
     // Wait owns its budget on the fixture's clock: it answers only once that clock has moved.
     let mut waiting = fixture.clone();
-    let wait = tokio::spawn(async move { waiting.wait(pb::WaitRequest { timeout_ms: 30_000 }).await });
+    let wait =
+        tokio::spawn(async move { waiting.wait(pb::WaitRequest { timeout_ms: 30_000, ..Default::default() }).await });
     assert!(manual.until_waiting(1, Duration::from_secs(30)).await, "the wait parks on the clock");
     assert!(!wait.is_finished());
     manual.advance(Duration::from_secs(30)).await;
@@ -211,6 +212,19 @@ async fn the_fixture_serves_the_contracts_own_services() {
     fixture.hold(pb::HoldRequest { repo: "agora".into(), why: "after as_of".into() }).await.expect("held again");
     let event = events.message().await.expect("reads").expect("the hold's event");
     assert_eq!((event.kind.as_str(), event.payload), ("held", b"agora".to_vec()));
+}
+
+/// Wait's request says who fills two of its fields, read from the descriptor protoc wrote: `member` the caller,
+/// `now_ms` the face, and `timeout_ms` its user (CONTRACT.md a-field-may-say-who-fills-it). No other request says one.
+#[test]
+fn wait_says_who_fills_its_fields() {
+    use anemnez_extension::filled::Filled;
+    let methods = check_descriptor(Variant::Good.file_descriptor_set()).expect("admitted");
+    let wait = methods.iter().find(|m| m.path.ends_with("/Wait")).expect("Wait offered");
+    let filled: Vec<(&str, Option<Filled>)> = wait.input.iter().map(|f| (f.name.as_str(), f.filled)).collect();
+    assert_eq!(filled, [("timeout_ms", None), ("member", Some(Filled::Caller)), ("now_ms", Some(Filled::Face))]);
+    let others = methods.iter().filter(|m| !m.path.ends_with("/Wait"));
+    assert!(others.flat_map(|m| &m.input).all(|f| f.filled.is_none()), "no other request says who fills a field");
 }
 
 /// Snapshot's reply tags two bytes fields as images, one singular and one repeated, named with two words so a
@@ -427,6 +441,41 @@ async fn a_verifying_fixture_admits_only_a_token_minted_for_this_call() {
     assert_eq!(refused(client.get(ask(Some(elsewhere))).await), "not-for-you", "another instance's audience");
     let other_body = minter.mint("agent:01a@substrate:01substrate", &audience, &method, b"another request", now);
     assert_eq!(refused(client.get(ask(Some(other_body))).await), "call-mismatch", "another request's bytes");
+}
+
+/// The must caller-never-trusted (D m/83881) through the shared verify path, as every face's call meets it: Wait's
+/// `member` is filled by the caller, so a token's own subject there is admitted, and another's is refused
+/// `caller-field-not-yours` with permission denied, though the token is good for that very request. SEEN RED with the
+/// fixture's verifier handed no methods (another's member admitted).
+#[tokio::test]
+async fn a_caller_field_naming_another_is_refused_through_the_verify_path() {
+    use prost::Message as _;
+    let manual = ManualClock::starting_at_unix_secs(1_790_000_000);
+    let now = u64::try_from(manual.clock().now_wall().unix_millis()).expect("after 1970");
+    let minter = crate::TestMinter::new("01substrate", [7; 32]);
+    let keys = minter.keys();
+    keys.set_admit_absent(false);
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let running =
+        crate::serve_verifying(dir.path(), manual.clock(), Variant::Good, keys).await.expect("serves verifying");
+    let audience = format!("fixture@1/{}", crate::INSTANCE_ID);
+    let method = format!("/{}/Wait", pb::fixture_server::SERVICE_NAME);
+    let subject = "agent:01a@substrate:01substrate";
+    let mut client = pb::fixture_client::FixtureClient::new(running.channel().await.expect("dials"));
+    let ask = |member: &str| {
+        let message = pb::WaitRequest { timeout_ms: 0, member: member.into(), now_ms: now };
+        let token = minter.mint(subject, &audience, &method, &message.encode_to_vec(), now);
+        let mut request = tonic::Request::new(message);
+        request
+            .metadata_mut()
+            .insert(anemnez_extension::principal::GRPC_METADATA_KEY, token.parse().expect("a metadata value"));
+        request
+    };
+    client.wait(ask(subject)).await.expect("the caller's own member is admitted");
+    client.wait(ask("")).await.expect("an empty member is the face's to fill");
+    let refused = client.wait(ask("agent:02b@substrate:01substrate")).await.expect_err("another's member");
+    assert_eq!(refused.code(), tonic::Code::PermissionDenied);
+    assert_eq!(refused.message(), anemnez_extension::refusal::CALLER_FIELD_NOT_YOURS);
 }
 
 /// `serve` is as it was: every unary call is admitted, with no token or any token (M m/82278: additive).
