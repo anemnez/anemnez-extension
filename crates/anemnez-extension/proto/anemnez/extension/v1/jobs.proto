@@ -18,7 +18,9 @@ service Jobs {
   // whatever its state, and never runs the work again. With another method or request it is refused `call-id-taken`,
   // naming that job: the job keeps a digest of its method and request to judge by, never on the log (a short request
   // could be guessed from it). A call_id is remembered as long as its job is, at least 24 h past its ending, and a
-  // restart forgets none of them: a Start asked again across a restart answers the job it started.
+  // restart forgets none of them: a Start asked again across a restart answers the job it started. An id is held by
+  // the instance that took the Start, never judged across instances: a face asks a Start again only of the instance it
+  // first asked, and if that one can't be reached the call stays Unclear, never a Start elsewhere.
   // Refused, by name: `call-id-missing`, `call-id-taken`, `method-unknown`, `method-not-long` (call it directly),
   // `jobs-at-most` (naming the cap reached, per caller or per product), `job-host-starting`, and each gate's own.
   rpc Start(JobStartRequest) returns (JobStartReply);
@@ -82,6 +84,9 @@ message JobGetReply {
   // The wait this Get held, in seconds: `within_secs` or the holder's cap, whichever is less; 0 when it was already
   // ended.
   uint32 waited_secs = 11;
+  // When the job's bound passes, for RUNNING: Unix milliseconds, the holder's Wall clock. By then it has ended, UNCLEAR
+  // at worst, so a caller asking by name knows when to ask last.
+  uint64 due_ms = 12;
 }
 
 enum JobState {

@@ -965,7 +965,11 @@ Unclear (never failed), a job open across a restart ends Unclear, and caps per c
   request answers the same job (`again`), so a retry after an Unclear Start never runs the work twice (rule 5); with
   another method or request it is `call-id-taken`, naming that job, judged by a digest the job keeps off the log. An id
   is remembered as long as its job, at least 24 h past its ending, and across a restart, so the retry the id exists for
-  never runs twice; `job-unknown` also says the id is free. A method that isn't long is `method-not-long`: call it
+  never runs twice; `job-unknown` also says the id is free. **An id holds at one instance** (E's must): the one that
+  took the Start keeps it, never judged across instances, so a face asks a Start again only of the instance it first
+  asked (the same socket, or the same instance id through Reach), and if that one can't be reached the call stays
+  Unclear, never a Start elsewhere. A product running alone is the same case. A RUNNING job says `due_ms`, when its
+  bound passes. A method that isn't long is `method-not-long`: call it
   directly.
 - **Get is the one bounded wait by name** (rule 14). `Jobs.Get {job, within_secs}` answers the ending (`REPLIED` with
   the reply, `REFUSED` or `UNCLEAR` with its `Teaching`), or the job's state at its bound. `within_secs` 0 is the state
