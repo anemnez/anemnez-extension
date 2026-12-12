@@ -533,6 +533,16 @@ face as built bytes, never as anything read from its log or measured; `-serve` c
 for the life of the process. `stable::the_static_half_is_byte_stable` covers field 4: Describe read on start, after a
 change of state and after a restart answers it byte for byte. `shown` (field 3) stays outside the digest, as before.
 
+**Describe says this serve's run, outside the digest** (D m/87690). `DescribeReply` field 6, `string run`, is minted by
+the SDK once each time the process serves: never by a supervisor, so a product running alone has one too (rule 12).
+STARTED's body carries the same run. A kind about the process's own life (a state kind whose registry entry marks it
+per-run) is compared by it: a park on it fires only when the kind's latest fact carries the run that the instance's
+Describe answers now, so a start before this serve is never heard as this one's. Other kinds are never compared by
+run: a landed train is still landed after its producer restarts. The digest doesn't move on a restart, so a reader
+reads the run from a fresh Describe, never one cached by digest. Empty (a product built before the SDK mints it, or
+an instance that doesn't answer) is no run, never this run: the park waits, and says which. The mint and the per-run
+mark are ergon:M/started-is-a-state; the comparison is Ergon's.
+
 **The Rust surface stays additive in 0.10** (L m/38026, E m/38030; lesson of `carried::Preface`). `describe::DescribeReply`
 is an exhaustive struct consumers build by literal, so it does **not** gain a field: field 4 is read and written by
 its own message, `describe::DescribeEvents { registry: Option<EventRegistry> }`, decoded from the same reply bytes (protobuf
