@@ -40,7 +40,8 @@ pub struct Upload {
     pub headers: HeaderMap,
     /// The file sent as the body, whole, its length read before the request is written.
     pub file: PathBuf,
-    /// The longest the exchange may make no progress (no frame taken, no answer) before it is over.
+    /// How long the exchange may make no progress (no frame taken, no answer): a stall is over between one and two of
+    /// it, since progress is looked at once per `silence` (E's nit silence-says-longest).
     pub silence: Duration,
     /// The most answer bytes read; past it the answer is `AnsweredOverCap`.
     pub max_body: usize,
@@ -161,19 +162,21 @@ impl Client {
             return Outcome::Refused(refused);
         }
         let Upload { method, headers, file, silence, max_body, credentials, .. } = upload;
-        // Its length now, before anything is written: a file that can't be read is the caller's, never dialled.
-        let length = match tokio::fs::metadata(&file).await {
-            Ok(meta) if meta.is_file() => meta.len(),
-            Ok(_) => {
-                return Outcome::Refused(Refused::BodyUnreadable { why: format!("{} isn't a file", file.display()) });
-            }
-            Err(e) => return Outcome::Refused(Refused::BodyUnreadable { why: unreadable(&file, &e) }),
-        };
         let taken = Arc::new(AtomicU64::new(0));
-        let body = Sent::File { path: Arc::new(file), length, taken: Arc::clone(&taken) };
-        let asked = Asked { method, headers, body, credentials };
         let written = Arc::new(AtomicBool::new(false));
         let whole = async {
+            // Its length first, inside the bound (E's should the-files-own-wait-is-unbounded): a volume that doesn't
+            // answer ends NotSent at the silence, never holds the upload. Each hop opens the file before its dial.
+            let length = match tokio::fs::metadata(&file).await {
+                Ok(meta) if meta.is_file() => meta.len(),
+                Ok(_) => {
+                    let why = format!("{} isn't a file", file.display());
+                    return Err(Failed::Refused(Refused::BodyUnreadable { why }));
+                }
+                Err(e) => return Err(Failed::Refused(Refused::BodyUnreadable { why: unreadable(&file, &e) })),
+            };
+            let body = Sent::File { path: Arc::new(file), length, taken: Arc::clone(&taken) };
+            let asked = Asked { method, headers, body, credentials };
             let opened = self.follow(url, asked, &written).await?;
             Ok::<_, Failed>(opened.read_whole(max_body).await)
         };
