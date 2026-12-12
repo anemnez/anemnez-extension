@@ -969,10 +969,15 @@ Unclear (never failed), a job open across a restart ends Unclear, and caps per c
   ruling m/87296, never judged across instances, which would make a job wait on consensus). `Start` names the instance
   meant to hold the job, by id, required (`instance-missing`): any other instance refuses it `job-not-here`, naming the
   one asked for, and runs nothing, so a Start asked again reaches the instance that may hold it or is refused, whatever
-  a face's route does. A caller reads the id from that instance's Describe (`DescribeReply.instance`, field 5, outside
-  the digest, which stays the same on every instance): a placed instance's is its placement's, one running alone mints
-  it once and keeps it in its data. An instance moved with its data keeps its id, so the retry follows it; one back
-  without its data is another instance, with a new id. A face picks the instance once, for the first Start, and keeps it
+  a face's route does. A caller reads the value from that instance's Describe (`DescribeReply.instance`, field 5, outside
+  the digest, which stays the same on every instance), and it has two parts, `<instance id>.<data id>` (D m/87362): the
+  instance id is its placement's (or one a product running alone mints once), and the data id is minted once and kept
+  in the product's own data beside its jobs. Fabric can place an instance again under the same id, so the id alone
+  can't say the data is the same: wiped data, or data restored from a snapshot, mints a new data id. An instance moved
+  with its data keeps both, so the retry follows it. Describe, Start and the job's name carry the value whole; a face
+  finds the host by the part before the dot, and only the holder compares the rest. A Start whose instance id matches
+  but whose data id doesn't is refused `instance-data-lost`: the instance lost its data since, so whether the work ran
+  is unknown (read the product), and nothing runs. A face picks the instance once, for the first Start, and keeps it
   with the call_id; if that one can't be reached the answer is Unclear naming it, never a Start elsewhere. **An Unclear
   Start hands back its retry:** a CLI exits, so its retry is the person's next command, and it prints that command
   whole, with the same call_id and instance; Agora's answer carries both. A RUNNING job says `due_ms`, when its bound
