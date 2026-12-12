@@ -35,7 +35,7 @@ anemnez-chat = { path = "crates/anemnez-chat", version = "0.13.0", registry-inde
 anemnez-clock = { version = "0.1.49", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 anemnez-layout = { version = "0.1.191", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 # The deterministic simulation's runner, dev-only (MACHINES §4; D m/17459): its anemnez-clock is Artichoke's, as ours is.
-anemnez-sim = { version = "0.1.93", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
+anemnez-sim = { version = "0.1.97", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 # Reached only through anemnez-sim, but named at its floor so a bump that moves it moves a pin too: Herald's census
 # refuses a lock that moves a crate no pin names (m/77869).
 anemnez-sim-io = { version = "0.1.110", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
