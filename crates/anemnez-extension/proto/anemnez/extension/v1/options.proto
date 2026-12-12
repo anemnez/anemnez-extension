@@ -283,7 +283,7 @@ message DescribeReply {
   string instance = 5;
   // This serve's run (D m/87690): minted by the SDK once each time the process serves, never by a supervisor, so a
   // product running alone has one too (rule 12). A park on a kind about the process's own life (a state kind whose
-  // registry entry marks it per-run, such as STARTED) fires only when that kind's latest fact carries the run Describe
+  // registry entry says `per_run`, such as STARTED) fires only when that kind's latest fact carries the run Describe
   // answers now, so a start before this serve is never heard as this one's. Not in the digest, which doesn't move on a
   // restart: read it from a fresh Describe, never one cached by digest. Empty is no run, never this run: a reader
   // waits and says so. Empty from a product built before the SDK mints it.
