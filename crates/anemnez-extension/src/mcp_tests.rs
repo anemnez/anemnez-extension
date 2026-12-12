@@ -25,6 +25,7 @@ fn service(events_kept: u32) -> ServiceOptions {
         shared: false,
         routes_served: false,
         config_served: false,
+        jobs_served: false,
     }
 }
 
@@ -453,4 +454,16 @@ fn a_product_serving_config_lists_the_config_set_tool_and_no_other_does() {
     let alone = ServiceOptions { config_served: true, ..service(0) };
     let names: Vec<String> = flatten(&alone, &[]).expect("flattens").into_iter().map(|t| t.name).collect();
     assert_eq!(names, [CONFIG_SET_TOOL], "a product keeping no events still lists its config_set");
+}
+
+/// [a-product-holds-its-long-calls] (D m/87209): serving `Jobs` moves no tool. A long method's tool is the same job
+/// shape either way; the face reads `jobs_served` to start the job at the product rather than hold it, and its own
+/// job tool reads the holder's Get.
+#[test]
+fn a_product_serving_jobs_lists_the_same_tools() {
+    let serves = ServiceOptions { jobs_served: true, ..service(64) };
+    let names = |o: &ServiceOptions| -> Vec<String> {
+        flatten(o, &[]).expect("flattens").into_iter().map(|t| t.name).collect()
+    };
+    assert_eq!(names(&serves), names(&service(64)), "no tool added for Jobs");
 }

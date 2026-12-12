@@ -208,6 +208,10 @@ message ServiceOptions {
   // face lists the `config_set` tool. The product's own, never a shared contract's. Absent reads as false: a product
   // with no knobs lists no such tool, so no other tool list moves.
   bool config_served = 9;
+  // The product holds its own long calls as jobs (jobs.proto; CONTRACT.md §7, D m/87209): it serves Jobs, and a face
+  // (Agora, the CLI) starts a long method's job there and holds none itself. The product's own, never a shared
+  // contract's. Absent reads as false: a face goes on holding the job itself, as before.
+  bool jobs_served = 10;
 }
 
 enum CursorScope {

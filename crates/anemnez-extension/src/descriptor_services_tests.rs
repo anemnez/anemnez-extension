@@ -56,12 +56,15 @@ fn a_shared_service_carrying_an_own_option_is_refused_by_name() {
         events_kept: 8,
         routes_served: true,
         config_served: true,
+        jobs_served: true,
         ..forge()
     };
     let refused =
         services_of(&services(&[("Herald", Some(&herald())), ("Discovery", Some(&carrying))])).expect_err("refused");
     let named: Vec<String> = refused.iter().map(ToString::to_string).collect();
-    for option in ["guidance", "cursor_scope", "parts_depth", "events_kept", "routes_served", "config_served"] {
+    for option in
+        ["guidance", "cursor_scope", "parts_depth", "events_kept", "routes_served", "config_served", "jobs_served"]
+    {
         assert!(
             refused.contains(&DescriptorRefusal::SharedCarriesOwnOption("herald.v2.Discovery".into(), option)),
             "{option}: {named:?}"
@@ -161,4 +164,17 @@ fn two_methods_taking_one_tool_name_are_refused_at_build() {
     )]);
     let refused = check_descriptor(&snaking).expect_err("refused");
     assert_eq!(refused.iter().map(DescriptorRefusal::name).collect::<Vec<_>>(), ["flattened-name-twice"]);
+}
+
+/// [a-product-holds-its-long-calls] (D m/87209): a product stating `jobs_served` on its own service is read so, which is
+/// how a face learns from Describe, never from a version, that it starts a long method's job there and holds none.
+#[test]
+fn a_product_serving_jobs_is_read_from_its_own_service() {
+    let serving = wire::ServiceOptions { jobs_served: true, ..herald() };
+    for (own, says) in [(serving, true), (herald(), false)] {
+        let fds = services(&[("Herald", Some(&own)), ("Discovery", Some(&forge()))]);
+        let read = own_of(&fds).expect("the own one");
+        assert_eq!(read.options.jobs_served, says, "{own:?}");
+        assert!(check_descriptor(&fds).is_ok(), "admitted either way");
+    }
 }
