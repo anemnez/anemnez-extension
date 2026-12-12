@@ -948,6 +948,43 @@ progress. That call retires: step 1 is this change, the spec. Step 2 is the job 
 mapping and its host, with the progress-bounded long call removed. No host generates a long tool
 yet, so nothing waits on it today. Ends 2026-11-21 (owner K, from H; the User via B m/18544: our own ends are days).
 
+<!-- claim: a-product-holds-its-long-calls -->
+**A product holds its long calls** (D's ruling m/87209, on M's m/87206; manual §7.2; ergon:K/jobs-service-contract).
+A CLI exits, so a long method's job is held by the product that serves it, never by a face. A product whose own service
+states `jobs_served` (`ServiceOptions` field 10, the product's own option: a shared contract stating it is
+`shared-carries-own-option`) serves one more service, `Jobs` (`jobs.proto`), from anemnez-service's one job host: Agora's
+`jobs::Jobs` lifted into anemnez-service-kernel with its exhaustive walk, never a second machine, over the product's own
+log. Its rules come with it: `started` is on the log before anything runs, one ending exactly once, a passed bound is
+Unclear (never failed), a job open across a restart ends Unclear, and caps per caller and per product (`jobs-at-most`).
+- **Start is its own call.** A long method's typed reply has no room for a job's name, so the method keeps its plain
+  call, unchanged for every typed client, and `Jobs.Start {method, request, call_id}` answers `{job, method}` at once.
+  The call runs through the same router, caller and gates a direct call takes, so it is refused where that is, by the
+  same name. `call_id` is the caller's and required (`call-id-missing`): the same id from the same caller answers the
+  same job (`again`), so a retry after an Unclear Start never runs the work twice (rule 5). A method that isn't long is
+  `method-not-long`: call it directly.
+- **Get is the one bounded wait by name** (rule 14). `Jobs.Get {job, within_secs}` answers the ending (`REPLIED` with
+  the reply, `REFUSED` or `UNCLEAR` with its `Teaching`), or the job's state at its bound. `within_secs` 0 is the state
+  now, and the holder waits at most 25 s (inside a 30 s call: inner shorter), saying the wait it held. `Jobs.List`
+  answers the caller's own jobs, paged, never a reply.
+- **The caller is recorded at Start** as the SDK's caller host proved it, and Get and List answer only that caller:
+  anyone else is `job-not-yours`, naming who started it. No lane is needed for a job asked by its name, such as a
+  CLI's. Only a proven lane is also told the ending by event.
+- **The log says the ending, never the reply** (LONG-JOBS §2a's five conditions): subject the job's name, kind
+  `outcome`, carrying the method, the ending, a refusal's code, the duration and the reply's length. The reply is kept
+  apart, bounded in size and age and counted in the host's disk budget, written before its outcome, read only by its
+  caller, and re-read the same until its bound; past a bound it is gone and said (`reply_gone`).
+- **The name finds its holder.** A job's name is `job/<instance>/<id>`, so a face on another host reaches the
+  instance that holds it. Another instance asked for it refuses `job-not-here`, naming that holder.
+- **One job, not two.** A face reads `jobs_served` from the product's Describe, never from its version. Where it is
+  stated, Agora starts the job at the product and holds none itself, and `agora__job` reads the holder's Get. Where it
+  isn't, Agora holds the job as above. Serving `Jobs` adds no flattened tool: the long tool's shape is the same.
+- **One path to a job on the CLI:** `<cli> jobs get --job <name> --within <s>`. A long verb that passes its `--within`
+  prints that command whole, the work maybe still running. There is no `<verb> --job`: the holder of a name may have
+  nothing else, and a verb's required arguments would turn optional (anemnez-service AGENTIC_EXPERIENCE AX4c).
+Order, readers first: this contract (K); the kernel and host in anemnez-service, then the generated CLI's long poll
+on it (M, ergon:M/jobs-host); Agora reading a product's `Jobs`, then its own jobs onto the SDK's host (I); the
+archetype's long verb, proving one ending by a kill mid-run (E).
+
 <!-- claim: a-flattened-name-is-one-tool -->
 **A flattened name is one tool.** Two offered methods whose names flatten alike (`GetURL` and
 `GetUrl`, or one name in two services) are refused `name-collision`, naming both paths, never

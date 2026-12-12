@@ -144,6 +144,7 @@ pub(super) fn herald() -> wire::ServiceOptions {
         shared: false,
         routes_served: false,
         config_served: false,
+        jobs_served: false,
     }
 }
 
@@ -935,6 +936,7 @@ mod registry {
             shared: false,
             routes_served: false,
             config_served: false,
+            jobs_served: false,
         };
         let fds = causing(&["train.landed"]);
         let served = Registry::Declared(

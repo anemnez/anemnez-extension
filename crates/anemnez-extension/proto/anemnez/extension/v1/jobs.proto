@@ -1,0 +1,109 @@
+// A product holds its own long calls as jobs (CONTRACT.md §7, "A product holds its long calls"; D m/87209; house rule
+// 14): served only by a product whose own service states `jobs_served`. One machine for every product, anemnez-service's
+// job host (lifted from Agora's `jobs::Jobs`, LONG-JOBS §3), over the product's own log. Admitted like Describe's: it
+// carries its Caller, and every call is judged against that proven caller, never a field of the request.
+syntax = "proto3";
+
+package anemnez.extension.v1;
+
+import "anemnez/extension/v1/teaching.proto";
+
+service Jobs {
+  // Start one call of a long method (`blocks` or `runs_to_completion`) as a job, and answer its name at once. The job's
+  // `started` is on the product's log before this answers and before anything runs. The call then runs through the same
+  // router, caller and gates a direct call of the method takes, so a caller a direct call refuses is refused here, by
+  // the same name. The same `call_id` from the same caller answers the job it already started, whatever its state, and
+  // never runs the work again. Refused, by name: `call-id-missing`, `method-unknown`, `method-not-long` (call it
+  // directly), `jobs-at-most` (naming the cap reached, per caller or per product), `job-host-starting`.
+  rpc Start(JobStartRequest) returns (JobStartReply);
+  // A job's state, waiting for its ending at most `within_secs`. Answers the ending (and, to its caller, the reply) once
+  // there is one, else the state at the bound: a bounded wait by name, never a hold. Asked only by the job's own
+  // caller: anyone else is refused `job-not-yours`, naming who started it. A name this product doesn't hold is refused
+  // `job-not-here`, naming the holder its name says; one it holds no more is `job-unknown`.
+  rpc Get(JobGetRequest) returns (JobGetReply);
+  // The caller's own jobs on this product, newest first, a page at a time. Never another caller's.
+  rpc List(JobListRequest) returns (JobListReply);
+}
+
+message JobStartRequest {
+  // The long method's path, as its descriptor names it (`/minion.v1.Sim/Boot`).
+  string method = 1;
+  // The method's request, encoded as its proto.
+  bytes request = 2;
+  // The call's id, minted by the caller and kept when it asks again: a Start whose answer was lost (Unclear) is asked
+  // again under the same id and answers the same job, so the work runs once (rule 5). Required.
+  string call_id = 3;
+}
+
+message JobStartReply {
+  // The job's name, `job/<instance>/<id>`: the instance that holds it, so a face on another host reaches that one.
+  string job = 1;
+  // The method it runs, as asked.
+  string method = 2;
+  // True when `call_id` named a job this caller had already started: this answer is that job, and nothing new ran.
+  bool again = 3;
+}
+
+message JobGetRequest {
+  // The job's name, as Start answered it.
+  string job = 1;
+  // How long to wait for its ending, in seconds: 0 answers the state now. The holder waits at most `GET_WITHIN_CAP_SECS`
+  // (25, inside a 30 s call bound: inner shorter) and says in `waited_secs` the bound it held.
+  uint32 within_secs = 2;
+}
+
+message JobGetReply {
+  string job = 1;
+  string method = 2;
+  JobState state = 3;
+  // Set once `state` is ENDED.
+  Ending ending = 4;
+  // The method's reply, encoded as its proto: set for REPLIED, and only ever to the job's caller. Kept apart from the
+  // log, bounded in size and age (LONG-JOBS §2a): past either it is gone, and `ending` stands with `reply_gone` said.
+  bytes reply = 5;
+  // Why the reply is gone (`reply-expired` with its bound, `job-outcome-too-large` with its bytes), when it is.
+  string reply_gone = 6;
+  // For REFUSED and UNCLEAR: the teaching, as a direct call would carry it. An UNCLEAR names whose bound passed and
+  // that the work may have acted (read the product by value), or that the holder restarted while it ran.
+  Teaching teaching = 7;
+  // When it started and, once ENDED, ended: Unix milliseconds, the holder's Wall clock.
+  uint64 started_ms = 8;
+  uint64 ended_ms = 9;
+  // The reply's length in bytes, for REPLIED: what the log says too.
+  uint64 reply_bytes = 10;
+  // The wait this Get held, in seconds: `within_secs` or the holder's cap, whichever is less; 0 when it was already
+  // ended.
+  uint32 waited_secs = 11;
+}
+
+enum JobState {
+  JOB_STATE_UNSPECIFIED = 0;
+  // Started and recorded; its work is under way.
+  RUNNING = 1;
+  // Its one ending is recorded: `ending` says which.
+  ENDED = 2;
+}
+
+enum Ending {
+  ENDING_UNSPECIFIED = 0;
+  // The method answered: `reply`.
+  REPLIED = 1;
+  // The method, or a gate before it, refused: `teaching`.
+  REFUSED = 2;
+  // Unknown whether it acted: its bound passed, or the holder restarted while it ran (`teaching`). Never failed.
+  UNCLEAR = 3;
+}
+
+message JobListRequest {
+  // The `next` of the page before; empty for the newest.
+  string after = 1;
+  // The most jobs in a page; the holder's own cap wins over a larger one, said by `next`.
+  uint32 limit = 2;
+}
+
+message JobListReply {
+  // Each job as Get would answer it with `within_secs` 0, never its reply.
+  repeated JobGetReply jobs = 1;
+  // Pass as `after` for the next page; empty when there is none.
+  string next = 2;
+}

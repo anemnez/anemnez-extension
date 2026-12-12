@@ -139,6 +139,11 @@ pub struct ServiceOptions {
     /// default, lists none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub config_served: bool,
+    /// The product holds its own long calls as jobs, serving `Jobs` (jobs.proto; CONTRACT.md §7, D m/87209): a face
+    /// starts a long method's job there and holds none itself. The product's own option. False, the default, leaves
+    /// the face holding the job, as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub jobs_served: bool,
 }
 
 /// The most characters a product's guidance may hold (`guidance-too-long`).
