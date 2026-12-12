@@ -196,3 +196,19 @@ async fn a_loopback_entry_is_dialled_by_its_addresses_in_turn() {
     assert_eq!(accepted.load(Ordering::SeqCst), 1);
     assert_eq!(w.dial.dialled(), vec![format!("{V4}:8080"), format!("{V6}:8080")]);
 }
+
+/// E's nits on the loopback head (m/87146): a name that merely begins `localhost` is told only to use https, since no
+/// loopback entry admits it; and a loopback with nothing listening says each address's refusal, 127.0.0.1's first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_loopback_refusal_names_the_right_host_and_every_address() {
+    let pki = pki(&[NAME]);
+    let (w, hosts) = configured_world(&pki);
+    let near = w.client.send(get(&format!("http://{LO}.example.com/"))).await;
+    let Outcome::Refused(refused @ Refused::NotHttps { .. }) = near else { panic!("{near:?}") };
+    assert!(!refused.fix().contains("loopback"), "{}", refused.fix());
+    hosts.set(vec![RunTime::loopback(8080, "the instance's own cache")]).expect("configured");
+    let none = w.client.send(get(&format!("http://{LO}:8080/"))).await;
+    let Outcome::NotSent { why } = &none else { panic!("{none:?}") };
+    let (v4, v6) = (why.find(&format!("{V4}:")), why.find(&format!("{V6}:")));
+    assert!(v4.is_some() && v6.is_some() && v4 < v6, "both refusals, the v4 address's first: {why}");
+}

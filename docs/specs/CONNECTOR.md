@@ -662,6 +662,31 @@ the list only, credentials kept with their origin.
   and dropping a `Streaming` closes its connection: closed on drain, never read on.
 - What a chunk means (SSE's `data:` lines, a JSON-RPC message) is the caller's; a chunk's edges are the wire's.
 
+### 5c. The upload face: a request body streamed from a file (D m/83287; ergon:M/connector-host-file-request-body)
+
+A product that sends a body too large to hold (an object tier's PUT of many GB to S3, R2 or a MinIO on loopback) sends
+it through this client too, from its file, never read into memory whole.
+
+**The face** (`Client::upload(Upload)`, anemnez-connector-host). `Upload::new(method, url, file, silence)` names the
+file; headers, `max_body` (`UPLOAD_ANSWER_MAX` by default) and credential headers are set on it after. The URL is
+admitted as every request's (a loopback entry's plain http included), redirects follow the list only, and credentials
+stay with their origin. The answer is read whole up to `max_body`, as `Client::send` reads one.
+<!-- claim: an-upload-is-its-file-whole -->
+- **[an-upload-is-its-file-whole]:** the file's length is read before the request is written and said as its
+  `Content-Length`; the body is read from the file in frames of `UPLOAD_FRAME` as the connection takes them, and a
+  file that ends before its length breaks the body rather than sending it short.
+<!-- claim: an-unreadable-upload-is-never-dialled -->
+- **[an-unreadable-upload-is-never-dialled]:** a file that can't be read (absent, unreadable, not a file) is refused
+  `BodyUnreadable` by name before anything is dialled.
+<!-- claim: an-upload-is-bounded-by-progress -->
+- **[an-upload-is-bounded-by-progress]** (rule 4): the exchange is bounded by `silence` of no progress on the injected
+  clock, never by size or total time: each time it passes with no more of the body taken, the upload is over,
+  `Unclear` once a byte was written (read back by value, rule 5), else `NotSent`. The answer's wait counts as one
+  silence, since a store answers as the last frame lands.
+<!-- claim: an-upload-redirect-resends-or-drops -->
+- **[an-upload-redirect-resends-or-drops]:** a 307 or 308 opens the file again and sends it whole from its start; a
+  301, 302 or 303 turns the request into a GET with no body, as every request's redirect does.
+
 ## 6. Bindings, the id map, reach and decide
 
 Proposed in v0.6 for D's review, before code. Each is either a pure function or a fold, so none of them has a

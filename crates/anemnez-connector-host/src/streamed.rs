@@ -150,7 +150,7 @@ impl Client {
             return Answering::Refused(refused);
         }
         let StreamedRequest { method, headers, body, bound, silence, credentials, .. } = request;
-        let asked = Asked { method, headers, body, credentials };
+        let asked = Asked { method, headers, body: crate::Sent::Whole(body), credentials };
         let head = |written: Arc<AtomicBool>| async move { self.follow(url, asked, &written).await };
         match self.within(bound, head).await {
             Ok(opened) => {

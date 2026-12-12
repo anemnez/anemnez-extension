@@ -30,7 +30,7 @@ use http::header::{
     TRANSFER_ENCODING,
 };
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
-use http_body_util::{BodyExt, Full};
+use http_body_util::BodyExt;
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_rustls::TlsConnector;
@@ -134,6 +134,10 @@ pub enum Refused {
     RedirectUnfollowable {
         why: String,
     },
+    /// An upload's file that couldn't be read, before a byte of it was sent (ergon:M/connector-host-file-request-body).
+    BodyUnreadable {
+        why: String,
+    },
 }
 
 impl Refused {
@@ -141,10 +145,17 @@ impl Refused {
     pub fn fix(&self) -> String {
         match self {
             Refused::Malformed { url } => format!("{url:?} doesn't parse as a URL: build it from the binding's base"),
-            Refused::NotHttps { url } if url.starts_with(&format!("http://{EGRESS_LOOPBACK_HOST}")) => format!(
-                "use an https URL, or, for the instance's own host, an entry of the product's config saying \
-                 loopback = true on {url}'s port"
-            ),
+            // The parsed host, never a prefix: `http://localhost.example.com` isn't the loopback host, and no entry
+            // admits it (E's nit prefix-names-another-host).
+            Refused::NotHttps { url }
+                if Url::parse(url)
+                    .is_ok_and(|u| u.scheme() == "http" && u.host_str() == Some(EGRESS_LOOPBACK_HOST)) =>
+            {
+                format!(
+                    "use an https URL, or, for the instance's own host, an entry of the product's config saying \
+                     loopback = true on {url}'s port"
+                )
+            }
             Refused::NotHttps { .. } => "use an https URL".into(),
             Refused::NotWss { .. } => "open a stream on a wss URL".into(),
             Refused::IpLiteral { .. } => "name the host; an IP literal is never listed".into(),
@@ -156,6 +167,7 @@ impl Refused {
                 format!("the vendor redirected off the list to {to}: call the listed URL it names, or list it")
             }
             Refused::RedirectUnfollowable { why } => format!("call the final URL directly ({why})"),
+            Refused::BodyUnreadable { why } => format!("upload a file this process can read whole ({why})"),
         }
     }
 }
@@ -438,7 +450,7 @@ impl Client {
             return Outcome::Refused(refused);
         }
         let Request { method, headers, body, bound, max_body, credentials, .. } = request;
-        let asked = Asked { method, headers, body, credentials };
+        let asked = Asked { method, headers, body: Sent::Whole(body), credentials };
         let whole = |written: Arc<AtomicBool>| async move {
             let opened = self.follow(url, asked, &written).await?;
             Ok(opened.read_whole(max_body).await)
@@ -500,7 +512,7 @@ impl Client {
                 && method != Method::HEAD
             {
                 method = Method::GET;
-                body = Bytes::new();
+                body = Sent::Whole(Bytes::new());
                 headers.remove(CONTENT_TYPE);
             }
             // D's [credentials-stay-with-their-origin]: a hop to another (host, port) carries no credential, and once
@@ -516,17 +528,17 @@ impl Client {
         Err(Failed::Refused(Refused::RedirectUnfollowable { why: format!("more than {MAX_REDIRECTS} redirects") }))
     }
 
-    /// A loopback entry's `port`, dialled at each of [`LOOPBACK_ADDRESSES`] in turn: the first that answers, or the
-    /// last refusal.
+    /// A loopback entry's `port`, dialled at each of [`LOOPBACK_ADDRESSES`] in turn: the first that answers, or every
+    /// refusal, each with its address (E's nit first-refusal-lost: 127.0.0.1's is usually the one that matters).
     async fn dial_loopback(&self, port: u16) -> io::Result<Box<dyn Io>> {
-        let mut last = io::Error::new(io::ErrorKind::NotFound, "no loopback address");
+        let mut refused = Vec::new();
         for address in LOOPBACK_ADDRESSES {
             match self.dial.dial(address, port).await {
                 Ok(stream) => return Ok(stream),
-                Err(e) => last = e,
+                Err(e) => refused.push(format!("{address}: {e}")),
             }
         }
-        Err(last)
+        Err(io::Error::new(io::ErrorKind::ConnectionRefused, refused.join("; ")))
     }
 
     /// One exchange with `url`, already admitted: its response's head, its body still to read.
@@ -535,7 +547,7 @@ impl Client {
         url: &Url,
         method: &Method,
         headers: &HeaderMap,
-        body: &Bytes,
+        body: &Sent,
         written: &AtomicBool,
     ) -> Result<Opened, Failed> {
         let (Some(Host::Domain(host)), Some(port)) = (url.host(), url.port_or_known_default()) else {
@@ -573,11 +585,16 @@ impl Client {
             if let Ok(value) = HeaderValue::from_str(&authority) {
                 map.insert(HOST, value);
             }
-            if !body.is_empty() || matches!(*method, Method::POST | Method::PUT | Method::PATCH) {
-                map.insert(CONTENT_LENGTH, HeaderValue::from(body.len()));
+            if body.length() > 0 || matches!(*method, Method::POST | Method::PUT | Method::PATCH) {
+                map.insert(CONTENT_LENGTH, HeaderValue::from(body.length()));
             }
         }
-        let out = match out.body(Full::new(body.clone())) {
+        // A file is opened afresh for each hop, so a 307 or 308 sends it again from its start.
+        let sending = match body.open().await {
+            Ok(sending) => sending,
+            Err(why) => return Err(Failed::Refused(Refused::BodyUnreadable { why })),
+        };
+        let out = match out.body(sending) {
             Ok(out) => out,
             Err(e) => return Err(Failed::Refused(Refused::NotHttps { url: format!("{url}: {e}") })),
         };
@@ -612,7 +629,7 @@ impl From<Failed> for Outcome {
 struct Asked {
     method: Method,
     headers: HeaderMap,
-    body: Bytes,
+    body: Sent,
     credentials: Vec<http::HeaderName>,
 }
 
@@ -756,6 +773,10 @@ fn admit<'a>(mut list: impl Iterator<Item = &'a Egress>, url: &Url, scheme: &str
         Err(Refused::NotListed { host, port })
     }
 }
+
+mod upload;
+use upload::Sent;
+pub use upload::{UPLOAD_ANSWER_MAX, UPLOAD_FRAME, Upload};
 
 #[cfg(test)]
 mod tests;
