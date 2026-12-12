@@ -19,9 +19,11 @@ service Jobs {
   // naming that job: the job keeps a digest of its method and request to judge by, never on the log (a short request
   // could be guessed from it). A call_id is remembered as long as its job is, at least 24 h past its ending, and a
   // restart forgets none of them: a Start asked again across a restart answers the job it started. An id is held by
-  // the instance that took the Start, never judged across instances: a face asks a Start again only of the instance it
-  // first asked, and if that one can't be reached the call stays Unclear, never a Start elsewhere.
-  // Refused, by name: `call-id-missing`, `call-id-taken`, `method-unknown`, `method-not-long` (call it directly),
+  // the instance that took the Start, never judged across instances (D m/87296): the request names that instance, and
+  // any other refuses it `job-not-here` and runs nothing, so a Start asked again reaches the one that may hold it or is
+  // refused. A face picks the instance once, for the first Start, keeps it with the call_id, and if that one can't be
+  // reached says Unclear naming it, never a Start elsewhere.
+  // Refused, by name: `call-id-missing`, `instance-missing`, `job-not-here`, `call-id-taken`, `method-unknown`, `method-not-long` (call it directly),
   // `jobs-at-most` (naming the cap reached, per caller or per product), `job-host-starting`, and each gate's own.
   rpc Start(JobStartRequest) returns (JobStartReply);
   // A job's state, waiting for its ending at most `within_secs`. Answers the ending (and, to its caller, the reply) once
@@ -41,6 +43,9 @@ message JobStartRequest {
   // The call's id, minted by the caller and kept when it asks again: a Start whose answer was lost (Unclear) is asked
   // again under the same id and answers the same job, so the work runs once (rule 5). Required.
   string call_id = 3;
+  // The instance meant to hold the job, by its id as its Describe says it (`DescribeReply.instance`): chosen by the
+  // caller for the first Start and kept with the call_id for every Start asked again. Required.
+  string instance = 4;
 }
 
 message JobStartReply {

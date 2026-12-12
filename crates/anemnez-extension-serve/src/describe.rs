@@ -55,6 +55,9 @@ impl Describe {
             digest: reply.digest,
             shown: Vec::new(),
             registry: None,
+            // The answering instance's id (field 5) is said by the SDK's job host once it serves Jobs (M,
+            // ergon:M/jobs-host); built against the published kernel, this names no field it lacks.
+            ..Default::default()
         };
         Describe { reply, shown: None, offered: Arc::new(Vec::new()) }
     }

@@ -205,6 +205,7 @@ spoken_for("a-same-by-is-proven-not-declared (bounded)", "repeat::repeat_tests::
 spoken_for("a-product-holds-its-long-calls", "descriptor::services_tests::a_product_serving_jobs_is_read_from_its_own_service")
 spoken_for("a-product-holds-its-long-calls (own option)", "descriptor::services_tests::a_shared_service_carrying_an_own_option_is_refused_by_name")
 spoken_for("a-product-holds-its-long-calls (no tool moves)", "mcp::tests::a_product_serving_jobs_lists_the_same_tools")
+spoken_for("a-product-holds-its-long-calls (instance on Describe)", "parity_tests::the_describe_reply_is_the_protos")
 spoken_for("a-product-holds-its-long-calls (the wire)", "parity_tests::every_proto_is_written_where_its_import_names_it")
 spoken_for("the-config-set-tool-is-listed-where-config-is-served", "mcp::tests::a_product_serving_config_lists_the_config_set_tool_and_no_other_does")
 spoken_for("the-config-set-tool-is-listed-where-config-is-served (own option)", "descriptor::services_tests::a_shared_service_carrying_an_own_option_is_refused_by_name")
