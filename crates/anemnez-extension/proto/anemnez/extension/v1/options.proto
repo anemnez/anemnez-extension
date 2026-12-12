@@ -275,6 +275,11 @@ message DescribeReply {
   // The product's event registry (CONTRACT.md §1a, a-product-says-what-it-tells): absent reads as events undeclared,
   // never as no events; present and empty, a product that declares it tells nothing. In the digest when present.
   optional EventRegistry registry = 4;
+  // The answering instance's id (CONTRACT.md §7, a-product-holds-its-long-calls; D m/87296): what a caller names in
+  // `JobStartRequest.instance`. A placed instance's is its placement's; one running alone mints it once and keeps it in
+  // its own data, so it holds across a restart, and one that comes back without its data takes a new one. Not in the
+  // digest, which stays the same on every instance. Said by a product that states `jobs_served`; empty otherwise.
+  string instance = 5;
 }
 
 // What a product tells: one hydramq.registry.entry per kind it publishes, each in hydramq-message's binary framing,
