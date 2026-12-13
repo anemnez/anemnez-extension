@@ -34,6 +34,7 @@ pub mod plane;
 pub mod principal;
 pub mod repeat;
 pub mod replica;
+pub mod reply_cap;
 pub mod reread;
 pub mod serve;
 pub mod stable;

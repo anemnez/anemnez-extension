@@ -48,11 +48,16 @@ impl tower_service::Service<http::Request<BoxBody>> for Product {
 
 /// The contract's faces as a row's plane serves them: a SERVING board, a journal's Events and a fixed descriptor.
 pub(crate) fn faces(manual: &ManualClock) -> ApiFaces {
+    faces_describing(manual, b"the descriptor".to_vec())
+}
+
+/// [`faces`], its Describe serving `descriptor`.
+pub(crate) fn faces_describing(manual: &ManualClock, descriptor: Vec<u8>) -> ApiFaces {
     let journal = Journal::new("a1b2c3d4.boot1", 8, manual.clock());
     let board = Board::new(journal.clone());
     board.set(State::Serving, "all well");
     let events = EventsService::new(journal, crate::principal_tests::verifier(manual, false));
-    ApiFaces::new(Describe::new(b"the descriptor".to_vec()), board, events)
+    ApiFaces::new(Describe::new(descriptor), board, events)
 }
 
 /// A peer judged `role`, its code readable.
@@ -88,8 +93,8 @@ impl tower_service::Service<http::Request<BoxBody>> for Stuck {
 }
 
 /// A served plane: a channel to it, its clock, the sender that stops it, the server's task and the dir to keep.
-struct Plane {
-    channel: tonic::transport::Channel,
+pub(crate) struct Plane {
+    pub(crate) channel: tonic::transport::Channel,
     manual: ManualClock,
     stop: tokio::sync::oneshot::Sender<()>,
     server: tokio::task::JoinHandle<Result<Stopped, tonic::transport::Error>>,
@@ -116,6 +121,22 @@ async fn plane_admitted(role: Role, routes: ProductRoutes, admit: Option<Admit>)
         None => tokio::spawn(serve(faces, routes, &[CHECKED], incoming, stop_on)),
         Some(admit) => tokio::spawn(serve_admitted(admit, faces, routes, &[CHECKED], incoming, stop_on)),
     };
+    let channel = crate::serve_tests::channel_to(socket).await;
+    Plane { channel, manual, stop, server, _dir: dir }
+}
+
+/// [`plane_with`], its faces' Describe serving `descriptor`: the descriptor the plane's own layers read.
+pub(crate) async fn plane_described(routes: ProductRoutes, descriptor: Vec<u8>) -> Plane {
+    let manual = ManualClock::new();
+    let faces = faces_describing(&manual, descriptor);
+    let (dir, socket, incoming) =
+        crate::serve_tests::listen_as(move |io| Accepted::new(io, peer(Role::Other), Role::Other));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let signal = async move {
+        drop(stopped.await);
+    };
+    let stop_on = Stop { signal, within: WINDOW, clock: manual.clock() };
+    let server = tokio::spawn(serve(faces, routes, &[CHECKED], incoming, stop_on));
     let channel = crate::serve_tests::channel_to(socket).await;
     Plane { channel, manual, stop, server, _dir: dir }
 }

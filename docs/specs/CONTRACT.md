@@ -464,10 +464,17 @@ is no collection, so its method stays `one`, once the list states its most:
 one on a reply whose method says `bound` is `at-most-on-bound`, since `bound` is the collection's own cap and `at_most`
 is never a way around it. Each refuses the descriptor at connect. `at_most::capped_fields(set)` is the one reader, over
 the same walk as `media` and `filled`, and `check_descriptor` answers each method's capped reply fields as
-`output_at_most`. A cap nothing checks is no bound (J m/88829): the server's encode holding a reply to it, refusing
-past it by name and never cutting in silence, is the next head, released with this one, so no product states a cap
-before it is checked. Lists nested below a one-result reply's top level aren't refused yet:
-`at_most::uncapped_nested(set)` names each one first, readers first, and the rule covers them in a later release.
+`output_at_most`. A cap nothing checks is no bound (J m/88829): the API plane holds each reply of a capped method to
+it below every product handler (`-serve`'s `reply_cap`), counting its lists on the wire (`at_most::past`). A reply past
+its most, or one whose bytes can't be counted, is held back whole as INTERNAL `reply-past-at-most`, naming the field,
+never cut to fit. Its teaching is `unclear`, since the handler ran and a write may have landed. A reply that is already
+an error passes as it is. **A product states a cap only once every reader of its descriptor is in service with this
+release, and stays there on rollback** (E m/90002 a-cap-is-stated-after-its-readers): a reader from before it knows no
+field 3, reads the capped list as `unbounded-collection`, and refuses the whole descriptor at connect, so every method
+of that product is gone from it, not one. Agora's connect, the SDK's router and Horai's Ergon reader each check a
+descriptor. Lists nested below a one-result reply's top level aren't refused yet: `at_most::uncapped_nested(set)`
+names each one first, readers first, and the rule covers them in a later release. A set the check refuses is said by
+its refusals, never as a census of nothing (E m/90002).
 
 <!-- claim: a-caller-field-is-the-callers-own -->
 **A caller field is the caller's own** (D m/83881 caller-never-trusted). A verifier handed its product's methods
