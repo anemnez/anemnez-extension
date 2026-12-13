@@ -119,8 +119,9 @@ async fn a_stamped_agora_call_is_never_agoras_own() {
 /// own call, unstamped, is served near and carried alike, since every relayed call is marked (Agora cef3a8c; D's ruling
 /// on ergon:H/cursor-face-caller-port-shape, must stamped-is-never-its-own). A product's stamp on its own call is its
 /// own: themisd stamps the Import it carries to another host's leader, and is served near and far. The list naming
-/// Agora never helps. Red with the stamp unread, with either role skipped, with any stamp refused, and with carried
-/// unstamped refused (the interim this ends).
+/// Agora never helps. Carried, an unstamped call is its own only from an Agora that says it marks every call it relays
+/// (`anemnez-marks`; ergon:H/presenter-declares-marking). Red with the stamp unread, with either role skipped, with any
+/// stamp refused, with carried unstamped refused even when marking is said, and with marking unread.
 #[test]
 fn a_presenters_relayed_call_is_never_its_own_and_a_products_stamp_is() {
     use crate::plane::product_admits;
@@ -137,7 +138,15 @@ fn a_presenters_relayed_call_is_never_its_own_and_a_products_stamp_is() {
     }
     let far = carried_signed(house, agora);
     assert_eq!(judge(&far, true), Err(PRODUCT_CALLER_STAMPED), "carried, relayed");
-    assert_eq!(judge(&far, false), Ok(agora.to_owned()), "carried, its own: every relayed call is marked");
+    let marks = |stamped| crate::plane::Said { stamped, marks: true };
+    let judge_said = |judged: &Judged, said| product_admits(judged, said, Some(&listed)).map(|c| c.identity.identifier);
+    assert_eq!(judge_said(&far, marks(false)), Ok(agora.to_owned()), "carried, its own: it says it marks every relay");
+    assert_eq!(judge_said(&far, marks(true)), Err(PRODUCT_CALLER_STAMPED), "carried, relayed, marking or not");
+    // ergon:H/presenter-declares-marking (J's should m/87806): an Agora that doesn't say it marks (an older one, pinned
+    // or rolled back on the far host, relays a laneless agent unstamped) is never taken at its unstamped word, carried.
+    assert_eq!(judge(&far, false), Err(PRODUCT_CALLER_STAMPED), "carried, unstamped, marking unsaid: maybe relayed");
+    let near = Judged::signed(Role::Agora, house, agora);
+    assert_eq!(judge(&near, false), Ok(agora.to_owned()), "near, unstamped: its own as before, marking unsaid");
     let themisd = "ai.anemnez.themisd";
     for stamped in [true, false] {
         assert_eq!(judge(&carried_signed(house, themisd), stamped), Ok(themisd.to_owned()), "its own name, carried");
