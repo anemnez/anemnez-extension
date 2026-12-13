@@ -110,7 +110,7 @@ fn an_args_refusal_names_the_key_and_kinds_never_the_value() {
     let wait = calls().encode("/anemnez.fixture.v1.Fixture/Wait", &format!(r#"{{"timeout_ms": "{SECRET}"}}"#));
     let wait = wait.expect_err("not a number").to_string();
     assert!(wait.starts_with("args-mismatch: ") && !wait.contains(SECRET), "{wait}");
-    assert!(wait.contains("line 1, column"), "said by where it is: {wait}");
+    assert!(wait.contains("`timeout_ms` takes a whole number, for"), "named by its field (O's ask): {wait}");
 
     let contract = Calls::new(anemnez_extension_serve::pb::FILE_DESCRIPTOR_SET).expect("reads");
     let path = anemnez_extension::mcp::EVENTS_PATH;
@@ -127,6 +127,34 @@ fn an_args_refusal_names_the_key_and_kinds_never_the_value() {
     assert!(
         keyed.contains("a key that isn't a field of anemnez.extension.v1.EventsRequest; its fields are after, kinds")
     );
+}
+
+/// O's ask (E m/85691): a value of a kind an integer field takes (a number, or a number as a string) that isn't one
+/// it holds is refused by the field's name, never by serde's line and column, and never echoing the value. A whole
+/// number, as a number or a string, still passes. Red with the kind-only check.
+#[test]
+fn an_integer_field_names_itself_when_the_value_doesnt_fit() {
+    const WAIT: &str = "/anemnez.fixture.v1.Fixture/Wait";
+    let calls = calls();
+    for (args, expected) in [
+        (r#"{"timeout_ms": 4688.1}"#, "`timeout_ms` takes a whole number, for"),
+        (r#"{"timeout_ms": "4688.1"}"#, "`timeout_ms` takes a whole number, for"),
+        (r#"{"timeout_ms": "soon"}"#, "`timeout_ms` takes a whole number, for"),
+        (r#"{"timeout_ms": -4688}"#, "`timeout_ms` takes a whole number, 0 or more, for"),
+        (r#"{"timeout_ms": "-4688"}"#, "`timeout_ms` takes a whole number, 0 or more, for"),
+        (r#"{"timeout_ms": "18446744073709551616"}"#, "`timeout_ms` takes a whole number within uint64, for"),
+    ] {
+        let refused = calls.encode(WAIT, args).expect_err(args);
+        assert_eq!(refused.name(), "args-mismatch", "{args}");
+        let said = refused.to_string();
+        assert!(said.contains(expected), "{args}: {said}");
+        for value in ["4688", "soon", "18446744073709551616"] {
+            assert!(!said.contains(value), "never the value: {said}");
+        }
+    }
+    for fits in [r#"{"timeout_ms": 4688}"#, r#"{"timeout_ms": "4688"}"#, r#"{"timeout_ms": 0}"#] {
+        calls.encode(WAIT, fits).expect(fits);
+    }
 }
 
 /// M m/42248, H m/42238: a product's Events/Events is a server stream, so a bridge reads it as one bounded page: up to
