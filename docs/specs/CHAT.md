@@ -135,6 +135,9 @@ as TRACKER's `Apply`. K adds it to CONNECTOR.
   - **A position past retention is said, never shown as nothing new.** When `after` names a position the log no
     longer keeps, the reply starts where the log now starts, and `said` names what was missed and where the log now
     begins.
+  - **A position past the log's end is said the same way** (J m/88263). It is from a log that was wiped or restored
+    from an older copy, so it would otherwise read as nothing new for ever: `said` names the log's end, and the reply
+    starts from the log's start.
   - **Another host's cursor answers `OnHost { host }`** today. That is where the location-agnostic read lands later
     (any replica answering one cursor): the cursor carries its instance, so its form widens without breaking.
 - **A bridge reads through one bot** (D m/79470, §7.1). A Stoa bridge binds a channel to one (bot, chat) and reads
