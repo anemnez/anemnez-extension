@@ -20,9 +20,9 @@ a public repo). Read `docs/specs/CONTRACT.md` first.
   them name for name by `parity_tests.rs`.
 - **Proofs:** `prova`, `prova run ut`, `prova run quality`, `prova run all`.
 - **Releasing is Herald's**, to Artichoke only for now. Land by train; never publish by hand.
-- **Versions: Herald treats the workspace's base version as a floor** and releases the next free
-  number, so a train never bumps it just to release. Bump it past the NEWEST PUBLISHED kernel only
-  when another crate here (serve, fixture, client) starts using a kernel item not yet published, a proto value included (the fixture's `effect: ACT` before ACT was released): the package proof builds each crate
-  against the published kernel exactly as a consumer resolves it, so it goes red until then. Never a
+- **Versions: Herald releases the next free number, so leave `workspace.package.version` alone.** The base version is
+  only a floor: raise its minor for a breaking change, and nothing else. The package proof builds each crate on its
+  siblings as they are in the tree (`standards.package`), so a crate that starts using an unpublished kernel item needs
+  no bump. Two changes that each edit that line conflict, and the second is rebuilt, swept and approved again. Never a
   `[patch]` overlay, which would prove a combination nobody can install (B, D, H, 2026-11-07).
 - VCS is jj; never git.
