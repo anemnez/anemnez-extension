@@ -216,7 +216,7 @@ async fn the_refusals_reach_a_grpc_caller_by_name() {
     assert_eq!((refused.code(), refused.message()), (tonic::Code::FailedPrecondition, "cursor-not-mine"));
 
     let unsigned = client.events(pb::EventsRequest::default()).await.expect_err("refused");
-    assert_eq!((unsigned.code(), unsigned.message()), (tonic::Code::InvalidArgument, "malformed"));
+    assert_eq!((unsigned.code(), unsigned.message()), (tonic::Code::InvalidArgument, "malformed: no principal token"));
 
     // A token lifted onto another request (a different cursor) is call-mismatch.
     let mut lifted = request("", 60);
@@ -351,7 +351,9 @@ async fn a_token_checked_method_served_without_the_layer_is_refused() {
     let mut request = tonic::Request::new(message);
     request.metadata_mut().insert(anemnez_extension::principal::GRPC_METADATA_KEY, token.parse().expect("ascii"));
     let refused = pb::events_client::EventsClient::new(channel).events(request).await.expect_err("refused");
-    assert_eq!((refused.code(), refused.message()), (tonic::Code::InvalidArgument, "malformed"));
+    let said = (refused.code(), refused.message());
+    let reason = "malformed: no request digest: serve the method through DigestLayer, uncompressed";
+    assert_eq!(said, (tonic::Code::InvalidArgument, reason), "the reason names the missing layer");
 }
 
 /// One uncompressed frame is digested over its message bytes; anything else is not.

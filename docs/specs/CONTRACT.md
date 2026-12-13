@@ -617,7 +617,12 @@ through it, and ends it at the token's expiry as a `Mono` on the injected clock.
 digest is SHA-256 of the request message's bytes exactly as received, taken below tonic's codec by
 `DigestLayer` on the token-checked methods, never a re-encoding (D): prost drops unknown fields on
 decode, so a re-encoding would refuse every newer caller the day a message gained a field. A
-compressed frame, or a method served without the layer, is refused `malformed`. Token refusals keep their names as the status message:
+compressed frame, or a method served without the layer, is refused `malformed`. A token refusal's status message
+opens with its name, and says its reason after a colon where it has one (`malformed: no principal token`,
+`lookup-unanswered: keys`), so a caller learns which of a name's reasons it met (H m/6). A reader matches the name
+before the colon. The reason names a step, a length or a field, never the token. Each refusal also leaves one WARN
+line in the product's log, with the method, the name and the reason, so a refused call is read by value on the
+serving side too.
 `not-for-you`, `unknown-key`, `expired` and `not-yet-valid`, which a caller may retry with a fresh
 token, are UNAUTHENTICATED; `call-mismatch`, `bad-signature`, `unattested` and `replay`, which are
 never retried, are PERMISSION_DENIED; `malformed` is INVALID_ARGUMENT; `lookup-unanswered` is UNAVAILABLE.

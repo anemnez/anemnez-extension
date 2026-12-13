@@ -1005,7 +1005,11 @@ async fn a_house_reader_reads_the_log_with_no_token_as_its_code_identity() {
 
     let other = judged_as(Role::Other, anemnez_trust::ANEMNEZ_TEAM, "ai.anemnez.themisd");
     let refused = face.call(call(other)).await.expect_err("an ordinary caller with no token is refused as before");
-    assert_eq!((refused.code(), refused.message()), (tonic::Code::InvalidArgument, "malformed"), "the verifier's own");
+    assert_eq!(
+        (refused.code(), refused.message()),
+        (tonic::Code::InvalidArgument, "malformed: no principal token"),
+        "the verifier's own"
+    );
     assert_eq!(seen.lock().unwrap().len(), 1, "never decided");
 }
 

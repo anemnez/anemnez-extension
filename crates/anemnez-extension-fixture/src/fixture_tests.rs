@@ -452,7 +452,7 @@ async fn a_verifying_fixture_admits_only_a_token_minted_for_this_call() {
     let reply = client.get(ask(Some(good))).await.expect("a token for this call is admitted");
     assert_eq!(reply.get_ref().id, "i03");
     let refused = |r: Result<tonic::Response<pb::Item>, tonic::Status>| r.expect_err("refused").message().to_owned();
-    assert_eq!(refused(client.get(ask(None)).await), "malformed", "no token");
+    assert_eq!(refused(client.get(ask(None)).await), "malformed: no principal token", "no token");
     let elsewhere = minter.mint("agent:01a@substrate:01substrate", "fixture@1/01other", &method, &bytes, now);
     assert_eq!(refused(client.get(ask(Some(elsewhere))).await), "not-for-you", "another instance's audience");
     let other_body = minter.mint("agent:01a@substrate:01substrate", &audience, &method, b"another request", now);
@@ -483,7 +483,8 @@ async fn a_caller_field_naming_another_is_refused_through_the_verify_path() {
     client.wait(ask("")).await.expect("an empty member is the face's to fill");
     let refused = client.wait(ask("agent:02b@substrate:01substrate")).await.expect_err("another's member");
     assert_eq!(refused.code(), tonic::Code::PermissionDenied);
-    assert_eq!(refused.message(), anemnez_extension::refusal::CALLER_FIELD_NOT_YOURS);
+    let field = format!("{}: member", anemnez_extension::refusal::CALLER_FIELD_NOT_YOURS);
+    assert_eq!(refused.message(), field, "the field by its name, never its value");
 }
 
 /// `serve` is as it was: every unary call is admitted, with no token or any token (M m/82278: additive).
