@@ -125,10 +125,18 @@ as TRACKER's `Apply`. K adds it to CONNECTOR.
   cursor, oldest first. That covers messages and edits in its channels, and mentions of it. Each carries
   the channel, the sender party, the thread, the mentions, the text, the vendor's time, and `intent` when the
   message is one this server sent (so a bridge drops its own echo, D m/78198).
-- **The cursor is hydramq-cursor's**, over the server's embedded hydramq-log (rules 7 and 12;
-  [inbox-on-the-leaf], M m/79493). It's the same log that `Outcome`'s audit reads, never a cursor of the adapter's
-  own. `cursor_scope: INSTANCE`, since an org-bound bot's log is host-local (CONNECTOR §6c). A cursor read on another
-  host answers `OnHost { host }`.
+<!-- claim: an-inbox-cursor-is-a-position-by-value -->
+- **The cursor is a position in the server's embedded hydramq-log**, by value (rules 7 and 12; [inbox-on-the-leaf],
+  M m/79493; M m/88154). It's the same log that `Outcome`'s audit reads, never a cursor of the adapter's own. `next`
+  is opaque to the caller and names the instance and the log position after the last item read. No marks are kept
+  for it: `Inbox` is a read the agent drives, with no ack and no redelivery, so a mark would hold nothing the position
+  doesn't. The SDK's cursor face (CONTRACT §2a) is for a consumer that commits, such as a router waking agents on the
+  facts below. `cursor_scope: INSTANCE`, since an org-bound bot's log is host-local (CONNECTOR §6c).
+  - **A position past retention is said, never shown as nothing new.** When `after` names a position the log no
+    longer keeps, the reply starts where the log now starts, and `said` names what was missed and where the log now
+    begins.
+  - **Another host's cursor answers `OnHost { host }`** today. That is where the location-agnostic read lands later
+    (any replica answering one cursor): the cursor carries its instance, so its form widens without breaking.
 - **A bridge reads through one bot** (D m/79470, §7.1). A Stoa bridge binds a channel to one (bot, chat) and reads
   that channel's inbound through that one bot, as `ChannelInbox(channel, after, kinds?)`. Its read is `callers: PRODUCT`, Stoa allow-listed and confined, and
   read only. Posts still leave through each lane's own bot, never the reading bot. A owns the bridge side.
