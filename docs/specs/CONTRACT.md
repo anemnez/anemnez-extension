@@ -620,9 +620,10 @@ decode, so a re-encoding would refuse every newer caller the day a message gaine
 compressed frame, or a method served without the layer, is refused `malformed`. A token refusal's status message
 opens with its name, and says its reason after a colon where it has one (`malformed: no principal token`,
 `lookup-unanswered: keys`), so a caller learns which of a name's reasons it met (H m/6). A reader matches the name
-before the colon. The reason names a step, a length or a field, never the token. Each refusal also leaves one WARN
-line in the product's log, with the method, the name and the reason, so a refused call is read by value on the
-serving side too.
+before the colon. The reason names a step, a length or a field, never the token or a byte the caller sent. A refusal
+also leaves a WARN line in the product's log, with the method, the name and the reason, so a refused call is read by
+value on the serving side too. The line is bounded: the first of each (method, name) is said at once, and the rest
+within a minute are counted into the next one (`unsaid`), so a caller retrying a forged token leaves a line a minute.
 `not-for-you`, `unknown-key`, `expired` and `not-yet-valid`, which a caller may retry with a fresh
 token, are UNAUTHENTICATED; `call-mismatch`, `bad-signature`, `unattested` and `replay`, which are
 never retried, are PERMISSION_DENIED; `malformed` is INVALID_ARGUMENT; `lookup-unanswered` is UNAVAILABLE.

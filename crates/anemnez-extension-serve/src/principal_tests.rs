@@ -742,3 +742,25 @@ async fn a_refused_call_leaves_one_line_and_never_the_token() {
     assert!(line.contains("refusal=malformed") && line.contains("why=malformed: no request digest"), "{line}");
     assert!(!line.contains("secret-looking"), "the token never appears: {line}");
 }
+
+/// A caller retrying a forged or stale token in a loop leaves a line a minute, never one a call (J m/88515
+/// [warn-is-bounded]): 1,000 refusals of one kind within a minute leave one line, and the first after the minute says
+/// the 999 it didn't. Red with a line for every refusal.
+#[tokio::test]
+async fn a_thousand_refusals_in_a_minute_leave_one_line_and_count_the_rest() {
+    let lines = Lines::default();
+    let _default = tracing::subscriber::set_default(lines.clone());
+    let manual = ManualClock::new();
+    let closed = verifier(&manual, false);
+    let absent = tonic::Request::new(crate::pb::EventsRequest::default());
+    for _ in 0..1000 {
+        closed.check_grpc(METHOD, &absent).await.expect_err("refused");
+    }
+    assert_eq!(lines.0.lock().expect("the lines").len(), 1, "one line for the first minute's thousand");
+
+    manual.advance(crate::principal::REFUSED_SAID_EVERY).await;
+    closed.check_grpc(METHOD, &absent).await.expect_err("refused");
+    let said = lines.0.lock().expect("the lines").clone();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[1].contains("unsaid=999") && said[1].contains("refusal=malformed"), "{}", said[1]);
+}
