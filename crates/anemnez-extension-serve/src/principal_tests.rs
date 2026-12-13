@@ -682,11 +682,13 @@ async fn a_refusal_says_which_reason_and_never_the_token() {
     assert!(!said.message().contains("zqx"), "the token's bytes never appear");
 
     let mut garbled = tonic::Request::new(crate::pb::EventsRequest::default());
-    garbled.metadata_mut().insert(principal::GRPC_METADATA_KEY, "a-secret-looking-token".parse().expect("ascii"));
+    // A digest, so the call reaches decode (E m/88516 [rows-reach-decode]); `~` is outside base64url.
+    garbled.extensions_mut().insert(crate::digest::RequestDigest([0; 32]));
+    garbled.metadata_mut().insert(principal::GRPC_METADATA_KEY, "secretlooking~token".parse().expect("ascii"));
     let refused = closed.check_grpc(METHOD, &garbled).await.expect_err("refused");
     let said = status(&refused);
-    assert!(said.message().starts_with(&format!("{}:", refused.name())), "{}", said.message());
-    assert!(!said.message().contains("secret-looking"), "the token never appears: {}", said.message());
+    assert_eq!(said.message(), "malformed: not base64url at byte 13");
+    assert!(!said.message().contains("secret") && !said.message().contains('~'), "{}", said.message());
 }
 
 /// Every event's fields, as `name=value` lines, for the one test thread that set it as its default.
@@ -730,7 +732,9 @@ async fn a_refused_call_leaves_one_line_and_never_the_token() {
     let manual = ManualClock::new();
     let closed = verifier(&manual, false);
     let mut garbled = tonic::Request::new(crate::pb::EventsRequest::default());
-    garbled.metadata_mut().insert(principal::GRPC_METADATA_KEY, "a-secret-looking-token".parse().expect("ascii"));
+    // A digest, so the call reaches decode (E m/88516 [rows-reach-decode]); `~` is outside base64url.
+    garbled.extensions_mut().insert(crate::digest::RequestDigest([0; 32]));
+    garbled.metadata_mut().insert(principal::GRPC_METADATA_KEY, "secretlooking~token".parse().expect("ascii"));
     closed.check_grpc(METHOD, &garbled).await.expect_err("refused");
     let rollout = verifier(&manual, true);
     rollout.check_grpc(METHOD, &tonic::Request::new(crate::pb::EventsRequest::default())).await.expect("admitted");
@@ -739,8 +743,8 @@ async fn a_refused_call_leaves_one_line_and_never_the_token() {
     assert_eq!(said.len(), 1, "one line, for the refused call alone: {said:?}");
     let line = &said[0];
     assert!(line.contains("level=WARN") && line.contains(&format!("method={METHOD}")), "{line}");
-    assert!(line.contains("refusal=malformed") && line.contains("why=malformed: no request digest"), "{line}");
-    assert!(!line.contains("secret-looking"), "the token never appears: {line}");
+    assert!(line.contains("refusal=malformed") && line.contains("why=malformed: not base64url at byte 13"), "{line}");
+    assert!(!line.contains("secret") && !line.contains('~'), "the token never appears: {line}");
 }
 
 /// A caller retrying a forged or stale token in a loop leaves a line a minute, never one a call (J m/88515
