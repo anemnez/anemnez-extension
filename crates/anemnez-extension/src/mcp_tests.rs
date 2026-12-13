@@ -27,6 +27,7 @@ fn service(events_kept: u32) -> ServiceOptions {
         config_served: false,
         jobs_served: false,
         logs_served: false,
+        resources_served: false,
     }
 }
 

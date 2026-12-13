@@ -1,0 +1,132 @@
+// What an instance's stores hold on its host's volumes (CONTRACT.md §2c; PRODUCT_ARCHITECTURE §6 resources; D m/90577,
+// E m/90620): served only by a product whose own service states `resources_served`, by anemnez-service over its
+// declared stores (Families' last counts) and the one reading of each volume (anemnez-service `volume::read`), so the
+// CLI's `resources usage`, the MCP tool and the API answer from one specification (AX4c). Collecting what a store's
+// retention lets go is `gc`, its own named job, in a later head.
+syntax = "proto3";
+
+package anemnez.extension.v1;
+
+import "anemnez/extension/v1/options.proto";
+
+service Resources {
+  // Every declared store, or the one `store` names, with the volumes they sit on, each volume said once. Read from
+  // the last walk of each store, never a walk started by the call, so the answer is bounded and says when each count
+  // was made and whether its walk was cut. A store name the product doesn't declare is refused `store-unknown`, naming
+  // the declared ones.
+  rpc Usage(ResourcesUsageRequest) returns (ResourcesUsage);
+}
+
+// The fields are the CLI's own flags (`resources usage --store`), one for one (house rule 15; AX4c).
+message ResourcesUsageRequest {
+  // Only this store, by its declared name. Empty: every store.
+  string store = 1;
+}
+
+message ResourcesUsage {
+  // Whose answer this is (D's must usage-says-whose): the host and the instance that read it.
+  string host = 1;
+  string instance = 2;
+  // Each volume a store sits on, said once (D's must a-volume-is-said-once); a store names its volume's mount.
+  repeated VolumeUsage volumes = 3 [(anemnez_field).at_most = 64];
+  // The declared stores (or the one asked), in declared order. A product declares at most 64; its manifest check
+  // refuses a 65th by name, so this list is whole, never a page.
+  repeated StoreUsage stores = 4 [(anemnez_field).at_most = 64];
+  // Bytes under the instance's own directories that no declared store claims, from the same walk (D's should
+  // bytes-no-store-claims). Absent: not walked, or the walk was cut.
+  optional uint64 undeclared_bytes = 5;
+  // Each empty or unread state, said (AX5): no store declared, a store never walked yet, a volume unread.
+  string said = 6;
+}
+
+// One volume, as one reading of it said it.
+message VolumeUsage {
+  // Where it is mounted: what each StoreUsage names.
+  string mount = 1;
+  // Absent: the volume didn't answer the reading.
+  optional uint64 free_bytes = 2;
+  optional uint64 total_bytes = 3;
+  // Where its free bytes stand against the host's floor, as the disk signal judges it (anemnez-service-kernel `floor`).
+  VolumeFloor floor = 4;
+}
+
+// The floor's level, said by the disk signal's one function.
+enum VolumeFloor {
+  // No reading within its bound, or none yet: never read as OK.
+  VOLUME_FLOOR_UNREAD = 0;
+  VOLUME_FLOOR_OK = 1;
+  // Under the warn share, or the floor in sight within the horizon.
+  VOLUME_FLOOR_WARN = 2;
+  // Under the floor: new heavy work is refused there.
+  VOLUME_FLOOR_BELOW = 3;
+}
+
+// One declared store.
+message StoreUsage {
+  // Its declared name.
+  string name = 1;
+  // Its layout class (LAYOUT.md §2). A store lives whole in one class, on one filesystem.
+  StoreClass class = 2;
+  // Where its class sits: the root volume, or the host's bulk volume.
+  StoreRoot root = 3;
+  // The volume it sits on: one of `volumes`' mounts.
+  string mount = 4;
+  // Whether a backup covers it: data is backed up, a cache never (tmutil isexcluded on macOS).
+  Backup backup = 5;
+  // Its last count. Absent bytes and files: never walked yet (said in `said`).
+  optional uint64 bytes = 6;
+  optional uint64 files = 7;
+  // Its oldest and newest entry, and when the count was made, as Wall times in Unix milliseconds. Absent: unread,
+  // never zero.
+  optional int64 oldest_unix_ms = 8;
+  optional int64 newest_unix_ms = 9;
+  optional int64 measured_unix_ms = 10;
+  // How long that walk took, and whether it stopped at its bound (E m/90620): a cut walk's bytes and files are a
+  // floor, never a full count.
+  uint64 walk_ms = 11;
+  bool cut = 12;
+  // What it keeps, typed (D's must policy-is-typed).
+  Retention retention = 13;
+  // Its budget, `resources.budget.<class>` for its class. Absent: no budget.
+  optional uint64 budget_bytes = 14;
+  // What its retention would let go now. Absent: it keeps everything, or it wasn't judged.
+  optional uint64 freeable_bytes = 15;
+}
+
+// A layout class (LAYOUT.md §2). UNREAD: a store that didn't say.
+enum StoreClass {
+  STORE_CLASS_UNREAD = 0;
+  STORE_CLASS_STATE = 1;
+  STORE_CLASS_CACHE = 2;
+  STORE_CLASS_LOG = 3;
+  STORE_CLASS_DATA = 4;
+}
+
+enum StoreRoot {
+  STORE_ROOT_UNREAD = 0;
+  STORE_ROOT_ROOT = 1;
+  STORE_ROOT_BULK = 2;
+}
+
+enum Backup {
+  // Not asked, or the host couldn't say.
+  BACKUP_UNREAD = 0;
+  BACKUP_COVERED = 1;
+  BACKUP_EXCLUDED = 2;
+}
+
+// What a store keeps: everything, or what one limit allows. A store states one.
+message Retention {
+  oneof keeps {
+    // Everything: nothing is collected (state, data).
+    Keep keep = 1;
+    // Entries younger than this.
+    uint64 max_age_secs = 2;
+    // The newest, up to this many bytes.
+    uint64 max_bytes = 3;
+    // The newest, up to this many entries.
+    uint64 max_count = 4;
+  }
+}
+
+message Keep {}
