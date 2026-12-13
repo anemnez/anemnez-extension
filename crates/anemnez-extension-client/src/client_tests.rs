@@ -236,3 +236,89 @@ async fn an_events_page_reads_the_stream_to_its_bound() {
         .expect("a page");
     assert_eq!((page.events.len(), page.ended), (1, PageEnd::Waited), "the one event past the first page");
 }
+
+/// J's should nested-integers-judged: an integer inside a nested message, a list or a map is judged as a top-level one
+/// is, never saturated by the decoder unseen, and named by its path. A map's key is the caller's input, never echoed.
+#[test]
+fn a_nested_integer_is_judged_and_named_by_its_path() {
+    use prost_reflect::prost::Message as _;
+    use prost_reflect::prost_types::{
+        DescriptorProto, FieldDescriptorProto, FileDescriptorProto, FileDescriptorSet, MessageOptions,
+        MethodDescriptorProto, ServiceDescriptorProto,
+        field_descriptor_proto::{Label, Type},
+    };
+    let field = |name: &str, number: i32, label: Label, kind: Type, type_name: Option<&str>| FieldDescriptorProto {
+        name: Some(name.into()),
+        number: Some(number),
+        label: Some(label as i32),
+        r#type: Some(kind as i32),
+        type_name: type_name.map(str::to_owned),
+        json_name: Some(name.into()),
+        ..FieldDescriptorProto::default()
+    };
+    let entry = DescriptorProto {
+        name: Some("ByEntry".into()),
+        field: vec![
+            field("key", 1, Label::Optional, Type::String, None),
+            field("value", 2, Label::Optional, Type::Uint64, None),
+        ],
+        options: Some(MessageOptions { map_entry: Some(true), ..MessageOptions::default() }),
+        ..DescriptorProto::default()
+    };
+    let inner = DescriptorProto {
+        name: Some("Inner".into()),
+        field: vec![field("timeout_ms", 1, Label::Optional, Type::Uint64, None)],
+        ..DescriptorProto::default()
+    };
+    let outer = DescriptorProto {
+        name: Some("Outer".into()),
+        field: vec![
+            field("inner", 1, Label::Optional, Type::Message, Some(".n.v1.Inner")),
+            field("waits", 2, Label::Repeated, Type::Int32, None),
+            field("by", 3, Label::Repeated, Type::Message, Some(".n.v1.Outer.ByEntry")),
+            field("inners", 4, Label::Repeated, Type::Message, Some(".n.v1.Inner")),
+        ],
+        nested_type: vec![entry],
+        ..DescriptorProto::default()
+    };
+    let file = FileDescriptorProto {
+        name: Some("n.proto".into()),
+        package: Some("n.v1".into()),
+        syntax: Some("proto3".into()),
+        message_type: vec![inner, outer],
+        service: vec![ServiceDescriptorProto {
+            name: Some("N".into()),
+            method: vec![MethodDescriptorProto {
+                name: Some("M".into()),
+                input_type: Some(".n.v1.Outer".into()),
+                output_type: Some(".n.v1.Outer".into()),
+                ..MethodDescriptorProto::default()
+            }],
+            ..ServiceDescriptorProto::default()
+        }],
+        ..FileDescriptorProto::default()
+    };
+    let calls = Calls::new(&FileDescriptorSet { file: vec![file] }.encode_to_vec()).expect("the descriptor reads");
+    const M: &str = "/n.v1.N/M";
+    let secret = "tok_0123456789";
+    for (args, expected) in [
+        (r#"{"inner": {"timeout_ms": 18446744073709551616}}"#, "`inner.timeout_ms` takes a whole number within uint64"),
+        (
+            r#"{"inners": [{"timeout_ms": 1}, {"timeout_ms": -1}]}"#,
+            "`inners[1].timeout_ms` takes a whole number, 0 or more",
+        ),
+        (r#"{"waits": [1, 2, 2147483648]}"#, "`waits[2]` takes a whole number within int32"),
+        (&format!(r#"{{"by": {{"{secret}": 18446744073709551616}}}}"#), "`by[…]` takes a whole number within uint64"),
+    ] {
+        let refused = calls.encode(M, args).expect_err(args);
+        assert_eq!(refused.name(), "args-mismatch", "{args}");
+        let said = refused.to_string();
+        assert!(said.contains(expected), "{args}: {said}");
+        for value in ["18446744073709551616", "2147483648", secret] {
+            assert!(!said.contains(value), "never the value or a map's key: {said}");
+        }
+    }
+    calls
+        .encode(M, r#"{"inner": {"timeout_ms": 18446744073709551615}, "waits": [1], "by": {"k": 0}, "inners": [{}]}"#)
+        .expect("every value fits");
+}
