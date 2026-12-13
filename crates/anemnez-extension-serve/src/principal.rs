@@ -144,7 +144,8 @@ pub struct Verifier {
     clock: Clock,
     keys: Arc<dyn Keys>,
     nonces: Arc<dyn Nonces>,
-    absent: Arc<Mutex<HashMap<String, Absent>>>,
+    /// What the verifier counts by method: calls the rollout admitted with no token, and each refusal's last line.
+    seen: Arc<Mutex<Seen>>,
     /// Places for nonce writes still running, past their waits too ([`NONCE_WRITES_AT_MOST`]).
     writes: Arc<tokio::sync::Semaphore>,
     unanswered: Arc<Mutex<std::collections::BTreeMap<Lookup, Unanswered>>>,
@@ -203,6 +204,24 @@ pub struct Unanswered {
     pub last_ms: i64,
 }
 
+/// How often a refusal of one (method, name) is said, at most: the rest are counted into the next line.
+pub const REFUSED_SAID_EVERY: Duration = Duration::from_secs(60);
+
+/// What the verifier counts, under its one lock: each method's calls admitted with no token, and each (method,
+/// refusal name)'s last line with the refusals since it ([`REFUSED_SAID_EVERY`]).
+#[derive(Debug, Default)]
+struct Seen {
+    absent: HashMap<String, Absent>,
+    said: HashMap<(String, &'static str), Said>,
+}
+
+/// When a (method, refusal)'s last line was said, and how many refusals of it went unsaid since.
+#[derive(Debug, Clone, Copy)]
+struct Said {
+    at: Mono,
+    since: u64,
+}
+
 /// Calls to one method admitted without a token, under the rollout rule: what Health and a
 /// product's doctor name, so the gap is visible rather than only logged (D).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,7 +240,7 @@ impl Verifier {
             clock,
             keys,
             nonces,
-            absent: Arc::default(),
+            seen: Arc::default(),
             writes: Arc::new(tokio::sync::Semaphore::new(NONCE_WRITES_AT_MOST)),
             unanswered: Arc::default(),
             cache: Arc::default(),
@@ -394,7 +413,7 @@ impl Verifier {
     pub async fn check_grpc<M>(&self, method: &str, request: &tonic::Request<M>) -> Result<Option<Admitted>, Refusal> {
         let judged = self.judge_absent_or_grpc(method, request).await;
         if let Err(refusal) = &judged {
-            refused(method, refusal);
+            self.refused(method, refusal);
         }
         judged
     }
@@ -419,8 +438,8 @@ impl Verifier {
         };
         if matches!(carried(request), Carried::Absent) && admit_absent().await? {
             let now = self.clock.now_wall().unix_millis();
-            let mut absent = self.absent.lock().unwrap_or_else(PoisonError::into_inner);
-            let seen = absent.entry(method.to_owned()).or_insert(Absent { count: 0, last_ms: now });
+            let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+            let seen = seen.absent.entry(method.to_owned()).or_insert(Absent { count: 0, last_ms: now });
             seen.count += 1;
             seen.last_ms = now;
             return Ok(None);
@@ -428,10 +447,46 @@ impl Verifier {
         self.judge_grpc(method, request).await.map(Some)
     }
 
+    /// A refused call's line, at WARN, with the method, the refusal's name and its reason (H direct m/6). The reason is
+    /// the refusal's own words, which name a step, a length or a field and never the token, so the line is safe to
+    /// keep. Bounded (J m/88515 [warn-is-bounded]): the first refusal of each (method, name) is said at once; the
+    /// ones after it within [`REFUSED_SAID_EVERY`] are counted, and said as `unsaid` on the line of the first
+    /// refusal of that kind once the interval has passed, with that refusal's own reason. A caller retrying a stale
+    /// or forged token in a loop leaves a line a minute, never one a call.
+    fn refused(&self, method: &str, refusal: &Refusal) {
+        let now = self.clock.now_mono();
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let said = &mut seen.said;
+        let key = (method.to_owned(), refusal.name());
+        let quiet = match said.get_mut(&key) {
+            None => {
+                said.insert(key, Said { at: now, since: 0 });
+                0
+            }
+            Some(last) if now.saturating_since(last.at) < REFUSED_SAID_EVERY => {
+                last.since += 1;
+                return;
+            }
+            Some(last) => {
+                let quiet = last.since;
+                *last = Said { at: now, since: 0 };
+                quiet
+            }
+        };
+        drop(seen);
+        tracing::warn!(
+            method,
+            refusal = refusal.name(),
+            why = %refusal,
+            unsaid = quiet,
+            "a call's principal token was refused"
+        );
+    }
+
     /// The methods called without a token under the rollout rule, with how often and how lately.
     pub fn absent_calls(&self) -> Vec<(String, Absent)> {
-        let absent = self.absent.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut calls: Vec<_> = absent.iter().map(|(m, a)| (m.clone(), *a)).collect();
+        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut calls: Vec<_> = seen.absent.iter().map(|(m, a)| (m.clone(), *a)).collect();
         calls.sort_by(|a, b| a.0.cmp(&b.0));
         calls
     }
@@ -446,7 +501,7 @@ impl Verifier {
     pub async fn verify_grpc<M>(&self, method: &str, request: &tonic::Request<M>) -> Result<Admitted, Refusal> {
         let judged = self.judge_grpc(method, request).await;
         if let Err(refusal) = &judged {
-            refused(method, refusal);
+            self.refused(method, refusal);
         }
         judged
     }
@@ -492,13 +547,6 @@ pub fn carried<M>(request: &tonic::Request<M>) -> Carried<'_> {
         None => Carried::Absent,
         Some(value) => value.to_str().map_or(Carried::Unreadable, Carried::Token),
     }
-}
-
-/// One line for each call refused at the trust boundary, at WARN: the method, the refusal's name and its detail
-/// (H direct m/6). The detail is the refusal's own words, which name a step, a length or a field and never the token,
-/// so the line is safe to keep, and a refused caller's operator can read why without guessing.
-fn refused(method: &str, refusal: &Refusal) {
-    tracing::warn!(method, refusal = refusal.name(), why = %refusal, "a call's principal token was refused");
 }
 
 /// A token refusal as a gRPC status: the message is the refusal's name, then its detail (`malformed: no principal

@@ -333,6 +333,18 @@ fn frame(parts: &[Part<'_>]) -> Result<Vec<u8>, Refusal> {
     Ok(signed::message("", Alg::Ed25519, parts)?.split_off(prefix))
 }
 
+/// Why a token isn't base64url, by an offset or a length alone: never the byte the caller sent (J m/88515
+/// [base64-detail]), so no refusal's detail carries a caller's bytes by construction.
+fn not_base64url(e: &base64::DecodeError) -> String {
+    match e {
+        base64::DecodeError::InvalidByte(at, _) | base64::DecodeError::InvalidLastSymbol(at, _) => {
+            format!("not base64url at byte {at}")
+        }
+        base64::DecodeError::InvalidLength(n) => format!("not base64url: {n} symbols is no whole length"),
+        base64::DecodeError::InvalidPadding => "not base64url: it is padded".to_owned(),
+    }
+}
+
 /// Parse a token (step 1): length first, then each field's frame and size.
 ///
 /// # Errors
@@ -343,7 +355,7 @@ pub fn decode(token: &str) -> Result<Token, Refusal> {
     }
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(token)
-        .map_err(|e| Refusal::Malformed(format!("not base64url: {e}")))?;
+        .map_err(|e| Refusal::Malformed(not_base64url(&e)))?;
     let mut fields = Fields(&bytes);
     let v = fields.fixed::<1>("v")?;
     if v[0] != VERSION {
@@ -632,6 +644,15 @@ mod tests {
         let mut long = claims();
         long.expires_ms = long.issued_ms + MAX_TTL_MS + 1;
         assert!(matches!(mint(&long, &SEED), Err(Refusal::Malformed(_))));
+    }
+
+    /// A token that isn't base64url is refused by an offset alone, never the byte it sent (J m/88515 [base64-detail]).
+    /// Red with base64's own error, which quotes the byte.
+    #[test]
+    fn a_token_that_isnt_base64url_is_refused_by_offset_never_its_byte() {
+        let refused = decode("abc~def").expect_err("not base64url");
+        assert_eq!(refused, Refusal::Malformed("not base64url at byte 3".into()));
+        assert!(!refused.to_string().contains('~'), "{refused}");
     }
 
     /// A seconds value where ms belong is refused at mint and at decode, never read as 1970.
