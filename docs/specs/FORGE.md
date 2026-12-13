@@ -54,6 +54,10 @@ from a reused branch, an open one into another base) means it didn't land, and i
 page, or it is no answer. Unsettled at the bound is `unclear`, never lost, and `List` by head (or `Comments`) with the
 same id settles it later. `read_back` says when the answer was found that way. Every pull request and comment a read
 answers carries the `call` its marker names, empty for one a person wrote.
+An opened pull request the server couldn't read back whole says so: OpenReply's `unfilled` names each field of `opened`
+it couldn't fill, as a `PullField` (PullRequest's own fields, one for one, held to its descriptor by a row), with a why
+in a line each. It holds at most one per field (`anemnez_field.at_most: 13`), and it is empty when every field was read
+(S m/88815, ergon:M/forge-open-reply-said).
 
 Writes are `effect: ACT` (they change the forge, which the serving product doesn't store; options.proto's Effect) and
 `permission: ASK`, under consent's `github` kind; reads are `READ`, `ALLOW`. Agents never approve here: approval is a
