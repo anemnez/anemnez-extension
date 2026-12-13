@@ -58,7 +58,7 @@ pub use log_events::{
 pub use many::Family;
 pub use per_caller::{HIDDEN_METADATA_KEY, HeldTo, Visible};
 pub use plane::{
-    ApiPlaneLayer, Binder, BoundDecided, CarriedBound, Claimed, ClaimedMethods, ClaimedWrites, Far, FarSaid,
+    ApiPlaneLayer, Binder, BoundDecided, CarriedBound, Claimed, ClaimedMethods, ClaimedWrites, Far, FarSaid, HttpReads,
     LOCAL_NODE, ProductCaller, ProductCallers, Reads, Said, WouldRefuse, answer_refusal, api_admits, bound_admits,
     carried_admits, carried_claim, is_grpc, plane_admits, product_admits, said_on,
 };
@@ -96,6 +96,8 @@ mod key_cache_sim_tests;
 mod log_events_tests;
 #[cfg(test)]
 mod logs_contract_tests;
+#[cfg(test)]
+mod plane_carried_tests;
 #[cfg(test)]
 mod plane_products_tests;
 #[cfg(test)]

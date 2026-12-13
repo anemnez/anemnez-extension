@@ -40,7 +40,7 @@ impl<T> Default for Seen<T> {
 }
 
 impl<T: Clone> Seen<T> {
-    fn got(&self) -> Option<Option<T>> {
+    pub(crate) fn got(&self) -> Option<Option<T>> {
         self.0.lock().expect("seen").clone()
     }
 }

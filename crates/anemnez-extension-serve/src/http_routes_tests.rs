@@ -189,3 +189,51 @@ fn a_second_http_router_is_refused_by_name() {
     let refused = with_http().http(router()).err().expect("refused");
     assert_eq!((refused.name, refused.service), (SERVICE_NAMED_TWICE, "http"));
 }
+
+/// ergon:M/carried-http-reads: a product's carried reads are one list, of plain prefixes none of which could cover a
+/// gRPC path; a prefix that could is refused by name, naming it.
+#[test]
+fn carried_reads_are_one_list_of_plain_prefixes() {
+    let refused = with_http().carried_reads(&["/minion.v1.Minion"]).err().expect("refused");
+    assert_eq!(
+        (refused.name, refused.service),
+        (anemnez_extension::peer::CARRIED_READ_PREFIX_REFUSED, "/minion.v1.Minion")
+    );
+    let declared = with_http().carried_reads(&["/api"]).expect("plain");
+    let refused = declared.carried_reads(&["/files"]).err().expect("refused");
+    assert_eq!((refused.name, refused.service), (SERVICE_NAMED_TWICE, "carried_reads"));
+}
+
+/// ergon:M/carried-http-reads, through `serve` as a product is served: with `carried_reads(["/files"])` declared, a
+/// carried caller's HTTP/2 GET under /files reaches the product's route and gets its answer, while a carried POST
+/// there and a carried GET outside the prefix are refused `carried-write-unbound` before any route sees them. SEEN RED
+/// with serve's plane built without the declared reads.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_served_product_answers_a_carried_get_under_its_declared_read_alone() {
+    use axum::routing::get;
+    use http_body_util::BodyExt as _;
+    use tower::ServiceExt as _;
+    let files = axum::Router::new()
+        .route("/files/a", get(|| async { "file a" }).post(|| async { "posted" }))
+        .route("/other", get(|| async { "other" }));
+    let routes = ProductRoutes::new().http(files).expect("one router").carried_reads(&["/files"]).expect("plain");
+    let (_dir, socket) = plane(Role::Carried, routes);
+    let channel = crate::serve_tests::channel_to(socket).await;
+    let send = |method: http::Method, path: &'static str| {
+        let channel = channel.clone();
+        async move {
+            let request =
+                http::Request::builder().method(method).uri(path).body(tonic::body::empty_body()).expect("a request");
+            let response = within(channel.oneshot(request)).await.expect("answered");
+            let status = response.status();
+            let body = within(response.into_body().collect()).await.expect("a body").to_bytes();
+            (status, String::from_utf8_lossy(&body).to_string())
+        }
+    };
+    assert_eq!(send(http::Method::GET, "/files/a").await, (http::StatusCode::OK, "file a".to_owned()), "served");
+    for (method, path) in [(http::Method::POST, "/files/a"), (http::Method::GET, "/other")] {
+        let (status, body) = send(method.clone(), path).await;
+        assert_eq!(status, http::StatusCode::FORBIDDEN, "{method} {path}: {body}");
+        assert!(body.starts_with("carried-write-unbound: "), "{method} {path}: {body}");
+    }
+}
