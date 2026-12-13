@@ -186,8 +186,8 @@ impl CursorFace {
     fn caller<T>(&self, request: &tonic::Request<T>) -> CallerOf {
         let judged = crate::accepted::judged(request);
         // A presenter's stamped call is whoever's it relays, never its own (M's m-stamp-presenter, D m/59578).
-        let stamped = request.metadata().contains_key(anemnez_extension::mcp::STAMP_METADATA_KEY);
-        match judged.map(|j| crate::plane::product_admits(j, stamped, Some(&self.products))) {
+        let said = crate::plane::Said::of(&request.metadata().clone().into_headers());
+        match judged.map(|j| crate::plane::product_admits(j, said, Some(&self.products))) {
             Some(Ok(product)) => CallerOf::Product(product.identity.identifier),
             _ => CallerOf::Unknown,
         }

@@ -184,8 +184,8 @@ impl PlaneRefusal {
                 Some("a carried product caller must be one the method's product names as its caller")
             }
             PlaneRefusal::ProductCallerStamped => Some(
-                "a call Agora relays for an agent is never Agora's own: only Agora's unstamped call on this host is a \
-                 product's, and one carried from another host isn't yet, stamped or not",
+                "a call Agora relays for an agent is never Agora's own: only Agora's unstamped call is a product's, and \
+                 one carried from another host only when its Agora says it marks every call it relays (anemnez-marks)",
             ),
             PlaneRefusal::ProductCallersNotAProductMethod => Some(
                 "only a method the descriptor says products call may list its callers, and it must name at least one",
@@ -615,6 +615,34 @@ impl ProductCallers {
     }
 }
 
+/// What a call says of itself that [`product_admits`] reads: whether it has a stamp at all, well formed or not
+/// ([`STAMP_METADATA_KEY`]), and whether its caller says it marks every call it relays
+/// ([`anemnez_extension::mcp::MARKS_METADATA_KEY`]), believed only of a presenter. A bare `bool` is the stamp alone, its
+/// caller saying nothing of marking.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Said {
+    pub stamped: bool,
+    pub marks: bool,
+}
+
+impl Said {
+    /// What `headers` say, read as the plane reads them. Pure.
+    #[must_use]
+    pub fn of(headers: &http::HeaderMap) -> Said {
+        use anemnez_extension::mcp::{MARKS, MARKS_METADATA_KEY};
+        Said {
+            stamped: headers.contains_key(STAMP_METADATA_KEY),
+            marks: headers.get(MARKS_METADATA_KEY).is_some_and(|v| v.as_bytes() == MARKS.as_bytes()),
+        }
+    }
+}
+
+impl From<bool> for Said {
+    fn from(stamped: bool) -> Said {
+        Said { stamped, marks: false }
+    }
+}
+
 /// The node a [`ProductCaller`] names when it called on this host, with no aegisd between (N m/41747 (3)).
 pub const LOCAL_NODE: &str = "local";
 
@@ -643,16 +671,20 @@ pub struct ProductCaller {
 /// carried; [`PRODUCT_CALLER_NOT_ALLOWED`] for an identifier not on the list.
 pub fn product_admits(
     judged: &Judged,
-    stamped: bool,
+    said: impl Into<Said>,
     allowed: Option<&[String]>,
 ) -> Result<ProductCaller, &'static str> {
+    let Said { stamped, marks } = said.into();
     let Some(allowed) = allowed else { return Err(PlaneRefusal::ProductCallersUnnamed.name()) };
     let caller = if judged.role == Role::Carried { house_signed(judged)? } else { local_signed(judged)? };
     // A presenter's stamped call is whoever's it relays, near or carried; an unstamped one is its own, judged by the list.
     // Every relayed call is marked since Agora's cef3a8c, so the carried half no longer refuses unstamped (D's ruling on
     // ergon:H/cursor-face-caller-port-shape, ending D m/59578 (b)).
+    // Carried, an unstamped call is its own only from a presenter that says it marks every call it relays
+    // (ergon:H/presenter-declares-marking; J's should m/87806): an older Agora, pinned or rolled back on the far host,
+    // relays a laneless agent unstamped, and would be admitted as itself.
     let presenter = judged.role == Role::Agora || PRESENTERS.contains(&caller.identity.identifier.as_str());
-    if presenter && stamped {
+    if presenter && (stamped || (judged.role == Role::Carried && !marks)) {
         return Err(PlaneRefusal::ProductCallerStamped.name());
     }
     if !allowed.contains(&caller.identity.identifier) {
@@ -1186,7 +1218,7 @@ where
                             || (matches!(j.role, Role::Other | Role::Agora)
                                 && self.products.allowed(path).is_some())) =>
                 {
-                    product_admits(j, stamp.is_some(), self.products.allowed(path))
+                    product_admits(j, Said::of(request.headers()), self.products.allowed(path))
                         .map(|caller| Some(Admitted::Product(caller)))
                 }
                 // A bound principal, carried, to a product method: admitted as itself, its CarriedBound already on
