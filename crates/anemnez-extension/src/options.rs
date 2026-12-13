@@ -149,6 +149,11 @@ pub struct ServiceOptions {
     /// leaves a face reading the files on this host.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub logs_served: bool,
+    /// The product serves what its instances' stores hold, `Resources` (resources.proto; CONTRACT.md §2c, D m/90577):
+    /// a face asks the instance for `resources usage`. The product's own option. False, the default, leaves no face
+    /// for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resources_served: bool,
 }
 
 /// The most characters a product's guidance may hold (`guidance-too-long`).

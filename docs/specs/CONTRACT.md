@@ -879,6 +879,33 @@ from either source, and the page says which (`source`: `served` or `files`).
 - **Order** (D m/87899): this contract (head 2); then anemnez-service serves `Logs` and its CLI asks the instance first
   (head 3), with the proof tag `claim:observe/logs-verb` on the served row and the down-instance row.
 
+### 2c. The resources face: what an instance's stores hold (M, 2026-12-13; D m/90577, E m/90620)
+
+<!-- claim: a-product-serves-its-own-resources -->
+**A product serves what its stores hold** (PRODUCT_ARCHITECTURE §6 resources; ergon:M/resources-face). A product whose
+own service states `resources_served` (`ServiceOptions` field 12, the product's own option: a shared contract stating it
+is `shared-carries-own-option`) serves one more service, `Resources` (`resources.proto`), from anemnez-service over its
+declared stores (the last count of each) and the one reading of each volume, so the CLI's `resources usage`, the MCP
+tool and the API answer from one specification (AX4c).
+- **Usage** answers every declared store, or the one `store` names, in declared order. A name the product doesn't
+  declare is refused `store-unknown`, naming the declared ones.
+- **Whose it is** (D's must usage-says-whose): the answer names the host and the instance that read it.
+- **A volume is said once** (D's must a-volume-is-said-once): `volumes` holds each volume a store sits on, its free and
+  total bytes and its floor level (`VolumeFloor`, from the disk signal's one function, `UNREAD` when no reading
+  answered, never read as OK), and each store names its volume's `mount`.
+- **Policy is typed** (D's must policy-is-typed): a store's class and root are enums, and its `Retention` is one choice
+  of keep, a maximum age, a maximum of bytes or a maximum of entries.
+- **Unread is absent, never zero** (D m/90577): counts and Wall times (`oldest`, `newest`, `measured`) are optional, so
+  a store never walked says nothing rather than 0, and `said` names each such state (AX5).
+- **A cut walk is said** (E m/90620): each count carries how long its walk took and whether it stopped at its bound, so a
+  cut count reads as a floor, never a full count.
+- **One answer, no page** (D m/90577): a product declares at most 64 stores, and its manifest check refuses a 65th by
+  name, so `stores` and `volumes` are whole (`at_most` 64).
+- **Bytes no store claims** (D's should bytes-no-store-claims): `undeclared_bytes`, from the same walk, absent when the
+  walk didn't run whole.
+- **Order:** this contract (head 3); then anemnez-service serves `Resources` and its CLI's `resources usage` (head 4);
+  then `gc` as a named job (rule 14), its own head.
+
 ## 3. The fixture: `anemnez-extension-fixture`
 
 <!-- claim: every-bridge-mounts-the-same-fixture -->
