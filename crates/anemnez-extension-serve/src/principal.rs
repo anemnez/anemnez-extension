@@ -392,6 +392,18 @@ impl Verifier {
     /// The step's [`Refusal`] ([`status`] makes it a gRPC status); an absent token outside the
     /// rollout is `malformed`.
     pub async fn check_grpc<M>(&self, method: &str, request: &tonic::Request<M>) -> Result<Option<Admitted>, Refusal> {
+        let judged = self.judge_absent_or_grpc(method, request).await;
+        if let Err(refusal) = &judged {
+            refused(method, refusal);
+        }
+        judged
+    }
+
+    async fn judge_absent_or_grpc<M>(
+        &self,
+        method: &str,
+        request: &tonic::Request<M>,
+    ) -> Result<Option<Admitted>, Refusal> {
         // Absent means no header at all: one that is present but unreadable is a token, and is refused malformed
         // below, never admitted as absent (rule 5; K's Themis `value` no, 2026-11-17).
         // Whether the rollout admits a call with no token is the keys source's answer too, so it is bounded the same:
@@ -413,7 +425,7 @@ impl Verifier {
             seen.last_ms = now;
             return Ok(None);
         }
-        self.verify_grpc(method, request).await.map(Some)
+        self.judge_grpc(method, request).await.map(Some)
     }
 
     /// The methods called without a token under the rollout rule, with how often and how lately.
@@ -432,6 +444,14 @@ impl Verifier {
     /// # Errors
     /// The step's [`Refusal`] ([`status`] makes it a gRPC status).
     pub async fn verify_grpc<M>(&self, method: &str, request: &tonic::Request<M>) -> Result<Admitted, Refusal> {
+        let judged = self.judge_grpc(method, request).await;
+        if let Err(refusal) = &judged {
+            refused(method, refusal);
+        }
+        judged
+    }
+
+    async fn judge_grpc<M>(&self, method: &str, request: &tonic::Request<M>) -> Result<Admitted, Refusal> {
         let token = match carried(request) {
             Carried::Absent => return Err(Refusal::Malformed("no principal token".into())),
             Carried::Unreadable => return Err(Refusal::Malformed("the principal token isn't visible ASCII".into())),
@@ -474,10 +494,19 @@ pub fn carried<M>(request: &tonic::Request<M>) -> Carried<'_> {
     }
 }
 
-/// A token refusal as a gRPC status: the refusal's name is the message. A lookup that didn't answer is
-/// UNAVAILABLE (Unclear: retried with a fresh token); the four others a caller may retry with a fresh token are
-/// UNAUTHENTICATED; the four that mean the token was altered or reused are PERMISSION_DENIED; a malformed one is
-/// INVALID_ARGUMENT.
+/// One line for each call refused at the trust boundary, at WARN: the method, the refusal's name and its detail
+/// (H direct m/6). The detail is the refusal's own words, which name a step, a length or a field and never the token,
+/// so the line is safe to keep, and a refused caller's operator can read why without guessing.
+fn refused(method: &str, refusal: &Refusal) {
+    tracing::warn!(method, refusal = refusal.name(), why = %refusal, "a call's principal token was refused");
+}
+
+/// A token refusal as a gRPC status: the message is the refusal's name, then its detail (`malformed: no principal
+/// token`), the house form a reader matches by the name before the colon. The detail names a step, a length or a
+/// field, never the token (PRINCIPAL_TOKEN §4), so a caller learns which of a refusal's reasons it met (H direct m/6).
+/// A lookup that didn't answer is UNAVAILABLE (Unclear: retried with a fresh token); the four others a caller may
+/// retry with a fresh token are UNAUTHENTICATED; the four that mean the token was altered or reused are
+/// PERMISSION_DENIED; a malformed one is INVALID_ARGUMENT.
 pub fn status(refusal: &Refusal) -> tonic::Status {
     let code = match refusal {
         Refusal::Malformed(_) => tonic::Code::InvalidArgument,
@@ -485,7 +514,7 @@ pub fn status(refusal: &Refusal) -> tonic::Status {
         r if r.retryable() => tonic::Code::Unauthenticated,
         _ => tonic::Code::PermissionDenied,
     };
-    tonic::Status::new(code, refusal.name())
+    tonic::Status::new(code, refusal.to_string())
 }
 
 fn as_i64(ms: u64) -> i64 {

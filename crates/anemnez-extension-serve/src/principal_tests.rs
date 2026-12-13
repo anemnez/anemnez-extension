@@ -386,7 +386,7 @@ async fn a_keys_lookup_that_never_answers_is_refused_lookup_unanswered() {
     assert_eq!(refused.expect_err("never admitted"), Refusal::LookupUnanswered(Lookup::Keys));
     assert_eq!(fired, [started + Duration::from_millis(KEYS_WITHIN_MS)], "the lookup's bound, and only it");
     let status = status(&Refusal::LookupUnanswered(Lookup::Keys));
-    assert_eq!((status.code(), status.message()), (tonic::Code::Unavailable, "lookup-unanswered"));
+    assert_eq!((status.code(), status.message()), (tonic::Code::Unavailable, "lookup-unanswered: keys"));
 }
 
 /// D m/15580 (rules 4 and 5): a nonce write held past NONCE_WITHIN_MS is refused `lookup-unanswered` (nonce), never
@@ -658,4 +658,87 @@ async fn a_host_asleep_past_the_key_age_reads_the_record_again_and_sees_a_revoke
         "the revoke is seen"
     );
     assert_eq!(keys.reads(), 2, "read again on waking");
+}
+
+/// A refusal's status says which of its reasons the caller met, in the house form `name: detail`, so a caller refused
+/// `malformed` learns whether it sent no token, an unreadable one, or reached a method no digest covers (H direct m/6:
+/// three lanes guessed for half an hour at a bare "malformed"). The token's own bytes never appear. Red with the
+/// message as the name alone.
+#[tokio::test]
+async fn a_refusal_says_which_reason_and_never_the_token() {
+    let manual = ManualClock::new();
+    let closed = verifier(&manual, false);
+    let absent = tonic::Request::new(crate::pb::EventsRequest::default());
+    let refused = closed.check_grpc(METHOD, &absent).await.expect_err("no token outside the rollout");
+    let said = status(&refused);
+    assert_eq!((said.code(), said.message()), (tonic::Code::InvalidArgument, "malformed: no principal token"));
+
+    let mut unreadable = tonic::Request::new(crate::pb::EventsRequest::default());
+    let value = tonic::metadata::MetadataValue::try_from(&b"zqx\xffzqx"[..]).expect("an opaque header value");
+    unreadable.metadata_mut().insert(principal::GRPC_METADATA_KEY, value);
+    let refused = closed.check_grpc(METHOD, &unreadable).await.expect_err("refused");
+    let said = status(&refused);
+    assert_eq!(said.message(), "malformed: the principal token isn't visible ASCII");
+    assert!(!said.message().contains("zqx"), "the token's bytes never appear");
+
+    let mut garbled = tonic::Request::new(crate::pb::EventsRequest::default());
+    garbled.metadata_mut().insert(principal::GRPC_METADATA_KEY, "a-secret-looking-token".parse().expect("ascii"));
+    let refused = closed.check_grpc(METHOD, &garbled).await.expect_err("refused");
+    let said = status(&refused);
+    assert!(said.message().starts_with(&format!("{}:", refused.name())), "{}", said.message());
+    assert!(!said.message().contains("secret-looking"), "the token never appears: {}", said.message());
+}
+
+/// Every event's fields, as `name=value` lines, for the one test thread that set it as its default.
+#[derive(Clone, Default)]
+struct Lines(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl tracing::Subscriber for Lines {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        struct Fields(Vec<String>);
+        impl tracing::field::Visit for Fields {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.push(format!("{}={value:?}", field.name()));
+            }
+            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                self.0.push(format!("{}={value}", field.name()));
+            }
+        }
+        let mut fields = Fields(vec![format!("level={}", event.metadata().level())]);
+        event.record(&mut fields);
+        self.0.lock().expect("the lines").push(fields.0.join(" "));
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// A call refused at the trust boundary leaves one WARN line naming the method, the refusal and its reason, and never
+/// the token, so an operator reads why by value instead of guessing (H direct m/6: miniond logged nothing for a refused
+/// call). An admitted call leaves none. Red with check_grpc logging nothing.
+#[tokio::test]
+async fn a_refused_call_leaves_one_line_and_never_the_token() {
+    let lines = Lines::default();
+    let _default = tracing::subscriber::set_default(lines.clone());
+    let manual = ManualClock::new();
+    let closed = verifier(&manual, false);
+    let mut garbled = tonic::Request::new(crate::pb::EventsRequest::default());
+    garbled.metadata_mut().insert(principal::GRPC_METADATA_KEY, "a-secret-looking-token".parse().expect("ascii"));
+    closed.check_grpc(METHOD, &garbled).await.expect_err("refused");
+    let rollout = verifier(&manual, true);
+    rollout.check_grpc(METHOD, &tonic::Request::new(crate::pb::EventsRequest::default())).await.expect("admitted");
+
+    let said = lines.0.lock().expect("the lines").clone();
+    assert_eq!(said.len(), 1, "one line, for the refused call alone: {said:?}");
+    let line = &said[0];
+    assert!(line.contains("level=WARN") && line.contains(&format!("method={METHOD}")), "{line}");
+    assert!(line.contains("refusal=malformed") && line.contains("why=malformed: no request digest"), "{line}");
+    assert!(!line.contains("secret-looking"), "the token never appears: {line}");
 }
