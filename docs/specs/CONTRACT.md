@@ -449,8 +449,9 @@ its own state (`now_ms`, a lease, a session). A user's knob on such a value is a
 a declared field, and AX4's parity check skips it, reading the descriptor and never a list. Hiding is presentation,
 not the check: a CALLER value that isn't the caller's own is refused by the server, never believed. `filled` counts
 only on a method's top-level input fields. The set is closed. A number this build doesn't know is `filled-unknown`,
-`filled` on a repeated or message field is `filled-not-scalar`, CALLER on a field that isn't a string is
-`filled-caller-not-string`, and `filled` on a field of a message no method takes as its input is `filled-not-input` (J
+CALLER on a repeated or message field is `filled-not-scalar`, CALLER on a field that isn't a string is
+`filled-caller-not-string` (FACE may mark a field of any shape, since the face computes it whole and the server judges
+nothing by it: a session's marks, a merged read's resume points; A m/2 direct), and `filled` on a field of a message no method takes as its input is `filled-not-input` (J
 m/83933), so a nested or reply field is never ignored in silence. Each refuses the descriptor at connect.
 `filled::filled_fields(set)` is the one reader, over the same walk as `media`, and `check_descriptor` answers each
 offered method's input fields with their `filled`. The fixture's `Wait` declares one of each (`member` and `now_ms`).
