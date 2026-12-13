@@ -43,6 +43,9 @@ pub struct Method {
     /// The reply's top-level `bytes` fields that say their media (`anemnez_field.media`), by name: what a bridge
     /// shows as an image (CONTRACT.md `#a-bytes-field-may-say-it-is-an-image`). Empty when none does.
     pub output_media: Vec<(String, crate::media::Media)>,
+    /// The reply's top-level repeated fields that state their own most (`anemnez_field.at_most`), by name: what the
+    /// server's encode holds each to. Empty when none does.
+    pub output_at_most: Vec<(String, u32)>,
 }
 
 /// One top-level field of a request message.
@@ -158,8 +161,16 @@ pub enum DescriptorRefusal {
     /// A route names an empty election group or residency fact (`leader`, `keyed`, `keyed_via`): a router would
     /// resolve a holder of "" (E m/22586). The second string names which part is empty.
     RouteUnnamed(String, &'static str),
-    /// A collection (an output with a repeated field) declared `one`: it must be a cursor or bounded.
+    /// A collection (an output with a repeated field) declared `one`: it must be a cursor or bounded. A repeated
+    /// field that states its own `at_most` is no collection ([`crate::at_most`]).
     UnboundedCollection(String),
+    /// A field says `at_most: 0` (the field named): a cap of none is a field that holds nothing.
+    AtMostZero(String),
+    /// A field that isn't repeated says `at_most` (the field named): only a list has a most.
+    AtMostNotRepeated(String),
+    /// A field of a reply whose method says `bound` states `at_most` (the method, and the field named): `bound` is
+    /// the collection's own cap, and `at_most` never a way around it (E m/88894).
+    AtMostOnBound(String, String),
     /// The method's input type is not in the descriptor.
     InputUnknown(String),
     /// The anemnez options are not a valid `MethodOptions`.
@@ -281,6 +292,9 @@ impl DescriptorRefusal {
             Self::RouteKey(..) => "route-key",
             Self::RouteUnnamed(..) => "route-unnamed",
             Self::UnboundedCollection(_) => "unbounded-collection",
+            Self::AtMostZero(_) => "at-most-zero",
+            Self::AtMostNotRepeated(_) => "at-most-not-repeated",
+            Self::AtMostOnBound(..) => "at-most-on-bound",
             Self::InputUnknown(_) => "input-unknown",
             Self::OptionsMalformed(_) => "options-malformed",
             Self::ExampleMismatch(..) => "example-mismatch",
@@ -442,6 +456,7 @@ impl std::fmt::Display for DescriptorRefusal {
                     write!(f, "{kind}: causes-mismatch: served {served:?}, and the methods say {derived:?}")
                 }
             },
+            Self::AtMostOnBound(method, field) => write!(f, "{method}: at-most-on-bound: {field}"),
             Self::ExampleInvalid(kind, caption, what) => {
                 write!(f, "{kind}: example-invalid: {caption:?} doesn't fit the kind's schema: {what}")
             }
@@ -453,6 +468,8 @@ impl std::fmt::Display for DescriptorRefusal {
             | Self::PresenceMissing(p)
             | Self::DescriptionMissing(p)
             | Self::UnboundedCollection(p)
+            | Self::AtMostZero(p)
+            | Self::AtMostNotRepeated(p)
             | Self::InputUnknown(p)
             | Self::OptionsMalformed(p)
             | Self::ServiceOptionsMalformed(p)
@@ -540,6 +557,35 @@ fn filled_not_input(set: &FileDescriptorSet, filled: &[crate::filled::FilledFiel
         .collect()
 }
 
+/// What every field option says, read by its one reader each.
+struct FieldOptionsRead {
+    media: Vec<crate::media::MediaField>,
+    filled: Vec<crate::filled::FilledField>,
+    capped: Vec<crate::at_most::CappedField>,
+}
+
+/// Each field option's reader over the set, its refusals added to `refused`: the one walk refuses malformed option
+/// bytes for every reader, so each is said once, by media's.
+fn field_options(file_descriptor_set: &[u8], refused: &mut Vec<DescriptorRefusal>) -> FieldOptionsRead {
+    fn found<T>(
+        read: Result<Vec<T>, Vec<DescriptorRefusal>>,
+        refused: &mut Vec<DescriptorRefusal>,
+        first: bool,
+    ) -> Vec<T> {
+        read.unwrap_or_else(|found| {
+            refused.extend(
+                found.into_iter().filter(|r| first || !matches!(r, DescriptorRefusal::FieldOptionsMalformed(_))),
+            );
+            Vec::new()
+        })
+    }
+    FieldOptionsRead {
+        media: found(crate::media::media_fields(file_descriptor_set), refused, true),
+        filled: found(crate::filled::filled_fields(file_descriptor_set), refused, false),
+        capped: found(crate::at_most::capped_fields(file_descriptor_set), refused, false),
+    }
+}
+
 /// Check an encoded `FileDescriptorSet`: every offered method, with every refusal.
 ///
 /// # Errors
@@ -555,21 +601,7 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
     if raw_files.len() != set.file.len() {
         return Err(vec![files_mismatch(set.file.len(), raw_files.len())]);
     }
-    let media = match crate::media::media_fields(file_descriptor_set) {
-        Ok(found) => found,
-        Err(mut found) => {
-            refused.append(&mut found);
-            Vec::new()
-        }
-    };
-    let filled = match crate::filled::filled_fields(file_descriptor_set) {
-        Ok(found) => found,
-        Err(found) => {
-            // The one walk refuses malformed option bytes for both readers: say each once.
-            refused.extend(found.into_iter().filter(|r| !matches!(r, DescriptorRefusal::FieldOptionsMalformed(_))));
-            Vec::new()
-        }
-    };
+    let FieldOptionsRead { media, filled, capped } = field_options(file_descriptor_set, &mut refused);
     refused.extend(filled_not_input(&set, &filled));
     for (file, raw_file) in set.file.iter().zip(raw_files) {
         for (service, raw_service) in file_services(file, raw_file).map_err(|r| vec![r])? {
@@ -594,7 +626,8 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
                 let input = find_message(&set, method.input_type());
                 let output = find_message(&set, method.output_type());
                 let streams = method.client_streaming() || method.server_streaming();
-                match check_method(&path, &bytes, input, output) {
+                let output_at_most = crate::at_most::of(&capped, method.output_type());
+                match check_method(&path, &bytes, input, (output, &output_at_most)) {
                     Ok((options, _)) if options.orient && streams => {
                         refused.push(DescriptorRefusal::OrientStreams(path));
                     }
@@ -629,6 +662,7 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
                                 .filter(|f| f.message == method.output_type())
                                 .map(|f| (f.field.clone(), f.media))
                                 .collect(),
+                            output_at_most,
                         });
                     }
                     Err(mut found) => refused.append(&mut found),
@@ -715,11 +749,37 @@ fn bounds_refused(path: &str, raw: &wire::MethodOptions) -> Vec<DescriptorRefusa
     refused
 }
 
+/// A one-result reply with an uncapped list (`unbounded-collection`), and a cap on a `bound` reply
+/// (`at-most-on-bound`): a repeated field stating its own at_most is a list of the one thing answered, never a
+/// collection.
+fn collection_refused(
+    path: &str,
+    result: Option<ResultShape>,
+    output: Option<&DescriptorProto>,
+    capped: &[(String, u32)],
+) -> Vec<DescriptorRefusal> {
+    let collection = output.is_some_and(|o| {
+        o.field.iter().any(|f| {
+            f.label() == prost_types::field_descriptor_proto::Label::Repeated
+                && !capped.iter().any(|(name, _)| name == f.name())
+        })
+    });
+    let mut refused = Vec::new();
+    if collection && result == Some(ResultShape::One) {
+        refused.push(DescriptorRefusal::UnboundedCollection(path.to_owned()));
+    }
+    if matches!(result, Some(ResultShape::Bound(_))) {
+        refused
+            .extend(capped.iter().map(|(field, _)| DescriptorRefusal::AtMostOnBound(path.to_owned(), field.clone())));
+    }
+    refused
+}
+
 fn check_method(
     path: &str,
     bytes: &[u8],
     input: Option<&DescriptorProto>,
-    output: Option<&DescriptorProto>,
+    (output, capped): (Option<&DescriptorProto>, &[(String, u32)]),
 ) -> Result<(MethodOptions, Option<RouteKey>), Vec<DescriptorRefusal>> {
     let p = || path.to_owned();
     let raw = wire::MethodOptions::decode(bytes).map_err(|_| vec![DescriptorRefusal::OptionsMalformed(p())])?;
@@ -743,11 +803,7 @@ fn check_method(
     if presence.is_none() {
         refused.push(DescriptorRefusal::PresenceMissing(p()));
     }
-    let collection = output
-        .is_some_and(|o| o.field.iter().any(|f| f.label() == prost_types::field_descriptor_proto::Label::Repeated));
-    if collection && result == Some(ResultShape::One) {
-        refused.push(DescriptorRefusal::UnboundedCollection(p()));
-    }
+    refused.extend(collection_refused(path, result, output, capped));
     if raw.description.trim().is_empty() {
         refused.push(DescriptorRefusal::DescriptionMissing(p()));
     }
@@ -1173,7 +1229,7 @@ fn varint(bytes: &[u8]) -> Result<(u64, &[u8]), &'static str> {
 
 /// `anemnez.extension.v1.MethodOptions` as it travels, written by hand so the kernel needs no
 /// build script; the serve crate's parity test holds it to the proto's generated code.
-mod wire {
+pub(crate) mod wire {
     #[derive(Clone, PartialEq, prost::Message)]
     pub struct MethodOptions {
         #[prost(string, tag = "1")]
@@ -1328,7 +1384,7 @@ mod wire {
 
 #[cfg(test)]
 #[path = "descriptor_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "descriptor_services_tests.rs"]

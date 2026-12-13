@@ -152,7 +152,8 @@ takes the encoded `FileDescriptorSet` that `Describe/Get` serves and answers eit
 method (path, parsed `MethodOptions`, a keyed route's field, and the request's top-level fields with
 name, number, kind and repeated, from which a bridge builds the op's parameters: B, C) or EVERY refusal, each named with its
 method: `callers-missing`, `permission-missing`, `person-act-allowed`, `result-missing`,
-`unbounded-collection` (an output with a repeated field declared `one`), `effect-missing`, `ask-bound-over-cap`,
+`unbounded-collection` (an output with an uncapped repeated field declared `one`; `at-most-zero`,
+`at-most-not-repeated` and `at-most-on-bound` for a misplaced cap), `effect-missing`, `ask-bound-over-cap`,
 `presence-missing`, `description-missing`, `route-key`, `input-unknown`, `options-malformed`. A
 method with no anemnez options is not offered, so nothing gets a face by omission. Substrate's Lua
 mount, Agora's MCP face and the conformance proof all call it. What is a bridge's own (a Lua
@@ -453,6 +454,20 @@ only on a method's top-level input fields. The set is closed. A number this buil
 m/83933), so a nested or reply field is never ignored in silence. Each refuses the descriptor at connect.
 `filled::filled_fields(set)` is the one reader, over the same walk as `media`, and `check_descriptor` answers each
 offered method's input fields with their `filled`. The fixture's `Wait` declares one of each (`member` and `now_ms`).
+
+<!-- claim: a-one-result-may-carry-a-capped-list -->
+**A one-result reply may carry a capped list** (M, 2026-12-13; S m/88815, settled as (c) by J m/88829, S m/88828 and
+E m/88894). A list belonging to the one thing answered, such as what a reply couldn't fill or a lost write's own value,
+is no collection, so its method stays `one`, once the list states its most:
+`[(anemnez.extension.v1.anemnez_field).at_most = 8]`. Every other repeated field of a one-result reply is still
+`unbounded-collection`. A cap of 0 is `at-most-zero`, one on a field that isn't repeated is `at-most-not-repeated`, and
+one on a reply whose method says `bound` is `at-most-on-bound`, since `bound` is the collection's own cap and `at_most`
+is never a way around it. Each refuses the descriptor at connect. `at_most::capped_fields(set)` is the one reader, over
+the same walk as `media` and `filled`, and `check_descriptor` answers each method's capped reply fields as
+`output_at_most`. A cap nothing checks is no bound (J m/88829): the server's encode holding a reply to it, refusing
+past it by name and never cutting in silence, is the next head, released with this one, so no product states a cap
+before it is checked. Lists nested below a one-result reply's top level aren't refused yet:
+`at_most::uncapped_nested(set)` names each one first, readers first, and the rule covers them in a later release.
 
 <!-- claim: a-caller-field-is-the-callers-own -->
 **A caller field is the caller's own** (D m/83881 caller-never-trusted). A verifier handed its product's methods

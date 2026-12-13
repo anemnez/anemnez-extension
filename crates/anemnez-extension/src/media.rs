@@ -109,7 +109,8 @@ pub(crate) struct Tagged {
 }
 
 /// Every field in the set that carries `anemnez_field`, in descriptor order: the one walk every field option is read
-/// by (`media`, `filled`; rule 2). Option bytes that don't read are refused `field-options-malformed`, by path.
+/// by (`media`, `filled`, `at_most`; rule 2). Option bytes that don't read are refused `field-options-malformed`, by
+/// path.
 ///
 /// # Errors
 /// A set that doesn't read raw ([`DescriptorRefusal::Malformed`]), or every malformed field option.
@@ -190,6 +191,8 @@ pub(crate) mod wire {
         pub media: String,
         #[prost(int32, tag = "2")]
         pub filled: i32,
+        #[prost(uint32, optional, tag = "3")]
+        pub at_most: Option<u32>,
     }
 }
 

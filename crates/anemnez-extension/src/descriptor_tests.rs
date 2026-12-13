@@ -18,14 +18,14 @@ fn varint_bytes(mut v: u64) -> Vec<u8> {
 }
 
 /// A length-delimited field, as protoc writes an extension inside `MethodOptions`.
-fn ld(field: u32, bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn ld(field: u32, bytes: &[u8]) -> Vec<u8> {
     let mut out = varint_bytes(u64::from(field) << 3 | 2);
     out.extend(varint_bytes(bytes.len() as u64));
     out.extend_from_slice(bytes);
     out
 }
 
-pub(super) fn method(name: &str, input: &str, output: &str, options: Option<&wire::MethodOptions>) -> Vec<u8> {
+pub(crate) fn method(name: &str, input: &str, output: &str, options: Option<&wire::MethodOptions>) -> Vec<u8> {
     let mut bytes = MethodDescriptorProto {
         name: Some(name.into()),
         input_type: Some(input.into()),
@@ -237,7 +237,7 @@ fn service_of_refuses_by_name() {
     assert_eq!(name(own_of(b"not a descriptor").map(|s| s.options)), "malformed");
 }
 
-pub(super) fn good() -> wire::MethodOptions {
+pub(crate) fn good() -> wire::MethodOptions {
     wire::MethodOptions {
         description: "Land a train on its repo's main.".into(),
         result: Some(wire::Result { shape: Some(wire::Shape::One(wire::Empty {})) }),

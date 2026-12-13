@@ -24,7 +24,7 @@ fn ld(field: u32, bytes: &[u8]) -> Vec<u8> {
 
 /// A raw field, with `media` written as protoc writes `[(anemnez.extension.v1.anemnez_field).media = "…"]`.
 fn field(name: &str, number: i32, ty: Type, media: Option<&str>) -> Vec<u8> {
-    let options = media.map(|media| wire::FieldOptions { media: media.into(), filled: 0 });
+    let options = media.map(|media| wire::FieldOptions { media: media.into(), filled: 0, at_most: None });
     tagged_field(name, number, (ty, Label::Optional), options)
 }
 

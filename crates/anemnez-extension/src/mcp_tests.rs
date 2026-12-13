@@ -42,6 +42,7 @@ fn method(path: &str, options: MethodOptions, input: Vec<Field>) -> Method {
         input_type,
         output_type: ".pkg.Reply".into(),
         output_media: Vec::new(),
+        output_at_most: Vec::new(),
     }
 }
 

@@ -244,6 +244,12 @@ message FieldOptions {
   // Who fills it, when not its user (CONTRACT.md #a-field-may-say-who-fills-it): every face hides it, and AX4's
   // parity skips it. Only on a scalar; CALLER only on a string.
   Filled filled = 2;
+  // The most a repeated field of a one-result reply holds (CONTRACT.md #a-one-result-may-carry-a-capped-list): a list
+  // that belongs to the one thing answered (what it couldn't fill, a lost write's own), never a collection. Such a
+  // field is no unbounded collection. 0, the option on a field that isn't repeated, or on a reply whose method says
+  // `bound`, refuses the descriptor by name (at-most-zero, at-most-not-repeated, at-most-on-bound). The server's
+  // encode is to enforce it, refusing past it by name and never cutting in silence (the next head, released with this).
+  optional uint32 at_most = 3;
 }
 
 // Who fills a field. UNSPECIFIED: its user, as any field.
