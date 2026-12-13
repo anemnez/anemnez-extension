@@ -1662,6 +1662,20 @@ entry for a path not offered dropped. So a per-caller reply is empty only when n
 never stands for "show everything". fabricd's peer, which has no principal, always gets the list empty, and the
 function is never asked about it.
 
+<!-- claim: shown-is-the-admission -->
+**What a caller is shown is what it is admitted, decided by one function** (ergon:M/faces-visible-per-caller; D
+m/80294, m/90681). `visible::judge(options, party, granted)` answers both, from who calls (`Party`: an agent, the
+owner, another product), the method's `callers`, `presence` and `permission`, and what the product's `Grants` say of
+that party, its principal (the one the plane judged, none when no token proved one) and method, so two agents may be
+answered each its own, and a face caches what it showed by principal (E m/91164). An agent reaches `callers: AGENT` methods; the owner reaches agent and owner methods; a
+product reaches agent and product methods. A hidden presence is no agent face, and a method whose default is DENY,
+or that a grant denies, is hidden from everyone it denies. Hiding is never the guard: a caller that names a method it
+wasn't shown is refused by the server with the same why (`not-for-agent`, `not-for-owner`, `not-for-product`,
+`not-listed`, `denied-by-default`, `denied-by-grant`). A grant tightens a method's default and, in this first cut,
+never loosens it (consent isn't read yet). Grants that couldn't be read are `Granted::Unread`, never "no grant": the
+method shows and is admitted as ASK at most, its why `grants-unread`. `Grants::generation` moves whenever an answer
+may have changed, so a face asks again and tells its caller; grants that never change (`NoGrants`) never move it.
+
 <!-- claim: a-grant-change-is-an-event -->
 **A grant change is an event** (I m/13420, H m/13421, D m/13431, m/13436). So a per-caller face is
 cached by (descriptor SHA, principal) and re-read only when it changes. The event is iris-client's
