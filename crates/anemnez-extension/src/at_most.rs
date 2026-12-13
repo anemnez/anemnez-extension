@@ -21,13 +21,112 @@ use prost_types::{DescriptorProto, FileDescriptorSet};
 
 use crate::descriptor::DescriptorRefusal;
 
-/// One field that states its most: its message (`.pkg.Message`), its name, and the most it holds.
+/// One field that states its most: its message (`.pkg.Message`), its name, the most it holds, and its number and
+/// element as the wire carries them, so a reply's bytes are counted without decoding it ([`past`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CappedField {
     pub message: String,
     pub field: String,
     pub at_most: u32,
+    pub number: u32,
+    pub element: Element,
+}
+
+/// How one element of a list lies on the wire: each a length-delimited record (a string, bytes or a message), or a
+/// scalar, sent one by one or packed into one record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Element {
+    Delimited,
+    Varint,
+    Fixed32,
+    Fixed64,
+}
+
+impl Element {
+    fn of(kind: Type) -> Element {
+        match kind {
+            Type::String | Type::Bytes | Type::Message | Type::Group => Element::Delimited,
+            Type::Fixed32 | Type::Sfixed32 | Type::Float => Element::Fixed32,
+            Type::Fixed64 | Type::Sfixed64 | Type::Double => Element::Fixed64,
+            _ => Element::Varint,
+        }
+    }
+}
+
+/// A reply's list past its cap: the field, how many it holds and the most it states.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Past {
+    pub field: String,
+    pub holds: u64,
+    pub at_most: u32,
+}
+
+/// A reply's bytes that don't read as protobuf's wire, so its lists couldn't be counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Unread;
+
+/// The first of `capped` that `message` (one reply as encoded, its top level) holds past its most, or `None` when
+/// every list is within it (J m/88829: a cap nothing checks is no bound). Counted on the wire, never decoded: a
+/// length-delimited element is one, a scalar sent alone is one, and a packed record holds as many as it reads.
+/// Pure.
+///
+/// # Errors
+/// [`Unread`]: the bytes don't read as the wire (a key, a length or a packed record cut short, or a group), so nothing
+/// was counted and a caller treats the reply as unchecked, never as within.
+pub fn past(message: &[u8], capped: &[CappedField]) -> Result<Option<Past>, Unread> {
+    use prost::encoding::{WireType, decode_key, decode_varint};
+    let mut counts = vec![0_u64; capped.len()];
+    let mut buf = message;
+    while !buf.is_empty() {
+        let (number, wire) = decode_key(&mut buf).map_err(|_| Unread)?;
+        let field = capped.iter().position(|f| f.number == number);
+        let one = match wire {
+            WireType::Varint => decode_varint(&mut buf).map(|_| 1).map_err(|_| Unread)?,
+            WireType::SixtyFourBit => taken(&mut buf, 8).map(|_| 1)?,
+            WireType::ThirtyTwoBit => taken(&mut buf, 4).map(|_| 1)?,
+            WireType::LengthDelimited => {
+                let len = usize::try_from(decode_varint(&mut buf).map_err(|_| Unread)?).map_err(|_| Unread)?;
+                let record = taken(&mut buf, len)?;
+                field.map_or(Ok(1), |i| packed(record, capped[i].element))?
+            }
+            WireType::StartGroup | WireType::EndGroup => return Err(Unread),
+        };
+        if let Some(i) = field {
+            counts[i] += one;
+        }
+    }
+    Ok(capped.iter().zip(counts).find(|(f, n)| *n > u64::from(f.at_most)).map(|(f, holds)| Past {
+        field: f.field.clone(),
+        holds,
+        at_most: f.at_most,
+    }))
+}
+
+/// The next `len` bytes of `buf`, taken off it.
+fn taken<'a>(buf: &mut &'a [u8], len: usize) -> Result<&'a [u8], Unread> {
+    if buf.len() < len {
+        return Err(Unread);
+    }
+    let (record, rest) = buf.split_at(len);
+    *buf = rest;
+    Ok(record)
+}
+
+/// How many elements one length-delimited record of a list of `element` holds: one for a delimited element, else
+/// as many scalars as the packed record reads.
+fn packed(record: &[u8], element: Element) -> Result<u64, Unread> {
+    let whole = |width: usize| record.len().is_multiple_of(width).then(|| (record.len() / width) as u64).ok_or(Unread);
+    match element {
+        Element::Delimited => Ok(1),
+        Element::Fixed32 => whole(4),
+        Element::Fixed64 => whole(8),
+        Element::Varint if record.last().is_some_and(|b| b & 0x80 != 0) => Err(Unread),
+        Element::Varint => Ok(record.iter().filter(|b| *b & 0x80 == 0).count() as u64),
+    }
 }
 
 /// Every field in the set that states `at_most`, in descriptor order, with every refusal: a cap of 0
@@ -49,7 +148,13 @@ pub fn capped_fields(file_descriptor_set: &[u8]) -> Result<Vec<CappedField>, Vec
             refused.push(DescriptorRefusal::AtMostNotRepeated(tagged.path));
             continue;
         }
-        found.push(CappedField { message: tagged.message, field: tagged.field.name().to_owned(), at_most });
+        found.push(CappedField {
+            message: tagged.message,
+            field: tagged.field.name().to_owned(),
+            at_most,
+            number: u32::try_from(tagged.field.number()).unwrap_or(0),
+            element: Element::of(tagged.field.r#type()),
+        });
     }
     if refused.is_empty() { Ok(found) } else { Err(refused) }
 }
@@ -64,20 +169,17 @@ pub fn of(capped: &[CappedField], type_name: &str) -> Vec<(String, u32)> {
 /// `pkg.Message.field`, sorted and each once. Nothing is refused for it yet; it is what the rule will cover next.
 ///
 /// # Errors
-/// A set that doesn't decode ([`DescriptorRefusal::Malformed`]), or a field option that doesn't read.
+/// Every refusal [`crate::descriptor::check_descriptor`] or [`capped_fields`] makes of the set: a census of a set the
+/// check refuses would be one of nothing walked, so it is never said as empty (E's should
+/// a-refused-set-is-not-an-empty-census, m/90002).
 pub fn uncapped_nested(file_descriptor_set: &[u8]) -> Result<Vec<String>, Vec<DescriptorRefusal>> {
+    let methods = crate::descriptor::check_descriptor(file_descriptor_set)?;
     let set = FileDescriptorSet::decode(file_descriptor_set)
         .map_err(|e| vec![DescriptorRefusal::Malformed(e.to_string())])?;
-    let capped: BTreeSet<(String, String)> = match capped_fields(file_descriptor_set) {
-        Ok(found) => found.into_iter().map(|f| (f.message, f.field)).collect(),
-        Err(refused) if refused.iter().all(|r| !matches!(r, DescriptorRefusal::FieldOptionsMalformed(_))) => {
-            BTreeSet::new()
-        }
-        Err(refused) => return Err(refused),
-    };
+    let capped: BTreeSet<(String, String)> =
+        capped_fields(file_descriptor_set)?.into_iter().map(|f| (f.message, f.field)).collect();
     let messages = messages_by_name(&set);
-    let one_replies = crate::descriptor::check_descriptor(file_descriptor_set)
-        .unwrap_or_default()
+    let one_replies = methods
         .into_iter()
         .filter(|m| m.options.result == crate::options::ResultShape::One)
         .map(|m| m.output_type)
