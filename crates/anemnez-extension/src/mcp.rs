@@ -478,6 +478,16 @@ fn well_known(name: &str) -> Option<Value> {
 /// `_meta.anemnez.caller` carries over MCP, as bytes.
 pub const STAMP_METADATA_KEY: &str = "anemnez-caller-bin";
 
+/// The gRPC metadata key a presenter (Agora) sends on every call it makes, [`MARKS`] its one value: it says that every
+/// call this presenter relays carries a stamp ([`STAMP_METADATA_KEY`]), so its unstamped call is its own
+/// (ergon:H/presenter-declares-marking; J's should marking-is-checked-not-assumed, m/87806). A presenter that never
+/// says it (an older Agora, which relayed a laneless agent unstamped) is never taken at its unstamped word on a call
+/// carried from another host. A product's plane believes it from a presenter only, and from no one else.
+pub const MARKS_METADATA_KEY: &str = "anemnez-marks";
+
+/// [`MARKS_METADATA_KEY`]'s value: every relayed call is stamped.
+pub const MARKS: &str = "stamped";
+
 /// Who called through Agora: always an external agent, never the User. Every part is a claim that
 /// attributes a call and authorizes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]

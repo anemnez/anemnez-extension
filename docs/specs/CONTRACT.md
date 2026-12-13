@@ -1368,8 +1368,13 @@ a house reader keep their own rules (Describe alone; the contract's faces). A pr
 list: Agora) relays agents' calls, so its call carrying a caller's stamp, well formed or not, is that caller's, never its
 own: to a method products call it is refused `product-caller-stamped` by name on every role, near or carried, even where
 the list names it, so no agent reaches a product method as Agora (N m/43758, D m/59578). Its own call, unstamped, is
-judged as a product caller near and carried alike: Agora marks every call it relays to another host (cef3a8c), so an
-unstamped carried call is its own (D's ruling on ergon:H/cursor-face-caller-port-shape, 2026-12-12, ending m/59578 (b)).
+judged as a product caller near, and carried when it says it marks: Agora marks every call it relays to another host
+(cef3a8c), and says so on every call it makes, `anemnez-marks: stamped` (`mcp::MARKS_METADATA_KEY`), so its unstamped
+carried call is its own (D's ruling on ergon:H/cursor-face-caller-port-shape, 2026-12-12, ending m/59578 (b)). Carried
+with marking unsaid, an unstamped presenter call is refused `product-caller-stamped`: an older Agora, pinned or rolled
+back on the far host, relays a laneless agent unstamped, so marking is checked, never assumed (J's should
+marking-is-checked-not-assumed, m/87806; ergon:H/presenter-declares-marking). The header is believed of a presenter alone,
+and `plane::Said` is what the call says of itself, read once.
 No product's list names a presenter today but the cursor face a producer gives Agora's. A product's stamp on its own
 call, as themisd's on Import, is its own and unread here.
 
