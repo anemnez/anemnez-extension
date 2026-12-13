@@ -1640,8 +1640,15 @@ reader (M m/14147).
     plane): 403 for the plane's own, 503 for the drain's, with `Retry-After` where it is not-now and the house-form
     `<name>: <why>` as a plain-text body. A gRPC call (by its `application/grpc` content type) keeps its trailers.
     Never an HTTP 200 carrying a grpc-status, which a REST client reads as an empty success.
-  - **A carried caller reaches no HTTP route** until a product declares a carried-reads list for them: its paths
-    aren't reads in the descriptor, so the plane refuses it `carried-write-unbound`.
+  - **A carried caller reaches an HTTP route only by a read its product declares** (ergon:M/carried-http-reads; K
+    m/23). `ProductRoutes::carried_reads(&["/files"])` names the prefixes a carried GET or HEAD may reach, at the
+    prefix or under it by whole segments (`/files`, `/files/a`, never `/filesystem`), on a plain path: no `.` or `..`
+    segment, plain or percent-encoded, and no `/` sent encoded. Every other carried request to an HTTP route, any other
+    method included, is `carried-write-unbound`, as is every one where none is declared. A prefix whose first segment
+    is empty or holds a `.` (the root, a gRPC service path, a contract face), or is the SDK's own (`/~`, `/metrics`,
+    `/health`: the web root is closed), is refused at build, `carried-read-prefix-refused` naming it, so no declaration
+    opens a gRPC method or an SDK route to a carried GET; its fix is a path of the product's own, as `/files`. The
+    product's own handler still decides what its caller may see.
 - **A stop is bounded** (rule 4). Once the stop's signal resolves, the plane takes no new connection and lets
   the calls in hand finish within the product's drain window, a deadline on `Host` read at each look. Past it,
   each remaining connection is cut, its calls ending unanswered (`drain-window-passed`), and `serve` returns
