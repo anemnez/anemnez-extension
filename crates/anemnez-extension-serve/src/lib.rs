@@ -101,6 +101,8 @@ mod plane_tests;
 #[cfg(test)]
 mod principal_tests;
 #[cfg(test)]
+mod resources_contract_tests;
+#[cfg(test)]
 mod serve_fn_tests;
 #[cfg(test)]
 mod serve_tests;
