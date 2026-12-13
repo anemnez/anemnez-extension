@@ -208,3 +208,45 @@ async fn an_upload_to_a_loopback_entry_goes_plain_to_its_address() {
     assert!(sent == bytes);
     assert_eq!(w.dial.dialled(), vec![format!("{V4}:9000")]);
 }
+
+/// F's ask (m/87275), for an S3 `upload_part`: a range of the file goes as the body, its `Content-Length` its own
+/// length, read from its offset; and a 307 sends the same range again, never the whole file or the range's start.
+/// SEEN RED with the offset never sought (the file's start sent).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_range_is_sent_from_its_offset_under_its_own_length_and_again_on_a_307() {
+    let pki = pki(&[NAME]);
+    let w = world(&[443], &pki);
+    let answer: fn(&str) -> String =
+        |path| if path == "/a" { redirect_to("307 Temporary Redirect") } else { ok("stored") };
+    let mut store = serve_store(&w.net, &format!("{NAME}:443"), Some(acceptor(&pki)), answer);
+    let (file, bytes) = file_of(3 * UPLOAD_FRAME + 11);
+    let (offset, len) = (UPLOAD_FRAME as u64 + 7, UPLOAD_FRAME as u64 + 3);
+    let range = bytes[offset as usize..(offset + len) as usize].to_vec();
+    let upload = Upload::new(Method::PUT, &format!("https://{NAME}/a"), file.path(), SILENCE).range(offset, len);
+    let (status, _) = answered(w.client.upload(upload).await);
+    assert_eq!(status, StatusCode::OK);
+    for hop in ["put /a ", "put /b "] {
+        let (head, sent) = store.recv().await.expect("a hop");
+        assert!(head.starts_with(hop), "{head}");
+        assert!(head.contains(&format!("content-length: {len}\r\n")), "{head}");
+        assert!(sent == range, "{hop}: the range from its offset ({} bytes)", sent.len());
+    }
+}
+
+/// A range that runs past the file's end is refused by name before any dial, never sent short under a longer length.
+/// SEEN RED with the range unchecked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_range_past_the_files_end_is_refused_before_any_dial() {
+    let pki = pki(&[NAME]);
+    let w = world(&[443], &pki);
+    let (file, _) = file_of(100);
+    for (offset, len) in [(90, 11), (101, 0), (u64::MAX, 2)] {
+        let past = Upload::new(Method::PUT, &format!("https://{NAME}/o"), file.path(), SILENCE).range(offset, len);
+        let refused = w.client.upload(past).await;
+        let named = matches!(&refused, Outcome::Refused(Refused::BodyUnreadable { why }) if why.contains("past the file's end"));
+        assert!(named, "{offset}+{len}: {refused:?}");
+    }
+    let whole = Upload::new(Method::PUT, &format!("https://{NAME}/o"), file.path(), SILENCE).range(100, 0);
+    assert!(!matches!(w.client.upload(whole).await, Outcome::Refused(_)), "an empty range at the end is the file's");
+    assert_eq!(w.dial.dialled().len(), 1, "only the last was dialled: {:?}", w.dial.dialled());
+}

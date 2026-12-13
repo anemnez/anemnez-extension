@@ -48,6 +48,19 @@ pub struct Upload {
     /// Headers beyond `Authorization`, `Proxy-Authorization` and `Cookie` that carry a credential, kept with the
     /// request's own origin across a redirect, as [`crate::Request::credentials`].
     pub credentials: Vec<http::HeaderName>,
+    /// One range of the file sent in place of the whole, as an S3 part is (F m/87275): `len` bytes from `offset`,
+    /// its `Content-Length` `len`. `None` sends the file whole. Set by [`Upload::range`].
+    pub range: Option<Range>,
+}
+
+/// A range of an upload's file: `len` bytes from `offset`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Range {
+    /// Where the range starts in the file.
+    pub offset: u64,
+    /// How many bytes it holds, sent as the request's `Content-Length`.
+    pub len: u64,
 }
 
 impl Upload {
@@ -63,7 +76,16 @@ impl Upload {
             silence,
             max_body: UPLOAD_ANSWER_MAX,
             credentials: Vec::new(),
+            range: None,
         }
+    }
+
+    /// The same upload, sending only `len` bytes from `offset` (an S3 `upload_part`'s range, F m/87275). A range that
+    /// runs past the file's end is refused before any dial; a 307 or 308 sends the same range again.
+    #[must_use]
+    pub fn range(mut self, offset: u64, len: u64) -> Upload {
+        self.range = Some(Range { offset, len });
+        self
     }
 }
 
@@ -71,7 +93,7 @@ impl Upload {
 #[derive(Clone, Debug)]
 pub(crate) enum Sent {
     Whole(Bytes),
-    File { path: Arc<PathBuf>, length: u64, taken: Arc<AtomicU64> },
+    File { path: Arc<PathBuf>, offset: u64, length: u64, taken: Arc<AtomicU64> },
 }
 
 /// The body hyper is handed, of either kind.
@@ -86,12 +108,16 @@ impl Sent {
         }
     }
 
-    /// The body for one hop: the bytes, or the file opened at its start.
+    /// The body for one hop: the bytes, or the file opened afresh at its range's offset.
     pub(crate) async fn open(&self) -> Result<Sending, String> {
         match self {
             Sent::Whole(bytes) => Ok(Full::new(bytes.clone()).map_err(|never| match never {}).boxed()),
-            Sent::File { path, length, taken } => {
-                let file = tokio::fs::File::open(path.as_path()).await.map_err(|e| unreadable(path, &e))?;
+            Sent::File { path, offset, length, taken } => {
+                use tokio::io::AsyncSeekExt as _;
+                let mut file = tokio::fs::File::open(path.as_path()).await.map_err(|e| unreadable(path, &e))?;
+                if *offset > 0 {
+                    file.seek(std::io::SeekFrom::Start(*offset)).await.map_err(|e| unreadable(path, &e))?;
+                }
                 Ok(FileBody { file, left: *length, taken: Arc::clone(taken), frame: vec![0; UPLOAD_FRAME] }.boxed())
             }
         }
@@ -161,13 +187,13 @@ impl Client {
         if let Err(refused) = self.admit_request(&url) {
             return Outcome::Refused(refused);
         }
-        let Upload { method, headers, file, silence, max_body, credentials, .. } = upload;
+        let Upload { method, headers, file, silence, max_body, credentials, range, .. } = upload;
         let taken = Arc::new(AtomicU64::new(0));
         let written = Arc::new(AtomicBool::new(false));
         let whole = async {
             // Its length first, inside the bound (E's should the-files-own-wait-is-unbounded): a volume that doesn't
             // answer ends NotSent at the silence, never holds the upload. Each hop opens the file before its dial.
-            let length = match tokio::fs::metadata(&file).await {
+            let whole_length = match tokio::fs::metadata(&file).await {
                 Ok(meta) if meta.is_file() => meta.len(),
                 Ok(_) => {
                     let why = format!("{} isn't a file", file.display());
@@ -175,7 +201,20 @@ impl Client {
                 }
                 Err(e) => return Err(Failed::Refused(Refused::BodyUnreadable { why: unreadable(&file, &e) })),
             };
-            let body = Sent::File { path: Arc::new(file), length, taken: Arc::clone(&taken) };
+            let (offset, length) = match range {
+                None => (0, whole_length),
+                Some(Range { offset, len }) if offset.checked_add(len).is_some_and(|end| end <= whole_length) => {
+                    (offset, len)
+                }
+                Some(Range { offset, len }) => {
+                    let why = format!(
+                        "{}: the range of {len} bytes from {offset} runs past the file's end at {whole_length}",
+                        file.display()
+                    );
+                    return Err(Failed::Refused(Refused::BodyUnreadable { why }));
+                }
+            };
+            let body = Sent::File { path: Arc::new(file), offset, length, taken: Arc::clone(&taken) };
             let asked = Asked { method, headers, body, credentials };
             let opened = self.follow(url, asked, &written).await?;
             Ok::<_, Failed>(opened.read_whole(max_body).await)
@@ -211,7 +250,8 @@ impl Client {
             at = stalled => Err(if written.load(Ordering::SeqCst) {
                 Failed::Unclear(format!("no progress within {silence:?}, {at} bytes of the body taken"))
             } else {
-                Failed::NotSent(format!("no connection within {silence:?}"))
+                // E's nit not-sent-says-no-connection (m/87316): a connection may stand with nothing of it written.
+                Failed::NotSent(format!("nothing sent within {silence:?}"))
             }),
         }
     }
