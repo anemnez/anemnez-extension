@@ -26,9 +26,9 @@ dependencies = [
 
 [[package]]
 name = "anemnez-clock"
-version = "0.1.49+c946e5b71006"
+version = "0.1.54+f73543dd8ed3"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "ae3c417425c840cd6b9c52a586a290cbcf753f4373b0e883abc0c43ea98f7bdb"
+checksum = "0da2f67cc5478588af3177b0ca8d184df99e7b9b433b872469ee15357821416e"
 dependencies = [
  "libc",
  "tokio",
@@ -189,9 +189,9 @@ dependencies = [
 
 [[package]]
 name = "anemnez-layout"
-version = "0.1.191+489793190ae1"
+version = "0.1.198+5dd16229aca0"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "7ba949598159ca7a0f03218b0633952d7abf02cf966a22c74659bf0e24faeb8d"
+checksum = "48c36a4f7f8ca709858bc4b4315e327aa8de0f02a5dc4197e7d2008641dd7ade"
 dependencies = [
  "anemnez-sim-io",
 ]
