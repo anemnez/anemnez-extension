@@ -8,6 +8,9 @@
 //!   name.
 //! - **Checked whole.** One bad binding refuses the file, naming the binding, what's wrong and the fix (rule 15).
 //!   A product with no file, or none that loads, acts for no one.
+//! - **Where they are written** ([`Declared`]). A product declares them as one key of its own settings (manual §5.3),
+//!   read in its layers like every other key, and hands that value here. A file of their own ([`load`]'s text) is read
+//!   the same way, for the products that still keep one.
 //! - **Each adapter's own** keys sit in a table named for it (`[binding.github]`) and are never read here.
 //!
 //! [`decide`]: anemnez_connector::decide
@@ -131,7 +134,7 @@ impl LoadError {
         }
     }
 
-    /// What is wrong and what fixes it, in words. The fix is the person's: they own `accounts.toml`.
+    /// What is wrong and what fixes it, in words. The fix is the person's: they own the bindings.
     #[must_use]
     pub fn says(&self) -> String {
         let what = match self {
@@ -226,6 +229,80 @@ pub fn load_per_bot(text: &str, adapter: &Adapter<'_>, egress: &[&str]) -> Resul
     let reference = |b: &decide::Binding| loaded.credentials.get(&b.id).map(|c| c.reference.as_str());
     decide::check_bindings_by(&loaded.bindings, |a, b| reference(a) == reference(b)).map_err(LoadError::Bindings)?;
     Ok(PerBot(loaded))
+}
+
+/// A product's bindings as its own settings declare them: the one key `binding`, an array of the tables §6a names, in
+/// place of a file of their own. A field of the product's settings struct:
+///
+/// ```ignore
+/// pub const KEYS: &[Key] = &[Key::host("binding").restart()];
+///
+/// #[derive(Default, serde::Deserialize)]
+/// pub struct Settings {
+///     #[serde(default)]
+///     pub binding: Declared,
+/// }
+/// ```
+///
+/// It holds whatever the layer wrote and judges nothing, so a malformed binding never fails the product's settings: the
+/// loaders below refuse it by name, and the product acts for no one. An array is one leaf of the merge, so a higher
+/// layer replaces every binding whole and never widens one it didn't write.
+#[derive(Clone, Default, Deserialize)]
+#[serde(transparent)]
+pub struct Declared(Option<toml::Value>);
+
+impl std::fmt::Debug for Declared {
+    /// How many are declared, never what one says: a token pasted where its reference goes would be quoted.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let many = self.0.as_ref().map_or(0, |v| v.as_array().map_or(1, Vec::len));
+        write!(f, "Declared({many})")
+    }
+}
+
+impl Declared {
+    /// Whether the settings say nothing of bindings: the product acts for no one because no one asked it to, which its
+    /// Health says otherwise than a refusal.
+    #[must_use]
+    pub fn is_absent(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// [`load`] over these.
+    ///
+    /// # Errors
+    /// As [`load`].
+    pub fn load(&self, adapter: &Adapter<'_>, egress: &[&str]) -> Result<Loaded, LoadError> {
+        load(&self.text()?, adapter, egress)
+    }
+
+    /// [`load_per_bot`] over these.
+    ///
+    /// # Errors
+    /// As [`load_per_bot`].
+    pub fn load_per_bot(&self, adapter: &Adapter<'_>, egress: &[&str]) -> Result<PerBot, LoadError> {
+        load_per_bot(&self.text()?, adapter, egress)
+    }
+
+    /// [`load_by_agent`] over these.
+    ///
+    /// # Errors
+    /// As [`load_by_agent`].
+    pub fn load_by_agent<R: AgentRecord>(
+        &self,
+        adapter: &Adapter<'_>,
+        egress: &[&str],
+        token_of: Option<&dyn Fn(&str) -> String>,
+    ) -> Result<ByAgent<R::Table>, BotRefused> {
+        load_by_agent::<R>(&self.text().map_err(BotRefused::Load)?, adapter, egress, token_of)
+    }
+
+    /// These as the text the loaders read, so both homes are judged by the one reader (rule 2). Its schema is the
+    /// settings', judged by their merge before a value reaches here.
+    fn text(&self) -> Result<String, LoadError> {
+        let Some(binding) = &self.0 else { return Ok(String::new()) };
+        let file = toml::Table::from_iter([("binding".to_owned(), binding.clone())]);
+        toml::to_string(&file).map_err(|_| LoadError::Unread { why: "`binding` doesn't write as TOML".to_owned() })
+    }
 }
 
 /// One binding as an adapter builds its bots from it: what it is and reaches, never what `decide` takes.
@@ -466,13 +543,13 @@ fn read_all(text: &str, adapter: &Adapter<'_>, egress: &[&str]) -> Result<Loaded
         }
     }
     for key in skipped_outside {
-        warnings.push(format!("accounts.toml: {key} isn't a key this build knows, skipped"));
+        warnings.push(format!("bindings: {key} isn't a key this build knows, skipped"));
     }
     let mut out = Loaded { bindings: Vec::new(), credentials: BTreeMap::new(), titles: BTreeMap::new(), warnings };
     for (index, raw) in read.value.binding.into_iter().enumerate() {
         if let Some(keys) = closed.get(&index) {
             out.warnings.push(format!(
-                "accounts.toml: binding {:?} is closed, acting for no one: {} isn't a key this build knows",
+                "bindings: binding {:?} is closed, acting for no one: {} isn't a key this build knows",
                 raw.id,
                 keys.join(", ")
             ));

@@ -491,6 +491,8 @@ spoken_for("tls-is-the-host (credentials stay with their origin)", "tests::a_red
 -- The bindings file (CONNECTOR.md §6a).
 spoken_for("bindings-load-whole-under-their-schema", "bindings::tests::a_file_for_a_newer_schema_is_refused_by_name")
 spoken_for("a-chat-binding-overlaps-only-its-own-bot", "bindings::tests::a_chat_binding_overlaps_only_its_own_bot")
+spoken_for("bindings-are-a-key-of-the-settings", "bindings::tests::bindings_declared_in_the_settings_load_as_the_file_does")
+spoken_for("bindings-are-a-key-of-the-settings (malformed)", "bindings::tests::a_malformed_declared_binding_never_fails_the_settings_around_it")
 spoken_for("a-chat-adapters-bots-load-one-per-agent", "bindings::tests::a_chat_adapters_bots_load_one_per_agent")
 spoken_for("a-chat-adapters-bots-load-one-per-agent (refusals)", "bindings::tests::a_chat_adapters_bad_binding_is_refused_by_name")
 spoken_for("one-intent-is-one-call", "calls_log::tests::a_second_send_with_one_intent_is_the_first_call")

@@ -692,9 +692,9 @@ stay with their origin. The answer is read whole up to `max_body`, as `Client::s
 Proposed in v0.6 for D's review, before code. Each is either a pure function or a fold, so none of them has a
 deadline. The host reads config and the log and hands values in.
 
-### 6a. Bindings (`accounts.toml`, `anemnez-config`, SHARED row 32)
+### 6a. Bindings (one key of the product's settings, `anemnez-config`, SHARED row 32)
 
-`schema = 1`. Each `[[binding]]` carries the shared keys below; an adapter's own keys sit in its own table.
+Each `[[binding]]` carries the shared keys below; an adapter's own keys sit in its own table.
 
 | Key | Meaning | At load |
 |---|---|---|
@@ -737,6 +737,14 @@ doesn't list, a wildcard scope, a credential that isn't `secret://<registry>/<na
 edge where the adapter needs `jwt`, a word outside the adapter's closed list, a title pattern that isn't anchored, is
 past 512 bytes or doesn't compile, an unknown policy value, and `decide::check_bindings` (one id, lowercase, a
 scope, one binding per target).
+
+<!-- claim: bindings-are-a-key-of-the-settings -->
+**Bindings are a key of the product's settings** (`bindings::Declared`; D m/79273, the manual §5.3). A product declares
+`binding`, an array of the tables above, in its one key table (`Key::host("binding").restart()`), so it is read in the
+product's layers, `config explain` says which layer set it, and no file of its own is written or shipped. The value is
+held as written and judged only by the loaders, so a malformed binding is refused by name and the product acts for no
+one, while the settings around it stand. An array is one leaf of the merge: a higher layer replaces every binding whole.
+`accounts.toml`, the file this replaces, is read by the same loaders until each product has moved.
 
 <!-- claim: a-chat-binding-overlaps-only-its-own-bot -->
 **A chat binding overlaps only its own bot** (`bindings::load_per_bot`; D m/78188). A chat adapter (Slack, Telegram)
