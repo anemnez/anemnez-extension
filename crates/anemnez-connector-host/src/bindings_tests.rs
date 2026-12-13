@@ -298,3 +298,53 @@ fn a_chat_adapters_bad_binding_is_refused_by_name() {
     let unchecked = load_by_agent::<Chat>(&agents(&twice), &CHAT_ADAPTER, &["api.telegram.org"], None);
     assert_eq!(unchecked.expect_err("one agent twice").name(), "agent-bound-twice", "with no token rule given");
 }
+
+/// A product's settings, with the bindings as one of its keys.
+#[derive(Debug, Default, Deserialize)]
+struct Settings {
+    #[serde(default)]
+    binding: Declared,
+    upstream: Option<String>,
+}
+
+fn settings(text: &str) -> Settings {
+    anemnez_config::parse::<Settings>(text, 1).expect("the settings read, whatever a binding says").value
+}
+
+/// ergon:E/archetype-accounts-as-config-keys: the bindings are a key of the product's settings, judged by the one
+/// loader: the same bindings, credentials and title rules as a file of their own, and the same refusals.
+#[test]
+fn bindings_declared_in_the_settings_load_as_the_file_does() {
+    let held = settings(&format!("upstream = \"https://x.invalid\"\n{}", ONE.replace("schema = 1", "")));
+    assert_eq!(held.upstream.as_deref(), Some("https://x.invalid"));
+    let (declared, file) =
+        (held.binding.load(&GITHUB, EGRESS).expect("loads"), load(ONE, &GITHUB, EGRESS).expect("loads"));
+    assert_eq!((&declared.bindings, &declared.credentials), (&file.bindings, &file.credentials));
+    assert_eq!(declared.titles.keys().collect::<Vec<_>>(), file.titles.keys().collect::<Vec<_>>());
+    assert_eq!(declared.bindings.len(), 1, "one binding, never none on both sides");
+
+    let absent = settings("").binding;
+    assert!(absent.is_absent() && !held.binding.is_absent());
+    assert!(absent.load(&GITHUB, EGRESS).expect("loads").bindings.is_empty(), "no one asked it to act");
+
+    let closed = settings(&ONE.replace("edge = \"jwt\"", "edge = \"jwt\"\nnarrower = true")).binding;
+    let closed = closed.load(&GITHUB, EGRESS).expect("loads");
+    assert!(closed.bindings.is_empty() && closed.warnings[0].contains("is closed"), "{:?}", closed.warnings);
+}
+
+/// A malformed binding is refused by name at load and never fails the settings around it, and neither the refusal nor a
+/// debug line quotes what was written.
+#[test]
+fn a_malformed_declared_binding_never_fails_the_settings_around_it() {
+    for text in [
+        "binding = \"xoxb-s3cret\"\n",
+        "binding = [\"xoxb-s3cret\"]\n",
+        "[[binding]]\nid = \"one\"\ncredential = \"xoxb-s3cret\"\n",
+    ] {
+        let held = settings(&format!("upstream = \"https://x.invalid\"\n{text}"));
+        assert!(held.upstream.is_some(), "the rest of the settings stands");
+        let refused = held.binding.load(&GITHUB, EGRESS).expect_err(text);
+        assert_eq!(refused.name(), "bindings-unread", "{}", refused.says());
+        assert!(!refused.says().contains("s3cret") && !format!("{held:?}").contains("s3cret"), "{}", refused.says());
+    }
+}
