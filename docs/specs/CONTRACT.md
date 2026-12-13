@@ -838,8 +838,10 @@ from either source, and the page says which (`source`: `served` or `files`).
 - **Every read is bounded** (rule 4): at most 1000 lines and 1 MiB of lines a page, and a fixed number of bytes scanned
   a read. A line longer than a page is never read whole: the read advances past it and says it was bounded.
 - **An empty page says how far it read** (D's must an-empty-page-says-how-far): a page with no lines still says `next`,
-  `files` and, for Tail, `back_to`, so nothing that wasn't read is shown as nothing new. A cursor whose hour the
-  instance no longer keeps answers from the oldest kept line with `gone` set, never an empty page.
+  `files` and, for Tail, `back_to`, so nothing that wasn't read is shown as nothing new. `next` is never empty at the
+  log's end: it is the end of the newest file, so a caught-up reader asking again reads only what is new, never the
+  whole log from its oldest line (E m/88672); it is empty only when the instance has no log file yet. A cursor whose
+  hour the instance no longer keeps answers from the oldest kept line with `gone` set, never an empty page.
 - **A refusal is an answer** (D's must a-refusal-is-an-answer), by name: `time-unread` (saying both forms a time takes),
   `level-unread`, `limit-past-most` (naming 1000), `logs-cursor-unread`. A face never falls through from a refusal to
   the files: only an instance that doesn't answer within the call's bound is read from its files.
