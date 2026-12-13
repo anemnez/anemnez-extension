@@ -176,14 +176,48 @@ fn args_mismatch(
         .unwrap_or_else(|| format!("an argument doesn't fit {message}, for {path} ({})", place(e)))
 }
 
-/// The refusal of the first top-level integer field in `args_json` whose value doesn't fit it ([`integer_unfit`]), in
-/// the words [`args_mismatch`] uses; `None` when each fits, or the arguments aren't an object (the decode says that).
+/// The refusal of the first integer in `args_json` whose value doesn't fit its field ([`integer_unfit`]), at any depth
+/// (J's should nested-integers-judged): a nested message's fields, a list's elements and a map's values each judged,
+/// named by their path (`inner.timeout_ms`, `waits[2]`, a map's value as `by[…]`, its key never echoed). In the words
+/// [`args_mismatch`] uses; `None` when each fits, or the arguments aren't an object (the decode says that).
 fn integer_unfit_in(input: &prost_reflect::MessageDescriptor, args_json: &str, path: &str) -> Option<String> {
-    let Ok(serde_json::Value::Object(args)) = serde_json::from_str::<serde_json::Value>(args_json) else { return None };
-    args.iter().find_map(|(key, value)| {
-        let field = input.get_field_by_json_name(key).or_else(|| input.get_field_by_name(key))?;
-        integer_unfit(&field, value).map(|expected| format!("`{key}` takes {expected}, for {path}"))
+    let Ok(args @ serde_json::Value::Object(_)) = serde_json::from_str::<serde_json::Value>(args_json) else {
+        return None;
+    };
+    unfit_in_message(input, &args, "").map(|(at, expected)| format!("`{at}` takes {expected}, for {path}"))
+}
+
+/// The first unfit integer in `value`, an object of `message`'s fields, with its path under `at`. A key the message
+/// lacks, or a value of a kind the field never takes, is left to the decode, which refuses it.
+fn unfit_in_message(
+    message: &prost_reflect::MessageDescriptor,
+    value: &serde_json::Value,
+    at: &str,
+) -> Option<(String, &'static str)> {
+    let serde_json::Value::Object(fields) = value else { return None };
+    fields.iter().find_map(|(key, value)| {
+        let field = message.get_field_by_json_name(key).or_else(|| message.get_field_by_name(key))?;
+        let here = if at.is_empty() { key.clone() } else { format!("{at}.{key}") };
+        if field.is_map() {
+            let serde_json::Value::Object(entries) = value else { return None };
+            let kind = field.kind().as_message()?.map_entry_value_field().kind();
+            entries.values().find_map(|v| unfit_in_kind(&kind, v, &format!("{here}[…]")))
+        } else if field.is_list() {
+            let serde_json::Value::Array(items) = value else { return None };
+            items.iter().enumerate().find_map(|(i, v)| unfit_in_kind(&field.kind(), v, &format!("{here}[{i}]")))
+        } else {
+            unfit_in_kind(&field.kind(), value, &here)
+        }
     })
+}
+
+/// The first unfit integer in one value of `kind` at `at`: the value itself when `kind` is an integer, else inside it
+/// when it is a message.
+fn unfit_in_kind(kind: &prost_reflect::Kind, value: &serde_json::Value, at: &str) -> Option<(String, &'static str)> {
+    match kind {
+        prost_reflect::Kind::Message(inner) => unfit_in_message(inner, value, at),
+        _ => integer_unfit(kind, value).map(|expected| (at.to_owned(), expected)),
+    }
 }
 
 /// The JSON kind of `value`, never the value.
@@ -221,17 +255,14 @@ fn never_takes(field: &prost_reflect::FieldDescriptor, value: &serde_json::Value
     }
 }
 
-/// What an integer field takes, when `value` is of a kind it takes (a number, or a number as a string) but isn't one it
-/// holds: a fraction, a string that isn't a number, a negative for an unsigned field, or past the field's range (O's
-/// ask, E m/85691). Judged by the value, never said with it (E m/41989). `None` for a value that fits, a list or map
-/// (judged by their kind only), or any other field.
-fn integer_unfit(field: &prost_reflect::FieldDescriptor, value: &serde_json::Value) -> Option<&'static str> {
+/// What an integer of `kind` takes, when `value` is of a kind it takes (a number, or a number as a string) but isn't
+/// one it holds: a fraction, a string that isn't a number, a negative for an unsigned kind, or past the kind's range
+/// (O's ask, E m/85691). Judged by the value, never said with it (E m/41989). `None` for a value that fits, or any kind
+/// but an integer: a list's elements and a map's values are each handed in alone ([`unfit_in_message`]).
+fn integer_unfit(kind: &prost_reflect::Kind, value: &serde_json::Value) -> Option<&'static str> {
     use prost_reflect::Kind;
     use serde_json::Value;
-    if field.is_list() || field.is_map() {
-        return None;
-    }
-    let (min, max, unsigned, range): (i128, i128, bool, &'static str) = match field.kind() {
+    let (min, max, unsigned, range): (i128, i128, bool, &'static str) = match kind {
         Kind::Int32 | Kind::Sint32 | Kind::Sfixed32 => {
             (i32::MIN.into(), i32::MAX.into(), false, "a whole number within int32")
         }
