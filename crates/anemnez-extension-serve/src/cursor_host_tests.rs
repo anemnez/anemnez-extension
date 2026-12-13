@@ -320,8 +320,10 @@ async fn a_commit_past_the_end_is_refused_naming_it() {
 
 /// D m/59578, and D's must stamped-is-never-its-own (ergon:H/cursor-face-caller-port-shape): an agent's call Agora relays
 /// is never Agora's own at the face, near or carried, its stamp naming a lane, naming none, or not decoding, so no agent
-/// reads or moves another's marks as Agora. Agora's own call, unstamped, is served near and carried alike. Red with the
-/// stamp unread, and with a carried call refused whatever it carries (the interim this ends).
+/// reads or moves another's marks as Agora. Agora's own call, unstamped, is served near, and carried when its Agora says
+/// it marks every call it relays (`anemnez-marks`); carried with marking unsaid, it may be an older Agora's relay of a
+/// laneless agent, and is refused (ergon:H/presenter-declares-marking, J's should m/87806). Red with the stamp unread,
+/// with a carried call refused whatever it carries, and with marking unread.
 #[tokio::test]
 async fn a_call_agora_relays_is_never_served_as_agoras_own() {
     use anemnez_extension::mcp::{STAMP_METADATA_KEY, Stamp};
@@ -329,7 +331,7 @@ async fn a_call_agora_relays_is_never_served_as_agoras_own() {
 
     let f = fixture(&[("h/1", "posted")]);
     let face = CursorFace { products: vec!["ai.anemnez.agora".into()], ..f.face.clone() };
-    let request = |far: bool, stamp: Option<&[u8]>| {
+    let request = |far: bool, stamp: Option<&[u8]>, marks: bool| {
         let code = Code { identifier: "ai.anemnez.agora".into(), team: anemnez_trust::ANEMNEZ_TEAM.into() };
         let role = if far { Role::Carried } else { Role::Agora };
         let peer = Peer::from_token([501, 501, 20, 501, 20, 41, 100_001, 7], Ok(code.clone()));
@@ -347,22 +349,30 @@ async fn a_call_agora_relays_is_never_served_as_agoras_own() {
             let value = tonic::metadata::MetadataValue::from_bytes(stamp);
             request.metadata_mut().insert_bin(STAMP_METADATA_KEY, value);
         }
+        if marks {
+            let value = anemnez_extension::mcp::MARKS.parse().expect("header text");
+            request.metadata_mut().insert(anemnez_extension::mcp::MARKS_METADATA_KEY, value);
+        }
         request
     };
     let lane = Stamp::new(Some("K".into()), None, None).to_metadata();
     let laneless = Stamp::new(None, None, None).to_metadata();
     for far in [false, true] {
         for stamp in [&lane[..], &laneless[..], b"junk"] {
-            let asked = request(far, Some(stamp));
-            refused(face.next_for(&asked, &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
-            refused(face.commit_for(&asked, &commit("h", 1, None)).await, CURSOR_NOT_YOURS);
+            for marks in [false, true] {
+                let asked = request(far, Some(stamp), marks);
+                refused(face.next_for(&asked, &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
+                refused(face.commit_for(&asked, &commit("h", 1, None)).await, CURSOR_NOT_YOURS);
+            }
         }
     }
-    for far in [false, true] {
-        let own = face.next_for(&request(far, None), &next("h", 0, 10)).await.expect("Agora's own");
-        assert_eq!(items(&own), [(1, "h/1".to_owned())], "far: {far}");
+    for (far, marks) in [(false, false), (false, true), (true, true)] {
+        let own = face.next_for(&request(far, None, marks), &next("h", 0, 10)).await.expect("Agora's own");
+        assert_eq!(items(&own), [(1, "h/1".to_owned())], "far: {far}, marks: {marks}");
         assert_eq!(own.marks.map(|m| m.acked), Some(0), "no refused commit moved it");
     }
+    let unsaid = request(true, None, false);
+    refused(face.next_for(&unsaid, &next("h", 0, 10)).await, CURSOR_NOT_YOURS);
 }
 
 /// M m/59538, M's two probes: a replica whose log lags reads less of the range than the leader holds. It answers how
