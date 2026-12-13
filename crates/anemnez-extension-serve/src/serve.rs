@@ -282,6 +282,8 @@ pub struct ProductRoutes {
     names: Vec<&'static str>,
     /// The product's own HTTP routes, served after its gRPC services and the faces ([`ProductRoutes::http`]).
     http: Option<axum::Router>,
+    /// The prefixes of those routes a carried GET or HEAD may reach ([`ProductRoutes::carried_reads`]).
+    http_reads: crate::plane::HttpReads,
 }
 
 /// A product service refused by [`ProductRoutes::add_service`]: the refusal's name and the service's.
@@ -340,8 +342,8 @@ impl ProductRoutes {
     /// with HTTP routes also opens HTTP/1 connections, uncarried ones only ([`crate::opening::Openings::with_http1`]);
     /// one without stays HTTP/2 alone. Each request carries its connection's [`crate::Judged`] as an extension, for
     /// the product's own handlers. Bodies stream both ways: no layer here buffers or bounds a body, which is the
-    /// product's to bound by progress. A carried caller reaches no HTTP route (`carried-write-unbound`) until a
-    /// declared carried-reads list exists.
+    /// product's to bound by progress. A carried caller reaches an HTTP route only by a GET or HEAD under a prefix
+    /// the product declares ([`ProductRoutes::carried_reads`]), and is refused `carried-write-unbound` anywhere else.
     ///
     /// # Errors
     /// [`SERVICE_NAMED_TWICE`] naming `http`, for a second router: a product's HTTP routes are one router.
@@ -350,6 +352,26 @@ impl ProductRoutes {
             return Err(Refused { name: SERVICE_NAMED_TWICE, service: "http" });
         }
         self.http = Some(router);
+        Ok(self)
+    }
+
+    /// The prefixes of the product's HTTP routes a carried caller (aegisd's peer) may read, by GET or HEAD alone
+    /// (ergon:M/carried-http-reads; K m/23): `/files` admits a carried GET of `/files` and `/files/a`, never
+    /// `/filesystem`, nor a path with a `.` or `..` segment, plain or percent-encoded. Every other carried request to an
+    /// HTTP route stays `carried-write-unbound`. The product's own handler still decides what the caller may see.
+    ///
+    /// # Errors
+    /// [`CARRIED_READ_PREFIX_REFUSED`](anemnez_extension::peer::CARRIED_READ_PREFIX_REFUSED) naming the first prefix
+    /// that isn't a plain path, or whose first segment is empty or holds a `.` (the root, a gRPC service path, a
+    /// contract face), or is the SDK's own (`~`, `metrics`, `health`: the web root is closed), so none opens a gRPC
+    /// method or an SDK route to a carried GET; the fix is to serve the read under a path of the product's own, as
+    /// `/files`. [`SERVICE_NAMED_TWICE`] naming `carried_reads` for a second list.
+    pub fn carried_reads(mut self, prefixes: &[&'static str]) -> Result<ProductRoutes, Refused> {
+        if !self.http_reads.is_empty() {
+            return Err(Refused { name: SERVICE_NAMED_TWICE, service: "carried_reads" });
+        }
+        self.http_reads = crate::plane::HttpReads::of(prefixes.iter().copied())
+            .map_err(|service| Refused { name: anemnez_extension::peer::CARRIED_READ_PREFIX_REFUSED, service })?;
         Ok(self)
     }
 }
@@ -500,6 +522,7 @@ where
     // A product's HTTP routes are the fallback past every gRPC route, the faces' included, so the layers below judge
     // them as they judge a call (D m/30486).
     let accept_http1 = product.http.is_some();
+    let http_reads = product.http_reads;
     let routes = match product.http {
         Some(http) => Routes::from(product.routes.into_axum_router().fallback_service(http)),
         None => product.routes,
@@ -509,6 +532,7 @@ where
         .layer(admit)
         .layer(
             ApiPlaneLayer::new(faces.reads())
+                .http_reads(http_reads)
                 .far_ruled(faces.far.map(|rule| rule.on(&faces.health)))
                 .unruled_on(&faces.health)
                 .reading_on(stop.clock.clone())

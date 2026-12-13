@@ -90,6 +90,12 @@ pub const RESERVED_SERVICE: &str = "reserved-service";
 /// A product's own service added twice to one plane.
 pub const SERVICE_NAMED_TWICE: &str = "service-named-twice";
 
+/// A carried-read prefix a product can't declare (ergon:M/carried-http-reads): one that isn't a plain path, or whose
+/// first segment is empty or holds a `.`, the shape of a gRPC service path, or is the SDK's own (`~`, `metrics`,
+/// `health`), so no prefix can open a gRPC method, a contract face or an SDK route to a carried GET. Its fix: serve the
+/// read under a path of the product's own, as `/files`.
+pub const CARRIED_READ_PREFIX_REFUSED: &str = "carried-read-prefix-refused";
+
 /// A call still in hand when the drain's window passed: ended unanswered (Unclear), never "failed"
 /// (CONTRACT.md §8.3). The contract's word lives here; anemnez-service-kernel's drain carries a copy of it today,
 /// to become a re-export.
