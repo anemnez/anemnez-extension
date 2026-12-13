@@ -82,7 +82,9 @@ message LogLine {
 message LogsPage {
   // The lines, oldest first.
   repeated LogLine lines = 1;
-  // The cursor after the last line read, for Query's `after`. Empty when there is nothing past it yet.
+  // Where to read on, for Query's `after`: always said, at the log's end too, where it is the end of the newest file
+  // (asking again from it reads only what was written since, never a line twice). Empty only when the instance has no
+  // log file yet. A Tail's `next` is a Query's `after` (E m/88672).
   string next = 2;
   // True when the read stopped at its budget (bytes scanned, or a line longer than a page), never because the log
   // ended: ask again from `next`.
