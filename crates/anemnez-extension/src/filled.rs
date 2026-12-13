@@ -61,8 +61,10 @@ pub struct FilledField {
 }
 
 /// Every field in the set that says who fills it, in descriptor order, with every refusal: a value this build
-/// doesn't know (`filled-unknown`), on a repeated or message field (`filled-not-scalar`), `CALLER` on a field that
-/// isn't a string (`filled-caller-not-string`), and option bytes that don't read (`field-options-malformed`).
+/// doesn't know (`filled-unknown`), `CALLER` on a repeated or message field (`filled-not-scalar`) or on a field that
+/// isn't a string (`filled-caller-not-string`), and option bytes that don't read (`field-options-malformed`). `FACE`
+/// may mark any field, repeated or a message too: the face computes it whole and the server judges nothing by it, so
+/// its shape is the face's (A m/2 direct: Stoa's `shown` marks and `channels_from` resume points).
 ///
 /// # Errors
 /// Every [`DescriptorRefusal`] found, in descriptor order.
@@ -76,7 +78,8 @@ pub fn filled_fields(file_descriptor_set: &[u8]) -> Result<Vec<FilledField>, Vec
         };
         let Some(filled) = filled else { continue };
         let ty = tagged.field.r#type();
-        if tagged.field.label() == Label::Repeated || matches!(ty, Type::Message | Type::Group) {
+        let scalar = tagged.field.label() != Label::Repeated && !matches!(ty, Type::Message | Type::Group);
+        if filled == Filled::Caller && !scalar {
             refused.push(DescriptorRefusal::FilledNotScalar(tagged.path));
             continue;
         }
