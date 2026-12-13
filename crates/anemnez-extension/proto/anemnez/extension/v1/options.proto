@@ -212,6 +212,10 @@ message ServiceOptions {
   // (Agora, the CLI) starts a long method's job there and holds none itself. The product's own, never a shared
   // contract's. Absent reads as false: a face goes on holding the job itself, as before.
   bool jobs_served = 10;
+  // The product serves its instances' own logs, a page at a time (logs.proto; CONTRACT.md §2b; D m/87899): a face (the
+  // CLI, Agora) asks the instance first and reads its files only when it doesn't answer. The product's own, never a
+  // shared contract's. Absent reads as false: a face reads the files on this host, as the CLI's head-1 verbs do.
+  bool logs_served = 11;
 }
 
 enum CursorScope {

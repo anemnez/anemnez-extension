@@ -822,6 +822,39 @@ Rows, when built: a commit only rises and a repeat is done; `commit-past-end` na
 `cursor-not-yours`; `Next` below the retained start is `Trimmed`; two recipients' marks never touch; a product that
 declares no face refuses `cursor-face-unserved`; and a commit read back through `Next` from a replica.
 
+### 2b. The logs face: an instance's own logs, a page at a time (M, 2026-12-13; D m/87899)
+
+<!-- claim: a-product-serves-its-own-logs -->
+**A product serves its own logs** (PRODUCT_ARCHITECTURE §5.4 `observe/logs-verb`; D's ruling m/87899: one kernel, two
+hosts; ergon:M/logs-verbs). A product whose own service states `logs_served` (`ServiceOptions` field 11, the product's
+own option: a shared contract stating it is `shared-carries-own-option`) serves one more service, `Logs` (`logs.proto`),
+from anemnez-service's one reader, `logging::read`, over the instance's own log files. The CLI's `logs tail` and `logs
+query` read those same files the same way when the instance doesn't answer, so a page and its cursor mean the same thing
+from either source, and the page says which (`source`: `served` or `files`).
+- **Tail** answers the newest lines, a page at most, newest last, each file read from its end within the read's budget:
+  `back_to` says how far back it reached, and `bounded` that it stopped at its budget, never that there was nothing
+  older. **Query** answers lines oldest first from a cursor (`after`, `<hour>@<offset>`, opaque to the caller) or from
+  the start, with the cursor to read next (`next`).
+- **Every read is bounded** (rule 4): at most 1000 lines and 1 MiB of lines a page, and a fixed number of bytes scanned
+  a read. A line longer than a page is never read whole: the read advances past it and says it was bounded.
+- **An empty page says how far it read** (D's must an-empty-page-says-how-far): a page with no lines still says `next`,
+  `files` and, for Tail, `back_to`, so nothing that wasn't read is shown as nothing new. A cursor whose hour the
+  instance no longer keeps answers from the oldest kept line with `gone` set, never an empty page.
+- **A refusal is an answer** (D's must a-refusal-is-an-answer), by name: `time-unread` (saying both forms a time takes),
+  `level-unread`, `limit-past-most` (naming 1000), `logs-cursor-unread`. A face never falls through from a refusal to
+  the files: only an instance that doesn't answer within the call's bound is read from its files.
+- **The requests are the CLI's flags**, one for one (`since`, `until`, `level`, `trace`, `contains`, `limit`, and
+  Query's `after`), so every face generated from the contract takes the same arguments by the same names (rule 15,
+  AX4c). `since` and `until` take an RFC 3339 UTC time or how long ago (`15m`), read against the serving instance's
+  clock.
+- **What redaction covers is said** (D's should say-what-redaction-covers): each line is redacted before it leaves, a
+  value under a secret's name (`secret`, `token`, `password`, `credential`, `private_key`, whole or as a `_<name>`
+  suffix) said as `[redacted]`. That is those names, not every value a caller sent: the lines are a record and may quote
+  other callers, so `Logs` is admitted as the product's own policy admits a read of its operations, like any read
+  method.
+- **Order** (D m/87899): this contract (head 2); then anemnez-service serves `Logs` and its CLI asks the instance first
+  (head 3), with the proof tag `claim:observe/logs-verb` on the served row and the down-instance row.
+
 ## 3. The fixture: `anemnez-extension-fixture`
 
 <!-- claim: every-bridge-mounts-the-same-fixture -->

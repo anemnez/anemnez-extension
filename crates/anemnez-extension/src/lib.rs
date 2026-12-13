@@ -45,9 +45,12 @@ pub mod protos {
     /// A product's own long calls held as jobs (CONTRACT.md §7, D m/87209): served only where a product states
     /// `jobs_served`.
     pub const JOBS: &str = include_str!("../proto/anemnez/extension/v1/jobs.proto");
+    /// An instance's own logs, a page at a time (CONTRACT.md §2b, D m/87899): served only where a product states
+    /// `logs_served`.
+    pub const LOGS: &str = include_str!("../proto/anemnez/extension/v1/logs.proto");
 
     /// Where each proto sits under an include root, as `import` names it.
-    pub const FILES: [(&str, &str); 7] = [
+    pub const FILES: [(&str, &str); 8] = [
         ("anemnez/extension/v1/options.proto", OPTIONS),
         ("anemnez/extension/v1/events.proto", EVENTS),
         ("anemnez/extension/v1/health.proto", HEALTH),
@@ -55,6 +58,7 @@ pub mod protos {
         ("anemnez/extension/v1/cursor.proto", CURSOR),
         ("anemnez/extension/v1/config.proto", CONFIG),
         ("anemnez/extension/v1/jobs.proto", JOBS),
+        ("anemnez/extension/v1/logs.proto", LOGS),
     ];
 
     /// Write every proto under `root` (`root/anemnez/extension/v1/…`), for a build script that

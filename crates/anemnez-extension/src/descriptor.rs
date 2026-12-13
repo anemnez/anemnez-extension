@@ -194,8 +194,8 @@ pub enum DescriptorRefusal {
     /// an own op of the same name, or two ops snake to one (`flattened-name-twice`), so one would shadow the other.
     FlattenedNameTwice(String, String, String),
     /// A `shared` service states an option only the product's own carries (the service, and the option):
-    /// `guidance`, `cursor_scope`, `parts_depth`, `events_kept`, `routes_served`, `config_served` or `jobs_served` are the
-    /// product's, never a shared contract's.
+    /// `guidance`, `cursor_scope`, `parts_depth`, `events_kept`, `routes_served`, `config_served`, `jobs_served` or
+    /// `logs_served` are the product's, never a shared contract's.
     SharedCarriesOwnOption(String, &'static str),
     /// The service's `anemnez_service` is not a valid `ServiceOptions` (the service named).
     ServiceOptionsMalformed(String),
@@ -1049,6 +1049,7 @@ fn declared(name: &str, bytes: &[u8]) -> Result<crate::options::ServiceOptions, 
             ("routes_served", raw.routes_served),
             ("config_served", raw.config_served),
             ("jobs_served", raw.jobs_served),
+            ("logs_served", raw.logs_served),
         ];
         for (option, stated) in own {
             if stated {
@@ -1086,6 +1087,7 @@ fn declared(name: &str, bytes: &[u8]) -> Result<crate::options::ServiceOptions, 
         routes_served: raw.routes_served,
         config_served: raw.config_served,
         jobs_served: raw.jobs_served,
+        logs_served: raw.logs_served,
     })
 }
 
@@ -1319,6 +1321,8 @@ mod wire {
         pub config_served: bool,
         #[prost(bool, tag = "10")]
         pub jobs_served: bool,
+        #[prost(bool, tag = "11")]
+        pub logs_served: bool,
     }
 }
 
