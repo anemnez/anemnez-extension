@@ -216,6 +216,9 @@ message ServiceOptions {
   // CLI, Agora) asks the instance first and reads its files only when it doesn't answer. The product's own, never a
   // shared contract's. Absent reads as false: a face reads the files on this host, as the CLI's head-1 verbs do.
   bool logs_served = 11;
+  // The product serves what its instances' stores hold, `Resources` (resources.proto; CONTRACT.md §2c, D m/90577): a
+  // face asks the instance for `resources usage`. The product's own option, never a shared contract's.
+  bool resources_served = 12;
 }
 
 enum CursorScope {
