@@ -40,20 +40,31 @@ fn a_field_says_who_fills_it() {
     );
 }
 
-/// Closed: a number this build doesn't know, `filled` on a repeated or message field, and CALLER on a field that isn't
-/// a string are each refused by name, all at once. SEEN RED with the checks removed.
+/// Closed: a number this build doesn't know, CALLER on a repeated or message field, and CALLER on a field that isn't a
+/// string are each refused by name, all at once; FACE on a repeated or message field is carried (A m/2 direct). SEEN
+/// RED with the checks removed, and with FACE still held to scalars.
 #[test]
 fn a_misplaced_or_unknown_filled_is_refused_by_name() {
     let fds = set(vec![message(
         "PostRequest",
         vec![
             tagged_field("who", 1, (Type::String, Label::Optional), filled(7)),
-            tagged_field("ids", 2, (Type::String, Label::Repeated), filled(2)),
-            tagged_field("item", 3, (Type::Message, Label::Optional), filled(2)),
+            tagged_field("ids", 2, (Type::String, Label::Repeated), filled(1)),
+            tagged_field("item", 3, (Type::Message, Label::Optional), filled(1)),
             tagged_field("member", 4, (Type::Uint64, Label::Optional), filled(1)),
         ],
         vec![],
     )]);
+    let face = set(vec![message(
+        "PostRequest",
+        vec![
+            tagged_field("shown", 1, (Type::String, Label::Repeated), filled(2)),
+            tagged_field("from", 2, (Type::Message, Label::Optional), filled(2)),
+        ],
+        vec![],
+    )]);
+    let carried = filled_fields(&face).expect("FACE of any shape is the face's");
+    assert_eq!(carried.iter().map(|f| f.field.as_str()).collect::<Vec<_>>(), ["shown", "from"]);
     let refused = filled_fields(&fds).expect_err("refused");
     assert_eq!(
         refused,
