@@ -409,7 +409,7 @@ where
 }
 
 /// The service an admission layer wraps: the plane's own layers around every route.
-pub type Planed = ApiPlaneService<DigestService<tonic::service::Routes>>;
+pub type Planed = ApiPlaneService<DigestService<crate::reply_cap::ReplyCapService<tonic::service::Routes>>>;
 
 /// As [`serve`], with `admit` outermost: every request, Describe and Health's twin included, passes it before
 /// [`ApiPlaneLayer`] judges it (D m/5). Products don't call this themselves: anemnez-service's
@@ -486,6 +486,9 @@ where
         [EVENTS_METHOD, CALL_METHOD, WATCH_METHOD].into_iter().chain(token_checked.iter().copied()),
     )
     .reading_on(stop.clock.clone());
+    // Innermost: a reply is held to the caps the descriptor the faces serve states, below every product handler
+    // (ergon:M/forge-open-reply-said; J m/88829: a cap nothing checks is no bound).
+    let capped = crate::reply_cap::ReplyCapLayer::of(faces.describe.descriptor()).reading_on(stop.clock.clone());
     // A product's HTTP routes are the fallback past every gRPC route, the faces' included, so the layers below judge
     // them as they judge a call (D m/30486).
     let accept_http1 = product.http.is_some();
@@ -512,6 +515,7 @@ where
                 }),
         )
         .layer(digested)
+        .layer(capped)
         .add_routes(routes)
         .add_service(pb::describe_server::DescribeServer::new(faces.describe))
         .add_service(pb::health_server::HealthServer::new(faces.health))

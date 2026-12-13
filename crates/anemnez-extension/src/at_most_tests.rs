@@ -6,7 +6,7 @@ use prost::Message;
 use prost_types::field_descriptor_proto::{Label, Type};
 use prost_types::{FileDescriptorProto, ServiceDescriptorProto};
 
-use super::{CappedField, capped_fields, uncapped_nested};
+use super::{CappedField, Element, Past, Unread, capped_fields, past, uncapped_nested};
 use crate::descriptor::tests::{good, ld, method};
 use crate::descriptor::{DescriptorRefusal, check_descriptor, wire};
 use crate::media::tests::{message, tagged_field};
@@ -106,8 +106,8 @@ fn a_cap_is_read_where_it_is_written() {
     assert_eq!(
         found,
         vec![
-            CappedField { message: ".forge.v1.Lost".into(), field: "theirs".into(), at_most: 4 },
-            CappedField { message: ".forge.v1.Lost.Inner".into(), field: "x".into(), at_most: 2 },
+            capped(".forge.v1.Lost", "theirs", 4, 1, Element::Delimited),
+            capped(".forge.v1.Lost.Inner", "x", 2, 1, Element::Delimited),
         ]
     );
     assert!(crate::protos::OPTIONS.contains("optional uint32 at_most = 3;"), "at_most is field 3, with presence");
@@ -137,4 +137,61 @@ fn nested_lists_a_one_result_reply_reaches_are_counted_never_refused() {
     assert!(check_descriptor(&fds).is_ok(), "nothing refused for a nested list");
     let named = vec!["forge.v1.PullRequest.labels".to_owned(), "forge.v1.Review.comments".to_owned()];
     assert_eq!(uncapped_nested(&fds), Ok(named), "two levels down, and never the capped one");
+}
+
+/// E's should a-refused-set-is-not-an-empty-census (m/90002): a set the check refuses is said by its refusals, never
+/// as a census of nothing nested. Red with the check's refusals read as no methods (the census answered `Ok([])`).
+#[test]
+fn a_refused_set_is_not_an_empty_census() {
+    let reply =
+        message("OpenReply", vec![holding("opened", 1, ".forge.v1.PullRequest"), list("said", 2, None)], vec![]);
+    let pull = message("PullRequest", vec![list("labels", 1, None)], vec![]);
+    let fds = file(vec![request(), reply, pull], vec![open(one())]);
+    assert_eq!(uncapped_nested(&fds), Err(vec![DescriptorRefusal::UnboundedCollection("/forge.v1.Forge/Open".into())]));
+}
+
+fn capped(message: &str, field: &str, at_most: u32, number: u32, element: Element) -> CappedField {
+    CappedField { message: message.into(), field: field.into(), at_most, number, element }
+}
+
+/// A reply's bytes: `said` strings (5), `nums` (6) packed and then one by one, `fx` (7) packed fixed32, among fields no
+/// cap names (1 and 9).
+fn reply(said: usize, packed: &[u32], loose: &[u32], fx: &[u32]) -> Vec<u8> {
+    use prost::encoding::{fixed32, string, uint32};
+    let mut buf = Vec::new();
+    string::encode(1, &"title".to_owned(), &mut buf);
+    for i in 0..said {
+        string::encode(5, &format!("field-{i} unread"), &mut buf);
+    }
+    uint32::encode_packed(6, packed, &mut buf);
+    uint32::encode_repeated(6, loose, &mut buf);
+    fixed32::encode_packed(7, fx, &mut buf);
+    uint32::encode(9, &300, &mut buf);
+    buf
+}
+
+/// J m/88829 and E m/88894's second condition: a reply's capped lists are counted on its wire as any reader decodes
+/// them, a string each, a packed record by what it holds, scalars sent one by one each, and a list sent both ways as
+/// their sum; past its most is said by field, never cut. Bytes that don't read are `Unread`, never within. Red with a
+/// packed record counted as one, scalars sent alone uncounted, and a cut record read as within.
+#[test]
+fn a_reply_past_its_cap_is_counted_on_the_wire() {
+    let caps = [
+        capped(".r", "said", 2, 5, Element::Delimited),
+        capped(".r", "nums", 3, 6, Element::Varint),
+        capped(".r", "fx", 2, 7, Element::Fixed32),
+    ];
+    let over = |field: &str, holds, at_most| Ok(Some(Past { field: field.into(), holds, at_most }));
+    assert_eq!(past(&reply(2, &[1, 300, 70_000], &[], &[1, 2]), &caps), Ok(None), "each at its most");
+    assert_eq!(past(&reply(0, &[], &[], &[]), &caps), Ok(None), "empty lists");
+    assert_eq!(past(&reply(3, &[], &[], &[]), &caps), over("said", 3, 2));
+    assert_eq!(past(&reply(0, &[1, 300, 70_000, 4], &[], &[]), &caps), over("nums", 4, 3), "a packed record");
+    assert_eq!(past(&reply(0, &[], &[1, 2, 3, 4], &[]), &caps), over("nums", 4, 3), "one by one");
+    assert_eq!(past(&reply(0, &[1, 300], &[7, 8], &[]), &caps), over("nums", 4, 3), "sent both ways");
+    assert_eq!(past(&reply(0, &[], &[], &[1, 2, 3]), &caps), over("fx", 3, 2), "packed fixed32");
+    let whole = reply(2, &[1, 300], &[], &[1]);
+    assert_eq!(past(&whole[..whole.len() - 1], &caps), Err(Unread), "a record cut short");
+    assert_eq!(past(&[0x2a, 0x05, b'a', b'b'], &caps), Err(Unread), "a string said as 5 bytes, 2 sent");
+    assert_eq!(past(&[0x32, 0x01, 0x80], &caps), Err(Unread), "a packed varint left open");
+    assert_eq!(past(&[0x3a, 0x03, 1, 2, 3], &caps), Err(Unread), "a packed fixed32 of three bytes");
 }
