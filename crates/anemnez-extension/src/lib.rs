@@ -27,6 +27,7 @@ pub mod options;
 pub mod peer;
 pub mod signed;
 pub mod teaching;
+pub mod visible;
 
 /// The response header an Events read names where it read with, `<node>@<committed end>` (D m/42395, M m/42499): the
 /// one name every face sends and every bridge reads.
