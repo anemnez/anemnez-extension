@@ -20,6 +20,11 @@ pub const KIND: &str = "health";
 /// The parts -serve itself serves on a product's board: a product's own sync never removes one.
 pub const SERVE_PARTS: [&str; 2] = [crate::plane::FAR_SAID_PART, crate::plane::NO_FAR_RULE_PART];
 
+/// The prefix of a standing's lead part (`lead/<group>`, anemnez-service's `Standing::on_board`): each is its standing's
+/// own, set while it stands and removed when it goes, so a product's own sync never removes one either (E m/90801
+/// a-synced-board-keeps-the-lead). One owner for each part, whoever syncs the rest.
+pub const LEAD_PREFIX: &str = "lead/";
+
 /// An extension's health board. Cloning it shares the one board.
 #[derive(Clone)]
 pub struct Board {
@@ -73,7 +78,8 @@ impl Board {
     }
 
     /// Make the product's parts exactly `parts`, for a product that recomputes them all on a period: parts not
-    /// named are removed, but those -serve itself serves ([`SERVE_PARTS`]: D m/59388), and ONE event is published
+    /// named are removed, but those -serve itself serves ([`SERVE_PARTS`]: D m/59388) and a standing's lead parts
+    /// ([`LEAD_PREFIX`]: E m/90801), each kept by its own owner, and ONE event is published
     /// only if anything changed. Answers whether anything did.
     pub fn sync_parts<'a, I>(&self, parts: I) -> bool
     where
@@ -88,7 +94,11 @@ impl Board {
             named.push(name);
         }
         let before = reply.parts.len();
-        reply.parts.retain(|p| named.contains(&p.name.as_str()) || SERVE_PARTS.contains(&p.name.as_str()));
+        reply.parts.retain(|p| {
+            named.contains(&p.name.as_str())
+                || SERVE_PARTS.contains(&p.name.as_str())
+                || p.name.starts_with(LEAD_PREFIX)
+        });
         changed |= reply.parts.len() != before;
         if changed {
             self.publish(&mut reply);

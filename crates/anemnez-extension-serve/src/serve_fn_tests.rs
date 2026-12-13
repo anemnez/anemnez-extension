@@ -607,3 +607,23 @@ async fn a_far_rule_at_say_is_one_health_part() {
         }
     }
 }
+
+/// E m/90801 [a-synced-board-keeps-the-lead]: a product that recomputes its parts with sync_parts (Artichoke, Themis,
+/// Typhon) never removes a standing's lead part, which its standing alone takes off. SEEN RED with sync_parts sparing
+/// only SERVE_PARTS.
+#[test]
+fn a_synced_board_keeps_a_standings_lead_part() {
+    use anemnez_extension::health::State;
+    let board = crate::health::Board::new(crate::journal::Journal::new(
+        "ab12cd34",
+        4,
+        anemnez_clock::ManualClock::new().clock(),
+    ));
+    board.set_part("lead/books", State::Serving, "leads at term 5");
+    board.sync_parts([("own/part", State::Serving, "")]);
+    let names = |b: &crate::health::Board| b.get().parts.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&board), ["lead/books", "own/part"]);
+    board.sync_parts([]);
+    assert_eq!(names(&board), ["lead/books"], "kept by its own owner");
+    assert!(board.remove_part("lead/books"), "and taken off by it alone");
+}
