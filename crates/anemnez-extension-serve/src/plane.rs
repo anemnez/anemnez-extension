@@ -637,6 +637,18 @@ impl Said {
     }
 }
 
+impl Said {
+    /// What a request's `metadata` says, read in place as [`Said::of`] reads headers (J's nit: no copy per call). Pure.
+    #[must_use]
+    pub fn of_metadata(metadata: &tonic::metadata::MetadataMap) -> Said {
+        use anemnez_extension::mcp::{MARKS, MARKS_METADATA_KEY};
+        Said {
+            stamped: metadata.contains_key(STAMP_METADATA_KEY),
+            marks: metadata.get(MARKS_METADATA_KEY).is_some_and(|v| v.as_bytes() == MARKS.as_bytes()),
+        }
+    }
+}
+
 impl From<bool> for Said {
     fn from(stamped: bool) -> Said {
         Said { stamped, marks: false }
