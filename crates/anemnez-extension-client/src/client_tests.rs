@@ -143,16 +143,33 @@ fn an_integer_field_names_itself_when_the_value_doesnt_fit() {
         (r#"{"timeout_ms": -4688}"#, "`timeout_ms` takes a whole number, 0 or more, for"),
         (r#"{"timeout_ms": "-4688"}"#, "`timeout_ms` takes a whole number, 0 or more, for"),
         (r#"{"timeout_ms": "18446744073709551616"}"#, "`timeout_ms` takes a whole number within uint64, for"),
+        // M m/88779: a bare number past u64 is refused, never saturated to u64::MAX as if the caller had sent that.
+        (r#"{"timeout_ms": 18446744073709551616}"#, "`timeout_ms` takes a whole number within uint64, for"),
+        (r#"{"timeout_ms": 1e20}"#, "`timeout_ms` takes a whole number within uint64, for"),
+        // A string is an integer's digits, as the decoder reads it: a whole float spelled as a string isn't one.
+        (r#"{"timeout_ms": "4688.0"}"#, "`timeout_ms` takes a whole number, for"),
+        (r#"{"timeout_ms": " 4688"}"#, "`timeout_ms` takes a whole number, for"),
+        (
+            r#"{"timeout_ms": "1000000000000000000000000000000000000000000"}"#,
+            "`timeout_ms` takes a whole number within uint64, for",
+        ),
     ] {
         let refused = calls.encode(WAIT, args).expect_err(args);
         assert_eq!(refused.name(), "args-mismatch", "{args}");
         let said = refused.to_string();
         assert!(said.contains(expected), "{args}: {said}");
-        for value in ["4688", "soon", "18446744073709551616"] {
+        for value in ["4688", "soon", "18446744073709551616", "1e20", "1000000000"] {
             assert!(!said.contains(value), "never the value: {said}");
         }
     }
-    for fits in [r#"{"timeout_ms": 4688}"#, r#"{"timeout_ms": "4688"}"#, r#"{"timeout_ms": 0}"#] {
+    for fits in [
+        r#"{"timeout_ms": 4688}"#,
+        r#"{"timeout_ms": "4688"}"#,
+        r#"{"timeout_ms": 0}"#,
+        r#"{"timeout_ms": 4688.0}"#,
+        r#"{"timeout_ms": "+4688"}"#,
+        r#"{"timeout_ms": 18446744073709551615}"#,
+    ] {
         calls.encode(WAIT, fits).expect(fits);
     }
 }
