@@ -58,6 +58,7 @@ fn a_shared_service_carrying_an_own_option_is_refused_by_name() {
         config_served: true,
         jobs_served: true,
         logs_served: true,
+        resources_served: true,
         ..forge()
     };
     let refused =
@@ -72,6 +73,7 @@ fn a_shared_service_carrying_an_own_option_is_refused_by_name() {
         "config_served",
         "jobs_served",
         "logs_served",
+        "resources_served",
     ] {
         assert!(
             refused.contains(&DescriptorRefusal::SharedCarriesOwnOption("herald.v2.Discovery".into(), option)),
@@ -197,6 +199,20 @@ fn a_product_serving_logs_is_read_from_its_own_service() {
         let fds = services(&[("Herald", Some(&own)), ("Discovery", Some(&forge()))]);
         let read = own_of(&fds).expect("the own one");
         assert_eq!(read.options.logs_served, says, "{own:?}");
+        assert!(check_descriptor(&fds).is_ok(), "admitted either way");
+    }
+}
+
+/// [a-product-serves-its-own-resources] (D m/90577): a product stating `resources_served` on its own service is read
+/// so, which is how a face learns from Describe that it may ask the instance for `resources usage`. Red with the
+/// option's wire tag left unmapped.
+#[test]
+fn a_product_serving_resources_is_read_from_its_own_service() {
+    let serving = wire::ServiceOptions { resources_served: true, ..herald() };
+    for (own, says) in [(serving, true), (herald(), false)] {
+        let fds = services(&[("Herald", Some(&own)), ("Discovery", Some(&forge()))]);
+        let read = own_of(&fds).expect("the own one");
+        assert_eq!(read.options.resources_served, says, "{own:?}");
         assert!(check_descriptor(&fds).is_ok(), "admitted either way");
     }
 }
