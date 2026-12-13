@@ -101,6 +101,11 @@ impl Calls {
     /// the wrong type, never a silently dropped one.
     pub fn encode(&self, path: &str, args_json: &str) -> Result<Vec<u8>, CallRefusal> {
         let method = self.method(path)?;
+        // An integer field is judged before the decode as well as after a failure (M m/88779): the decoder saturates a
+        // bare number past u64 to u64::MAX, a value the caller never sent, and would write it as if they had.
+        if let Some(unfit) = integer_unfit_in(&method.input(), args_json, path) {
+            return Err(CallRefusal::ArgsMismatch(unfit));
+        }
         let mut json = serde_json::Deserializer::from_str(args_json);
         let message = DynamicMessage::deserialize(method.input(), &mut json)
             .map_err(|e| CallRefusal::ArgsMismatch(args_mismatch(&method.input(), args_json, &e, path)))?;
@@ -165,11 +170,19 @@ fn args_mismatch(
         if let Some(expected) = never_takes(&field, value) {
             return format!("`{key}` takes {expected}, not {}, for {path}", json_kind(value));
         }
-        if let Some(expected) = integer_unfit(&field, value) {
-            return format!("`{key}` takes {expected}, for {path}");
-        }
     }
-    format!("an argument doesn't fit {message}, for {path} ({})", place(e))
+    integer_unfit_in(input, args_json, path)
+        .unwrap_or_else(|| format!("an argument doesn't fit {message}, for {path} ({})", place(e)))
+}
+
+/// The refusal of the first top-level integer field in `args_json` whose value doesn't fit it ([`integer_unfit`]), in
+/// the words [`args_mismatch`] uses; `None` when each fits, or the arguments aren't an object (the decode says that).
+fn integer_unfit_in(input: &prost_reflect::MessageDescriptor, args_json: &str, path: &str) -> Option<String> {
+    let Ok(serde_json::Value::Object(args)) = serde_json::from_str::<serde_json::Value>(args_json) else { return None };
+    args.iter().find_map(|(key, value)| {
+        let field = input.get_field_by_json_name(key).or_else(|| input.get_field_by_name(key))?;
+        integer_unfit(&field, value).map(|expected| format!("`{key}` takes {expected}, for {path}"))
+    })
 }
 
 /// The JSON kind of `value`, never the value.
@@ -230,7 +243,12 @@ fn integer_unfit(field: &prost_reflect::FieldDescriptor, value: &serde_json::Val
     };
     let whole = match value {
         Value::Number(n) => whole_of(n.as_i64().map(i128::from).or_else(|| n.as_u64().map(i128::from)), n.as_f64()),
-        Value::String(s) => whole_of(s.trim().parse::<i128>().ok(), s.trim().parse::<f64>().ok()),
+        // A string is an integer's digits, as the decoder reads it (M m/88779): never a float's spelling.
+        Value::String(s) => match s.parse::<i128>() {
+            Ok(n) => Whole::Is(n),
+            Err(_) if is_digits(s) => Whole::Past,
+            Err(_) => Whole::Not,
+        },
         _ => return None,
     };
     match whole {
@@ -260,7 +278,7 @@ fn whole_of(integer: Option<i128>, float: Option<f64>) -> Whole {
         Some(f) if f.is_finite() && f.fract() == 0.0 => {
             // A whole float within i128 is that integer; one past it is past every field's range.
             if f.abs() < 1.0e38 {
-                #[allow(clippy::cast_possible_truncation)]
+                #[expect(clippy::cast_possible_truncation, reason = "a whole float under 1e38 fits i128")]
                 Whole::Is(f as i128)
             } else {
                 Whole::Past
@@ -268,6 +286,12 @@ fn whole_of(integer: Option<i128>, float: Option<f64>) -> Whole {
         }
         _ => Whole::Not,
     }
+}
+
+/// Whether `s` is an integer's digits, signed or not: one too long for i128 is past every field's range.
+fn is_digits(s: &str) -> bool {
+    let digits = s.strip_prefix(['-', '+']).unwrap_or(s);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Where serde stopped, never what it read.
