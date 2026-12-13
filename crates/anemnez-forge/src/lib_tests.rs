@@ -132,3 +132,29 @@ fn a_forge_write_is_settled_by_its_call() {
         assert_eq!(of(op).options.repeat, Repeat::None, "{op}");
     }
 }
+
+/// S m/88815 (ergon:M/forge-open-reply-said, settled shape 4): OpenReply says each field of `opened` it couldn't fill
+/// by PullField, which names PullRequest's fields one for one, by name and number, read from the descriptor protoc
+/// builds; and `unfilled` holds at most one per field. Red with a field added to PullRequest and not to PullField, and
+/// with the cap anything but PullRequest's field count.
+#[test]
+fn an_open_reply_names_what_it_couldnt_fill_by_pull_requests_own_fields() {
+    use prost::Message as _;
+    let set = prost_types::FileDescriptorSet::decode(descriptor_set().as_slice()).expect("protoc's set");
+    let file = set.file.iter().find(|f| f.package() == "anemnez.forge.v1" && f.name().ends_with("pull_requests.proto"));
+    let file = file.expect("pull_requests.proto");
+    let message = |name: &str| file.message_type.iter().find(|m| m.name() == name).expect(name);
+    let fields: Vec<(String, i32)> = message("PullRequest")
+        .field
+        .iter()
+        .map(|f| (format!("PULL_FIELD_{}", f.name().to_uppercase()), f.number()))
+        .collect();
+    let named = file.enum_type.iter().find(|e| e.name() == "PullField").expect("PullField");
+    let said: Vec<(String, i32)> =
+        named.value.iter().filter(|v| v.number() != 0).map(|v| (v.name().to_owned(), v.number())).collect();
+    assert_eq!(said, fields, "PullField names PullRequest's fields, one for one");
+    let capped = anemnez_extension::at_most::capped_fields(&descriptor_set()).expect("every cap reads");
+    let cap = u32::try_from(fields.len()).expect("small");
+    let said = anemnez_extension::at_most::of(&capped, ".anemnez.forge.v1.OpenReply");
+    assert_eq!(said, [("unfilled".to_owned(), cap)], "at most one per field of PullRequest");
+}

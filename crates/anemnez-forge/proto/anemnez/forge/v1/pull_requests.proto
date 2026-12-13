@@ -163,6 +163,35 @@ message OpenReply {
   }
   // Opened, found by its marker after an answer was lost, rather than answered.
   bool read_back = 4;
+  // Each field of `opened` the server couldn't fill, with why: one whose read-back failed is answered from the ask,
+  // and says here which fields it left empty or took from the ask (S m/88815). Empty when every field was read. At most
+  // one per field of PullRequest.
+  repeated Unfilled unfilled = 5 [(anemnez.extension.v1.anemnez_field) = { at_most: 13 }];
+}
+
+// A field of an opened PullRequest the server couldn't fill, and why, in a line.
+message Unfilled {
+  PullField field = 1;
+  string why = 2;
+}
+
+// A PullRequest field, by its own name and number: an Unfilled names only a field PullRequest has. A row holds this to
+// PullRequest's descriptor, so a field added there is added here.
+enum PullField {
+  PULL_FIELD_UNSPECIFIED = 0;
+  PULL_FIELD_REPO = 1;
+  PULL_FIELD_HOST = 2;
+  PULL_FIELD_NUMBER = 3;
+  PULL_FIELD_TITLE = 4;
+  PULL_FIELD_BODY = 5;
+  PULL_FIELD_HEAD = 6;
+  PULL_FIELD_BASE = 7;
+  PULL_FIELD_HEAD_SHA = 8;
+  PULL_FIELD_STATE = 9;
+  PULL_FIELD_DRAFT = 10;
+  PULL_FIELD_AUTHOR = 11;
+  PULL_FIELD_CALL = 12;
+  PULL_FIELD_URL = 13;
 }
 
 message Lost {
