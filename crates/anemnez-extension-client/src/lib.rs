@@ -165,6 +165,9 @@ fn args_mismatch(
         if let Some(expected) = never_takes(&field, value) {
             return format!("`{key}` takes {expected}, not {}, for {path}", json_kind(value));
         }
+        if let Some(expected) = integer_unfit(&field, value) {
+            return format!("`{key}` takes {expected}, for {path}");
+        }
     }
     format!("an argument doesn't fit {message}, for {path} ({})", place(e))
 }
@@ -201,6 +204,69 @@ fn never_takes(field: &prost_reflect::FieldDescriptor, value: &serde_json::Value
         Kind::Enum(_) => (!matches!(value, Value::String(_) | Value::Number(_))).then_some("an enum name or number"),
         Kind::Message(_) => None,
         _ => (!matches!(value, Value::String(_) | Value::Number(_))).then_some("a number"),
+    }
+}
+
+/// What an integer field takes, when `value` is of a kind it takes (a number, or a number as a string) but isn't one it
+/// holds: a fraction, a string that isn't a number, a negative for an unsigned field, or past the field's range (O's
+/// ask, E m/85691). Judged by the value, never said with it (E m/41989). `None` for a value that fits, a list or map
+/// (judged by their kind only), or any other field.
+fn integer_unfit(field: &prost_reflect::FieldDescriptor, value: &serde_json::Value) -> Option<&'static str> {
+    use prost_reflect::Kind;
+    use serde_json::Value;
+    if field.is_list() || field.is_map() {
+        return None;
+    }
+    let (min, max, unsigned, range): (i128, i128, bool, &'static str) = match field.kind() {
+        Kind::Int32 | Kind::Sint32 | Kind::Sfixed32 => {
+            (i32::MIN.into(), i32::MAX.into(), false, "a whole number within int32")
+        }
+        Kind::Int64 | Kind::Sint64 | Kind::Sfixed64 => {
+            (i64::MIN.into(), i64::MAX.into(), false, "a whole number within int64")
+        }
+        Kind::Uint32 | Kind::Fixed32 => (0, u32::MAX.into(), true, "a whole number within uint32"),
+        Kind::Uint64 | Kind::Fixed64 => (0, u64::MAX.into(), true, "a whole number within uint64"),
+        _ => return None,
+    };
+    let whole = match value {
+        Value::Number(n) => whole_of(n.as_i64().map(i128::from).or_else(|| n.as_u64().map(i128::from)), n.as_f64()),
+        Value::String(s) => whole_of(s.trim().parse::<i128>().ok(), s.trim().parse::<f64>().ok()),
+        _ => return None,
+    };
+    match whole {
+        Whole::Not => Some("a whole number"),
+        Whole::Is(n) if unsigned && n < 0 => Some("a whole number, 0 or more"),
+        Whole::Is(n) if n < min || n > max => Some(range),
+        Whole::Past => Some(range),
+        Whole::Is(_) => None,
+    }
+}
+
+/// Whether a value read as an integer, as a float, or both, is whole.
+enum Whole {
+    /// Whole, and this.
+    Is(i128),
+    /// Whole, but past every integer field's range.
+    Past,
+    /// Not a whole number: a fraction, not finite, or not a number at all.
+    Not,
+}
+
+fn whole_of(integer: Option<i128>, float: Option<f64>) -> Whole {
+    if let Some(n) = integer {
+        return Whole::Is(n);
+    }
+    match float {
+        Some(f) if f.is_finite() && f.fract() == 0.0 => {
+            // A whole float within i128 is that integer; one past it is past every field's range.
+            if f.abs() < 1.0e38 {
+                #[allow(clippy::cast_possible_truncation)]
+                Whole::Is(f as i128)
+            } else {
+                Whole::Past
+            }
+        }
+        _ => Whole::Not,
     }
 }
 
