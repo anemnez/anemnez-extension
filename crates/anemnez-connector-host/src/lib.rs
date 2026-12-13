@@ -778,7 +778,7 @@ fn admit<'a>(mut list: impl Iterator<Item = &'a Egress>, url: &Url, scheme: &str
 
 mod upload;
 use upload::Sent;
-pub use upload::{UPLOAD_ANSWER_MAX, UPLOAD_FRAME, Upload};
+pub use upload::{Range as UploadRange, UPLOAD_ANSWER_MAX, UPLOAD_FRAME, Upload};
 
 #[cfg(test)]
 mod tests;
