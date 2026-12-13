@@ -92,6 +92,8 @@ mod key_cache_sim_tests;
 #[cfg(test)]
 mod log_events_tests;
 #[cfg(test)]
+mod logs_contract_tests;
+#[cfg(test)]
 mod plane_products_tests;
 #[cfg(test)]
 mod plane_tests;

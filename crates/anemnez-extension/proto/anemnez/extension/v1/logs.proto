@@ -1,0 +1,102 @@
+// An instance's own logs, a page at a time (CONTRACT.md §2b; PRODUCT_ARCHITECTURE §5.4 `observe/logs-verb`; D m/87899):
+// served only by a product whose own service states `logs_served`. One reader for every product, anemnez-service's
+// `logging::read`, over the instance's own log files: the CLI's `logs tail` and `logs query` read the same files the
+// same way when the instance doesn't answer, so a page and its cursor mean the same thing from either source.
+//
+// The lines are a record of what the instance did, and may quote what other callers sent it. Each is redacted before it
+// leaves: a value under a secret's name (secret, token, password, credential or private_key, whole or as a `_<name>`
+// suffix, case aside) is said as `[redacted]`, whatever the line's form. Redaction covers those names, not every value
+// a caller might have sent, so a caller of Logs is one the product's own policy admits for a read of its operations, as
+// for any read method.
+syntax = "proto3";
+
+package anemnez.extension.v1;
+
+service Logs {
+  // The newest lines, a page at most, newest last: each file read from its end within the read's budget, so a tail
+  // never reads a whole log. `back_to` says how far back it read, and `bounded` that it stopped at its budget, never
+  // that there was nothing older.
+  rpc Tail(LogsTailRequest) returns (LogsPage);
+  // Lines oldest first from a cursor (`after`) or from the start, a page at most, with the cursor to read next. A
+  // cursor whose hour the instance no longer keeps answers from the oldest kept line, with `gone` set, never an empty
+  // page that reads as nothing new. A cursor that doesn't read is refused `logs-cursor-unread` by name.
+  rpc Query(LogsQueryRequest) returns (LogsPage);
+}
+
+// Each request's fields are the CLI's own flags (`logs tail|query --since --until --level --trace --contains --limit
+// --after`), one for one, so every face is generated from these fields and takes the same arguments by the same names
+// (house rule 15; AX4c). Query's fields are Tail's, numbered alike, with `after`.
+message LogsTailRequest {
+  // Only lines written at or after this: an RFC 3339 UTC time (`2026-12-12T23:00:00Z`), or how long ago (`90s`, `15m`,
+  // `2h`, `1d`), read against the serving instance's clock. Empty: no bound. One that reads as neither is refused
+  // `time-unread`, saying both forms.
+  string since = 1;
+  // Only lines written before this, as `since` takes it. Empty: no bound.
+  string until = 2;
+  // Only lines at this level or above: trace, debug, info, warn or error. Empty: every level. Another word is refused
+  // `level-unread`.
+  string level = 3;
+  // Only lines logged in this trace, its `trace_id`. Empty: any.
+  string trace = 4;
+  // Only lines holding this text, as printed (after redaction). Empty: any.
+  string contains = 5;
+  // How many lines at most, 1 to 1000. 0 reads as 100. More than 1000 is refused `limit-past-most`, naming 1000.
+  uint32 limit = 6;
+}
+
+message LogsQueryRequest {
+  // Only lines written at or after this: an RFC 3339 UTC time (`2026-12-12T23:00:00Z`), or how long ago (`90s`, `15m`,
+  // `2h`, `1d`), read against the serving instance's clock. Empty: no bound. One that reads as neither is refused
+  // `time-unread`, saying both forms.
+  string since = 1;
+  // Only lines written before this, as `since` takes it. Empty: no bound.
+  string until = 2;
+  // Only lines at this level or above: trace, debug, info, warn or error. Empty: every level. Another word is refused
+  // `level-unread`.
+  string level = 3;
+  // Only lines logged in this trace, its `trace_id`. Empty: any.
+  string trace = 4;
+  // Only lines holding this text, as printed (after redaction). Empty: any.
+  string contains = 5;
+  // How many lines at most, 1 to 1000. 0 reads as 100. More than 1000 is refused `limit-past-most`, naming 1000.
+  uint32 limit = 6;
+  // The cursor a page answered as `next`, `<hour>@<offset>`, opaque to the caller. Empty: from the oldest kept line.
+  string after = 7;
+}
+
+// One line, read from its written form (text or JSON) into its parts.
+message LogLine {
+  // When it was written: Unix microseconds, the instance's Wall clock. 0 for a line that carries no time (a
+  // continuation of the line before it, said beside it).
+  int64 at_us = 1;
+  // Its level, lower case: trace, debug, info, warn or error. Empty when the line names none.
+  string level = 2;
+  // Its target, the module that logged it.
+  string target = 3;
+  // Its trace_id, when it was logged inside one.
+  string trace = 4;
+  // The line as printed, redacted.
+  string text = 5;
+}
+
+message LogsPage {
+  // The lines, oldest first.
+  repeated LogLine lines = 1;
+  // The cursor after the last line read, for Query's `after`. Empty when there is nothing past it yet.
+  string next = 2;
+  // True when the read stopped at its budget (bytes scanned, or a line longer than a page), never because the log
+  // ended: ask again from `next`.
+  bool bounded = 3;
+  // How many of the instance's log files the read opened.
+  uint32 files = 4;
+  // For Tail: the time of the oldest line the read reached, as `since` takes it; empty when it reached the log's start.
+  string back_to = 5;
+  // For Query: the cursor's hour is gone from the instance's files, so the page starts at the oldest kept line.
+  bool gone = 6;
+  // What the page says beside its lines, each a sentence: how far it read, what redaction covers, why it stopped. Said
+  // whole by every face, never summarized away (AX4a).
+  repeated string said = 7;
+  // Where the lines came from: `served` for this call. The CLI says `files` when it read them itself (the instance
+  // didn't answer within its bound), so one page shape says its source on every face.
+  string source = 8;
+}

@@ -144,6 +144,11 @@ pub struct ServiceOptions {
     /// the face holding the job, as before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub jobs_served: bool,
+    /// The product serves its instances' own logs, `Logs` (logs.proto; CONTRACT.md §2b, D m/87899): a face asks the
+    /// instance first and reads its files only when it doesn't answer. The product's own option. False, the default,
+    /// leaves a face reading the files on this host.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub logs_served: bool,
 }
 
 /// The most characters a product's guidance may hold (`guidance-too-long`).

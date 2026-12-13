@@ -57,14 +57,22 @@ fn a_shared_service_carrying_an_own_option_is_refused_by_name() {
         routes_served: true,
         config_served: true,
         jobs_served: true,
+        logs_served: true,
         ..forge()
     };
     let refused =
         services_of(&services(&[("Herald", Some(&herald())), ("Discovery", Some(&carrying))])).expect_err("refused");
     let named: Vec<String> = refused.iter().map(ToString::to_string).collect();
-    for option in
-        ["guidance", "cursor_scope", "parts_depth", "events_kept", "routes_served", "config_served", "jobs_served"]
-    {
+    for option in [
+        "guidance",
+        "cursor_scope",
+        "parts_depth",
+        "events_kept",
+        "routes_served",
+        "config_served",
+        "jobs_served",
+        "logs_served",
+    ] {
         assert!(
             refused.contains(&DescriptorRefusal::SharedCarriesOwnOption("herald.v2.Discovery".into(), option)),
             "{option}: {named:?}"
@@ -175,6 +183,20 @@ fn a_product_serving_jobs_is_read_from_its_own_service() {
         let fds = services(&[("Herald", Some(&own)), ("Discovery", Some(&forge()))]);
         let read = own_of(&fds).expect("the own one");
         assert_eq!(read.options.jobs_served, says, "{own:?}");
+        assert!(check_descriptor(&fds).is_ok(), "admitted either way");
+    }
+}
+
+/// [a-product-serves-its-own-logs] (D m/87899): a product stating `logs_served` on its own service is read so, which is
+/// how a face learns from Describe, never from a version, that it may ask the instance for its logs before reading its
+/// files. Red with the option's wire tag left unmapped.
+#[test]
+fn a_product_serving_logs_is_read_from_its_own_service() {
+    let serving = wire::ServiceOptions { logs_served: true, ..herald() };
+    for (own, says) in [(serving, true), (herald(), false)] {
+        let fds = services(&[("Herald", Some(&own)), ("Discovery", Some(&forge()))]);
+        let read = own_of(&fds).expect("the own one");
+        assert_eq!(read.options.logs_served, says, "{own:?}");
         assert!(check_descriptor(&fds).is_ok(), "admitted either way");
     }
 }
