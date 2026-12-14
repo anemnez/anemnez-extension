@@ -94,6 +94,26 @@ fn dot_segment(value: &str) -> bool {
     value == "." || value == ".."
 }
 
+/// A method's `resource_from` `template`, when it names one, checked against its request `input` (the descriptor's
+/// check, [`crate::descriptor::check_descriptor`]): a refusal it earns is pushed onto `refused` (`resource-from`, or
+/// the input unknown).
+pub(crate) fn checked(
+    path: &str,
+    template: Option<&str>,
+    input: Option<&DescriptorProto>,
+    refused: &mut Vec<crate::descriptor::DescriptorRefusal>,
+) -> Option<Template> {
+    use crate::descriptor::DescriptorRefusal;
+    let template = template?;
+    let Some(input) = input else {
+        refused.push(DescriptorRefusal::InputUnknown(path.to_owned()));
+        return None;
+    };
+    Template::check(input, template)
+        .map_err(|why| refused.push(DescriptorRefusal::ResourceFrom(path.to_owned(), why)))
+        .ok()
+}
+
 impl Template {
     /// Check `template` against the method's request message `input`: each `{field}` a top-level, non-repeated string
     /// field, each `{=name}` a name of lowercase letters, digits and `_`, at least one `{field}` (a template with none
