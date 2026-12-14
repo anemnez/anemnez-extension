@@ -193,6 +193,10 @@ pub(crate) mod wire {
         pub filled: i32,
         #[prost(uint32, optional, tag = "3")]
         pub at_most: Option<u32>,
+        #[prost(bool, tag = "4")]
+        pub said: bool,
+        #[prost(bool, tag = "5")]
+        pub foreign: bool,
     }
 }
 

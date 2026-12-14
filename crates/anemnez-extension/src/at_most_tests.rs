@@ -13,7 +13,7 @@ use crate::media::tests::{message, tagged_field};
 use crate::media::wire::FieldOptions;
 
 fn at_most(n: u32) -> Option<FieldOptions> {
-    Some(FieldOptions { media: String::new(), filled: 0, at_most: Some(n) })
+    Some(FieldOptions { media: String::new(), filled: 0, at_most: Some(n), ..FieldOptions::default() })
 }
 
 fn list(name: &str, number: i32, options: Option<FieldOptions>) -> Vec<u8> {
