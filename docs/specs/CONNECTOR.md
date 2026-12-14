@@ -213,7 +213,7 @@ intent and is written once, a recovery supersedes an unanswered intent and survi
 dropped is never sent again, one whose intent aged out is still settled, a stalled log is unclear at its bound, and
 a record written before the lift reads the same.
 
-### 1b. The chat send loop (anemnez_connector_host::chat, feature `chat`; S's one-send-machine, M m/92407)
+### 1b. The chat send loop (anemnez_connector_host::chat; S's one-send-machine, M m/92407)
 
 One send of a chat message, from the API's ask to what it came to, once for every chat connector: Slack's and
 Telegram's `send` each kept this loop (rule 2). A message is one or more parts, in order, and each part is one call on
@@ -271,8 +271,8 @@ A build that splits text differently, asked to finish a send that stopped, would
 key and cut the next from the new split, losing words or sending them twice. Where a part on the log differs, the send
 stops there `part-differs`, naming the part, and nothing after it is sent.
 
-**A send is its parts in order, each once** (its claim, `a-send-is-its-parts-in-order-each-once`, is marked with the
-module's rows). A part on the log is answered from there and never sent again; the gate is
+<!-- claim: a-send-is-its-parts-in-order-each-once -->
+**A send is its parts in order, each once.** A part on the log is answered from there and never sent again; the gate is
 asked once, when the first part would leave, and every part leaves under its grant; a part that doesn't land stops the
 send, the parts before it said as landed; a part is judged only under its claim, so one that lands before the loop
 claims it is answered landed; parts sharing a key are refused before anything leaves; a part on the log that isn't the

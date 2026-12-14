@@ -45,6 +45,7 @@ pub mod bindings;
 pub mod buckets_host;
 pub mod call_host;
 pub mod calls_log;
+pub mod chat;
 pub mod decide_host;
 mod host;
 pub mod idmap_host;
