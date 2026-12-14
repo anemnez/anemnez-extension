@@ -12,7 +12,9 @@
 //! - **A vendor's answer** ([`Pacing::answered`]): its [`Signal`] teaches the buckets the call fell under, a wait or a
 //!   ban included, and a wait it asks is a hold, said.
 //! - **Holds are said by event** ([`Pacing::holds`]): a count, watched, of every call held, by a bucket or by the vendor.
-//! - **Nothing grows per key** ([`Pacing::kept`]): an account's caught-up buckets are forgotten on each ask.
+//! - **Nothing grows per key or per account** ([`Pacing::kept`], [`Pacing::accounts`]): each ask forgets every
+//!   account's caught-up buckets, and an account with none left is forgotten whole, so a connector with many
+//!   installations keeps only those with a wait still standing (M's should an-account-is-forgotten-too, m/94166).
 //!
 //! The lock is held for one ask-and-debit or one answer, never across an await: no call waits on the vendor under it.
 
@@ -52,8 +54,8 @@ impl Pacing {
     /// call doesn't go.
     pub fn ask(&self, account: &str, under: &[Under], now: Host) -> Result<Option<Host>, String> {
         let mut accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        forget_caught_up(&mut accounts, now);
         let buckets = accounts.entry(account.to_owned()).or_insert_with(|| Buckets::new(self.policy));
-        buckets.tick(now);
         match buckets.may_send(now, under)? {
             Gate::Go => {
                 buckets.went(now, under);
@@ -80,6 +82,13 @@ impl Pacing {
         }
     }
 
+    /// How many accounts are kept: those with a bucket not yet caught up at the last ask (an account the last ask found
+    /// with none was forgotten whole).
+    #[must_use]
+    pub fn accounts(&self) -> usize {
+        self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
+    }
+
     /// How many calls were held, watched: each hold, a bucket's or the vendor's, is said as it happens.
     #[must_use]
     pub fn holds(&self) -> watch::Receiver<u64> {
@@ -96,4 +105,13 @@ impl Pacing {
             buckets.len()
         })
     }
+}
+
+/// Every account's caught-up buckets forgotten at `now`, and an account left with none forgotten whole: one pass, under
+/// the ask's hold, over the accounts with a wait still standing (which is all this keeps).
+fn forget_caught_up(accounts: &mut HashMap<String, Buckets>, now: Host) {
+    accounts.retain(|_, buckets| {
+        buckets.tick(now);
+        !buckets.is_empty()
+    });
 }
