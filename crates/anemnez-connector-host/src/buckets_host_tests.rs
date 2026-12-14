@@ -119,3 +119,19 @@ fn caught_up_buckets_are_forgotten() {
     assert_eq!(pacing.kept("one", t0.plus(SECOND)), 0);
     assert_eq!(pacing.kept("nobody", t0), 0);
 }
+
+/// Many accounts asked once, then nothing kept once their waits pass: an account whose buckets have all caught up is
+/// forgotten whole on the next ask, never kept as an empty entry (M's should an-account-is-forgotten-too, m/94166). Red
+/// with only the asked account's buckets ticked.
+#[test]
+fn an_account_whose_buckets_caught_up_is_forgotten_whole() {
+    let t0 = t0();
+    let pacing = pacing();
+    for n in 0..1000 {
+        assert_eq!(pacing.ask(&format!("installation-{n}"), &[chat("a")], t0), Ok(None));
+    }
+    assert_eq!(pacing.accounts(), 1000, "each has a wait standing");
+    assert_eq!(pacing.ask("another", &[chat("a")], t0.plus(SECOND)), Ok(None));
+    assert_eq!(pacing.accounts(), 1, "only the account just asked keeps a bucket");
+    assert_eq!(pacing.kept("installation-0", t0.plus(SECOND)), 0, "and the forgotten keep none");
+}
