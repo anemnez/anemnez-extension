@@ -14,6 +14,7 @@
 // - The face hands in its GRPCClient, as it does to AnemnezEvents, dialled with AnemnezDial's Dial.unixSocket: this
 //   package takes no dependency on the SDK's.
 
+import AnemnezClock
 import GRPCCore
 import Synchronization
 
@@ -142,32 +143,25 @@ public struct HealthReader<Transport: ClientTransport>: Sendable {
         options.timeout = within * 9 / 10
         let asked = options
         let within = within
-        let race = Race()
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { (done: CheckedContinuation<HealthRead, Never>) in
-                race.start(
-                    done,
-                    call: Task {
-                        do {
-                            race.finish(.answered(HealthReply(
-                                try await health.get(Anemnez_Extension_V1_HealthRequest(), options: asked))))
-                        } catch let error as RPCError {
-                            race.finish(Self.judged(error))
-                        } catch {
-                            race.finish(.unclear("Health/Get: \(error)"))
-                        }
-                    },
-                    timer: Task {
-                        // A sleep cut short by a cancel is the face's, or the call's win: never the bound.
-                        guard (try? await clock.sleep(for: within)) != nil else { return }
-                        race.finish(.unclear("Health/Get: no answer within \(within)"))
-                    }
-                )
-            }
-        } onCancel: {
+        // The first of the call, the bound and the face's cancel, by the clock leaf's one race (FirstOf): resumed once,
+        // the losers cancelled and never awaited.
+        return await FirstOf.read(
+            {
+                do {
+                    return .answered(HealthReply(
+                        try await health.get(Anemnez_Extension_V1_HealthRequest(), options: asked)))
+                } catch let error as RPCError {
+                    return Self.judged(error)
+                } catch {
+                    return .unclear("Health/Get: \(error)")
+                }
+            },
+            within: within, on: clock,
+            // Past the clock's bound: no answer, unclear (rule 5).
+            past: { .unclear("Health/Get: no answer within \(within)") },
             // The face cancelled the read itself: said so, never the product's silence.
-            race.finish(.cancelled)
-        }
+            stopped: { .cancelled }
+        )
     }
 
     /// What a gRPC refusal is (pure): no Health served, or a caller the product refused, by name with its own words
@@ -183,46 +177,5 @@ public struct HealthReader<Transport: ClientTransport>: Sendable {
             // A code is a struct, not an enum: every code but the three above, and any later one, is no answer.
             return .unclear("Health/Get: \(error.code): \(error.message)")
         }
-    }
-}
-
-/// One read's race: the call, the clock and the face's cancel, the first of them resuming it once, the others cancelled
-/// and never awaited. A cancel before the race starts resumes it as soon as it does.
-private final class Race: Sendable {
-    private struct State {
-        var done: CheckedContinuation<HealthRead, Never>?
-        var result: HealthRead?
-        var call: Task<Void, Never>?
-        var timer: Task<Void, Never>?
-    }
-
-    private let state = Mutex(State())
-
-    func start(_ done: CheckedContinuation<HealthRead, Never>, call: Task<Void, Never>, timer: Task<Void, Never>) {
-        let settled: HealthRead? = state.withLock { s in
-            s.call = call
-            s.timer = timer
-            if let result = s.result { return result }
-            s.done = done
-            return nil
-        }
-        if let settled {
-            call.cancel()
-            timer.cancel()
-            done.resume(returning: settled)
-        }
-    }
-
-    func finish(_ read: HealthRead) {
-        let taken: (CheckedContinuation<HealthRead, Never>?, Task<Void, Never>?, Task<Void, Never>?)? = state.withLock { s in
-            guard s.result == nil else { return nil }
-            s.result = read
-            defer { s.done = nil }
-            return (s.done, s.call, s.timer)
-        }
-        guard let (done, call, timer) = taken else { return }
-        call?.cancel()
-        timer?.cancel()
-        done?.resume(returning: read)
     }
 }
