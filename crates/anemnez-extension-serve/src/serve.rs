@@ -159,7 +159,10 @@ impl ApiFaces {
         replica_scope(&describe, &events).map_err(|why| (REPLICA_NEEDS_SWARM_SCOPE, why))?;
         // A template reading a given nothing handed yet is refused here, at build (M's choice, m/94377): a product
         // whose templates read one builds with `new` and hands it by `resources_given`, which refuses at build too.
-        let (_, unhanded) = crate::resource::Resources::unhanded(describe.descriptor());
+        let (resources, unhanded) = crate::resource::Resources::unhanded(describe.descriptor());
+        if let Some(why) = resources.unchecked() {
+            return Err((anemnez_extension::peer::DESCRIPTOR_UNCHECKED, why.to_owned()));
+        }
         if !unhanded.is_empty() {
             return Err((RESOURCE_GIVEN_UNHANDED, unhanded.join(", ")));
         }
@@ -477,6 +480,16 @@ pub type Planed = ApiPlaneService<
     DigestService<crate::resource::ResourceService<crate::reply_cap::ReplyCapService<tonic::service::Routes>>>,
 >;
 
+/// The layers right above every product handler, outermost first: each call's resource, filled from the bytes its
+/// token binds (under the digest; M m/93708), then the reply held to the caps the descriptor states.
+fn handlers_layers(
+    faces: &ApiFaces,
+    clock: &anemnez_clock::Clock,
+) -> (crate::resource::ResourceLayer, crate::reply_cap::ReplyCapLayer) {
+    let resourced = crate::resource::ResourceLayer::serving(faces.resources.clone()).reading_on(clock.clone());
+    (resourced, crate::reply_cap::ReplyCapLayer::of(faces.describe.descriptor()).reading_on(clock.clone()))
+}
+
 /// As [`serve`], with `admit` outermost: every request, Describe and Health's twin included, passes it before
 /// [`ApiPlaneLayer`] judges it (D m/5). Products don't call this themselves: anemnez-service's
 /// `product::planes::serve_api` does, with the drain machine's layer, typed to the API plane's half so the layer
@@ -554,9 +567,7 @@ where
     .reading_on(stop.clock.clone());
     // Innermost: a reply is held to the caps the descriptor the faces serve states, below every product handler
     // (ergon:M/forge-open-reply-said; J m/88829: a cap nothing checks is no bound).
-    let capped = crate::reply_cap::ReplyCapLayer::of(faces.describe.descriptor()).reading_on(stop.clock.clone());
-    // Each call's resource, from the bytes its token binds (under the digest), above every handler (M m/93708).
-    let resourced = crate::resource::ResourceLayer::serving(faces.resources.clone()).reading_on(stop.clock.clone());
+    let capped = handlers_layers(&faces, &stop.clock);
     // A product's HTTP routes are the fallback past every gRPC route, the faces' included, so the layers below judge
     // them as they judge a call (D m/30486).
     let accept_http1 = product.http.is_some();
@@ -586,7 +597,6 @@ where
                 }),
         )
         .layer(digested)
-        .layer(resourced)
         .layer(capped)
         .add_routes(routes)
         .add_service(pb::describe_server::DescribeServer::new(faces.describe))

@@ -41,7 +41,15 @@ pub fn resource_of<M>(request: &tonic::Request<M>) -> Option<&str> {
 pub struct Resources {
     templates: Arc<HashMap<String, Template>>,
     given: Arc<BTreeMap<String, String>>,
+    /// Why the descriptor the faces serve isn't one the contract's check admits, when it isn't: every product call is
+    /// then refused [`DESCRIPTOR_UNCHECKED`](anemnez_extension::peer::DESCRIPTOR_UNCHECKED), never served as a method
+    /// that names no resource (E's must new-says-an-unchecked-descriptor).
+    unchecked: Option<Arc<str>>,
 }
+
+/// The contract's own faces (Describe, Health, Events, Cursor): served even over a descriptor that doesn't check, so
+/// the product can still say why it is refusing.
+const CONTRACT_FACES: &str = "/anemnez.extension.v1.";
 
 impl Resources {
     /// The templates of every method of `file_descriptor_set` that names one, filled with `given`.
@@ -63,7 +71,7 @@ impl Resources {
             .collect();
         unhanded.sort();
         if unhanded.is_empty() {
-            Ok(Resources { templates: Arc::new(templates), given: Arc::new(given) })
+            Ok(Resources { templates: Arc::new(templates), given: Arc::new(given), unchecked: None })
         } else {
             Err(unhanded)
         }
@@ -84,6 +92,14 @@ impl Resources {
     /// Say at ERROR each given a template reads that wasn't handed, as a serve starts with these resources: each call
     /// to that method is refused by the given's name until `ApiFaces::resources_given` hands it.
     fn say_unhanded(&self) {
+        if let Some(why) = &self.unchecked {
+            tracing::error!(
+                refusal = anemnez_extension::peer::DESCRIPTOR_UNCHECKED,
+                why = %why,
+                "the descriptor the faces serve isn't one the contract's check admits: every call to the product's \
+                 methods is refused until it does"
+            );
+        }
         let unhanded = self.unhanded_now();
         if !unhanded.is_empty() {
             tracing::error!(
@@ -95,17 +111,28 @@ impl Resources {
         }
     }
 
+    /// Why the descriptor isn't one the contract's check admits, when it isn't.
+    pub(crate) fn unchecked(&self) -> Option<&str> {
+        self.unchecked.as_deref()
+    }
+
     /// [`Resources::of`] with nothing handed, never refused: a method whose template reads a given is refused at each
     /// call by its name, and `unhanded` lists them for the build to say.
     pub(crate) fn unhanded(file_descriptor_set: &[u8]) -> (Resources, Vec<String>) {
         match Resources::of(file_descriptor_set, BTreeMap::new()) {
             Ok(resources) => (resources, Vec::new()),
-            Err(unhanded) => {
-                let templates = anemnez_extension::descriptor::check_descriptor(file_descriptor_set)
-                    .map(|methods| methods.into_iter().filter_map(|m| m.resource_from.map(|t| (m.path, t))).collect())
-                    .unwrap_or_default();
-                (Resources { templates: Arc::new(templates), given: Arc::default() }, unhanded)
-            }
+            Err(unhanded) => match anemnez_extension::descriptor::check_descriptor(file_descriptor_set) {
+                Ok(methods) => {
+                    let templates = methods.into_iter().filter_map(|m| m.resource_from.map(|t| (m.path, t))).collect();
+                    (Resources { templates: Arc::new(templates), given: Arc::default(), unchecked: None }, unhanded)
+                }
+                // Kept, so the faces built from it refuse every product call by name (E's must
+                // new-says-an-unchecked-descriptor), never serve one as a method that names no resource.
+                Err(refused) => {
+                    let why: Arc<str> = refused.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ").into();
+                    (Resources { unchecked: Some(why), ..Resources::default() }, unhanded)
+                }
+            },
         }
     }
 }
@@ -174,6 +201,11 @@ where
         let clone = self.inner.clone();
         let mut inner = std::mem::replace(&mut self.inner, clone);
         let path = request.uri().path().to_owned();
+        if let Some(why) = &self.resources.unchecked
+            && !path.starts_with(CONTRACT_FACES)
+        {
+            return Box::pin(std::future::ready(Ok(unchecked(why).into_http())));
+        }
         let Some(template) = self.resources.templates.get(&path).cloned() else {
             return Box::pin(inner.call(request));
         };
@@ -199,6 +231,23 @@ where
             }
         })
     }
+}
+
+/// A product call over a descriptor the contract's check refuses: FAILED_PRECONDITION, the product's to fix, never the
+/// caller's.
+fn unchecked(why: &str) -> tonic::Status {
+    use anemnez_extension::peer::DESCRIPTOR_UNCHECKED;
+    use anemnez_extension::teaching::{RetryClass, Teaching, Whose, status_details};
+    let code = tonic::Code::FailedPrecondition;
+    let said = format!("{DESCRIPTOR_UNCHECKED}: {why}");
+    let teaching = Teaching::refused(
+        DESCRIPTOR_UNCHECKED,
+        "a descriptor the contract's check admits",
+        RetryClass::Scoped,
+        Whose::Operator,
+    );
+    let details = status_details(code as i32, &said, &teaching);
+    tonic::Status::with_details(code, said, Bytes::from(details))
 }
 
 /// The resource of one call's `message`, or its refusal as gRPC answers it: INVALID_ARGUMENT, the house-form message

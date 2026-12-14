@@ -48,7 +48,18 @@ impl tower_service::Service<http::Request<BoxBody>> for Product {
 
 /// The contract's faces as a row's plane serves them: a SERVING board, a journal's Events and a fixed descriptor.
 pub(crate) fn faces(manual: &ManualClock) -> ApiFaces {
-    faces_describing(manual, b"the descriptor".to_vec())
+    faces_describing(manual, descriptor())
+}
+
+/// A descriptor the contract's check admits: one file, no services. A product's faces over bytes the check refuses
+/// refuse every product call `descriptor-unchecked` (E's must new-says-an-unchecked-descriptor), so the faces the rows
+/// share serve one that checks.
+pub(crate) fn descriptor() -> Vec<u8> {
+    use prost::Message as _;
+    let file = prost_types::FileDescriptorProto { name: Some("fixture.proto".into()), ..Default::default() };
+    let set = prost_types::FileDescriptorSet { file: vec![file] }.encode_to_vec();
+    assert!(anemnez_extension::descriptor::check_descriptor(&set).is_ok(), "the fixture's descriptor checks");
+    set
 }
 
 /// [`faces`], its Describe serving `descriptor`.
@@ -181,7 +192,7 @@ async fn one_function_serves_the_contracts_faces_and_the_products_calls() {
         .await
         .expect("Describe is served")
         .into_inner();
-    assert_eq!(describe.file_descriptor_set, b"the descriptor".to_vec());
+    assert_eq!(describe.file_descriptor_set, descriptor());
 
     let health = pb::health_client::HealthClient::new(channel.clone())
         .get(pb::HealthRequest::default())

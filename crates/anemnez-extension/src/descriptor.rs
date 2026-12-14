@@ -860,6 +860,11 @@ fn collection_refused(
     refused
 }
 
+/// A method's `resource_from` template, as its options name it.
+fn template_of(raw: &wire::MethodOptions) -> Option<&str> {
+    raw.resource_from.as_ref().map(|r| r.template.as_str())
+}
+
 fn check_method(
     path: &str,
     bytes: &[u8],
@@ -913,7 +918,7 @@ fn check_method(
         }
     }
     let repeat = repeat_of(path, &raw, input, &mut refused);
-    let resource_from = resource_from_of(path, &raw, input, &mut refused);
+    let resource_from = crate::resource_from::checked(path, template_of(&raw), input, &mut refused);
     let mut route_key = None;
     let unnamed = match &route {
         Route::Leader(group) | Route::Keyed { group, .. } if group.is_empty() => Some("group"),
@@ -995,23 +1000,6 @@ fn repeat_of(
             crate::options::Repeat::None
         }
     }
-}
-
-/// A method's `resource_from` as a checked [`Template`], a refusal it earns pushed onto `refused` (`resource-from`).
-fn resource_from_of(
-    path: &str,
-    raw: &wire::MethodOptions,
-    input: Option<&DescriptorProto>,
-    refused: &mut Vec<DescriptorRefusal>,
-) -> Option<Template> {
-    let template = &raw.resource_from.as_ref()?.template;
-    let Some(input) = input else {
-        refused.push(DescriptorRefusal::InputUnknown(path.to_owned()));
-        return None;
-    };
-    Template::check(input, template)
-        .map_err(|why| refused.push(DescriptorRefusal::ResourceFrom(path.to_owned(), why)))
-        .ok()
 }
 
 /// The options' enums and oneofs as the kernel's types; `None` where a field is not stated.

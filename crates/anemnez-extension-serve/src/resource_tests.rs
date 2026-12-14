@@ -180,14 +180,33 @@ async fn a_given_the_product_did_not_hand_refuses_the_start_by_name() {
     assert!(handler.0.lock().expect("held").is_empty());
 }
 
-/// M's should an-unchecked-descriptor-names-no-resource-quietly: a descriptor the contract's check refuses is refused
-/// here too, never read as one whose methods name no resource, so no call reaches its handler unjudged.
-#[test]
-fn a_descriptor_the_check_refuses_is_refused_never_read_as_naming_none() {
-    let refused = Resources::of(b"\xff\xff not a descriptor", BTreeMap::new()).expect_err("fails closed");
+/// M's should an-unchecked-descriptor-names-no-resource-quietly, and E's must new-says-an-unchecked-descriptor: a
+/// descriptor the contract's check refuses is refused here too, never read as one whose methods name no resource. Faces
+/// built by `new` over it (the path most products take) serve every product call refused `descriptor-unchecked`,
+/// FAILED_PRECONDITION, its handler never run, while the contract's own faces still answer; `try_new` refuses it at
+/// build by that name. Red with the unchecked descriptor dropped by `unhanded`.
+#[tokio::test]
+async fn a_descriptor_the_check_refuses_is_refused_never_read_as_naming_none() {
+    let bad: &[u8] = b"\xff\xff not a descriptor";
+    let refused = Resources::of(bad, BTreeMap::new()).expect_err("fails closed");
     assert!(refused.iter().any(|why| why.starts_with("descriptor-unchecked: ")), "{refused:?}");
-    let (_, said) = Resources::unhanded(b"\xff\xff not a descriptor");
+    let (resources, said) = Resources::unhanded(bad);
     assert_eq!(said, refused, "the faces' build says it");
+
+    let layer = ResourceLayer::serving(resources);
+    let handler = Handler::default();
+    let (code, message) = call(&layer, &handler, LIST, framed("anemnez", "iris")).await;
+    assert_eq!(code, "FailedPrecondition", "{message}");
+    assert!(message.starts_with("descriptor-unchecked: "), "{message}");
+    assert!(handler.0.lock().expect("held").is_empty(), "the handler never ran");
+    let (code, _) = call(&layer, &handler, "/anemnez.extension.v1.Health/Check", framed("a", "b")).await;
+    assert_eq!(code, "Ok", "the contract's own faces still answer");
+
+    let manual = anemnez_clock::ManualClock::new();
+    let journal = crate::Journal::new("forge/proof", 1, manual.clock());
+    let events = crate::journal::EventsService::new(journal.clone(), crate::principal_tests::verifier(&manual, false));
+    let built = crate::ApiFaces::try_new(crate::Describe::new(bad.to_vec()), crate::Board::new(journal), events);
+    assert_eq!(built.map(|_| ()).expect_err("refused at build").0, anemnez_extension::peer::DESCRIPTOR_UNCHECKED);
 }
 
 /// M's choice on a-given-not-handed-is-refused-at-start: `try_new` refuses faces whose template reads a given at

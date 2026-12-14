@@ -599,8 +599,10 @@ request's, so `github:{=host}/{owner}/{repo}` reads whole and a caller steers no
 templates read one (a product with givens builds with `new` and hands them). Faces served without handing one say so at
 ERROR when the serve starts and refuse each call to that method `resource-unread`, FAILED_PRECONDITION (the product's
 fault, never the caller's), by the given's name: never a resource
-with a hole in it. A descriptor the contract's check refuses names no resource quietly: it is refused
-`descriptor-unchecked`.
+with a hole in it. A descriptor the contract's check refuses names no resource quietly: `try_new` refuses it at build,
+`descriptor-unchecked`, and faces built by `new` over it say so at ERROR when the serve starts and refuse every call to
+the product's methods `descriptor-unchecked`, FAILED_PRECONDITION, no handler run, while the contract's own faces still
+answer (E's must new-says-an-unchecked-descriptor).
 
 <!-- claim: a-resource-value-never-reaches-past-its-place -->
 **A value never reaches past its place.** A call whose field is absent or empty, or holds `/`, `:`, `{`, `}`, `%` or a
