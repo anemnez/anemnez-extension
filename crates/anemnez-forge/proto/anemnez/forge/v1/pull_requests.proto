@@ -47,7 +47,7 @@ service PullRequests {
   }
   rpc Update(UpdateRequest) returns (PullRequest) {
     option (anemnez.extension.v1.anemnez_method) = {
-      description: "Change a pull request's title, body or base, or close or reopen it. Only the fields you set change; its marker stays in the body."
+      description: "Change a pull request's title, body or base, or close or reopen it. Only the fields you set change; its marker stays in the body. You may pass a call id of your own, as Open takes."
       result: { one: {} } effect: ACT presence: FULL permission: ASK callers: AGENT
       bound_secs: 30
     };
@@ -233,6 +233,10 @@ message UpdateRequest {
   optional string base = 7;
   // OPEN to reopen, CLOSED to close; MERGED is refused (merge is a person's act, not this).
   optional PullState state = 8;
+  // The caller's own id for this call, as OpenRequest's. Optional while callers and servers move to it: a server that
+  // keeps it says so in this method's description, in the head that keeps it (E's should
+  // [the-promise-comes-with-its-keeper]); a change without one is settled by value.
+  optional string call = 9;
 }
 
 message Comment {

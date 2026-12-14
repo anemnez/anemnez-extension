@@ -158,3 +158,21 @@ fn an_open_reply_names_what_it_couldnt_fill_by_pull_requests_own_fields() {
     let said = anemnez_extension::at_most::of(&capped, ".anemnez.forge.v1.OpenReply");
     assert_eq!(said, [("unfilled".to_owned(), cap)], "at most one per field of PullRequest");
 }
+
+/// F m/95295 (ergon:S/gh-writes-onto-call-host): UpdateRequest carries the caller's call id as Open and Comment do,
+/// optional while callers move (readers first: an old server ignores it, and a change without one is settled by value).
+/// It declares no repeat yet: same_by would make two changes without a call id the same call. Red without the field,
+/// or with it required.
+#[test]
+fn an_update_carries_an_optional_call_id_and_no_repeat_yet() {
+    use anemnez_extension::options::Repeat;
+    use prost::Message as _;
+    let set = prost_types::FileDescriptorSet::decode(descriptor_set().as_slice()).expect("protoc's set");
+    let file = set.file.iter().find(|f| f.package() == "anemnez.forge.v1" && f.name().ends_with("pull_requests.proto"));
+    let update = file.expect("pull_requests.proto").message_type.iter().find(|m| m.name() == "UpdateRequest");
+    let call = update.expect("UpdateRequest").field.iter().find(|f| f.name() == "call").expect("a call field");
+    assert_eq!((call.number(), call.proto3_optional()), (9, true), "call = 9, optional");
+    let methods = check_descriptor(&descriptor_set_with(&[("tested/v1/tested.proto", OWN)])).expect("served");
+    let update = methods.iter().find(|m| m.path == "/anemnez.forge.v1.PullRequests/Update").expect("Update");
+    assert_eq!(update.options.repeat, Repeat::None, "no same_by while a call id may be absent");
+}
