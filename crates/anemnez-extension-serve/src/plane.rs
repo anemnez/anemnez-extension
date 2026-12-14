@@ -94,31 +94,37 @@ pub enum PlaneRefusal {
 }
 
 impl PlaneRefusal {
-    /// Every refusal, in the one order [`PLANE_REFUSALS`] lists their names.
-    pub const ALL: [PlaneRefusal; 21] = [
-        PlaneRefusal::NotJudged,
-        PlaneRefusal::FabricdReadsDescribeOnly,
-        PlaneRefusal::StampNotFromAgora,
-        PlaneRefusal::CarriedWriteUnbound,
-        PlaneRefusal::CarriedNoPreface,
-        PlaneRefusal::CarriedClaimNotALane,
-        PlaneRefusal::ClaimedWriteNotAWrite,
-        PlaneRefusal::ClaimedMethodNotAReadOrWrite,
-        PlaneRefusal::ProductCallerUnproven,
-        PlaneRefusal::ProductCallerUntrusted,
-        PlaneRefusal::ProductCallersUnnamed,
-        PlaneRefusal::ProductCallerNotAllowed,
-        PlaneRefusal::ProductCallerStamped,
-        PlaneRefusal::ProductCallersNotAProductMethod,
-        PlaneRefusal::ProductCallersTwice,
-        PlaneRefusal::DescriptorUnchecked,
-        PlaneRefusal::BoundDecidedNotAMethod,
-        PlaneRefusal::HouseReadsFacesOnly,
-        PlaneRefusal::FarCallerNotHouse,
-        PlaneRefusal::ProductCallerConfined,
-        PlaneRefusal::RemotePlaneNoFarRule,
-    ];
+    /// Every refusal, in the one order [`PLANE_REFUSALS`] lists their names. A slice, so a refusal added later moves
+    /// no type (D m/57800).
+    pub const ALL: &'static [PlaneRefusal] = &REFUSALS;
+}
 
+/// Every refusal, held here sized so [`PLANE_REFUSALS`] can be built at compile time; only its length is private.
+const REFUSALS: [PlaneRefusal; 21] = [
+    PlaneRefusal::NotJudged,
+    PlaneRefusal::FabricdReadsDescribeOnly,
+    PlaneRefusal::StampNotFromAgora,
+    PlaneRefusal::CarriedWriteUnbound,
+    PlaneRefusal::CarriedNoPreface,
+    PlaneRefusal::CarriedClaimNotALane,
+    PlaneRefusal::ClaimedWriteNotAWrite,
+    PlaneRefusal::ClaimedMethodNotAReadOrWrite,
+    PlaneRefusal::ProductCallerUnproven,
+    PlaneRefusal::ProductCallerUntrusted,
+    PlaneRefusal::ProductCallersUnnamed,
+    PlaneRefusal::ProductCallerNotAllowed,
+    PlaneRefusal::ProductCallerStamped,
+    PlaneRefusal::ProductCallersNotAProductMethod,
+    PlaneRefusal::ProductCallersTwice,
+    PlaneRefusal::DescriptorUnchecked,
+    PlaneRefusal::BoundDecidedNotAMethod,
+    PlaneRefusal::HouseReadsFacesOnly,
+    PlaneRefusal::FarCallerNotHouse,
+    PlaneRefusal::ProductCallerConfined,
+    PlaneRefusal::RemotePlaneNoFarRule,
+];
+
+impl PlaneRefusal {
     /// Its name on the wire, as every reader matches it.
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -280,7 +286,7 @@ impl PlaneRefusal {
     /// The refusal a wire name says, if the plane refuses with it.
     #[must_use]
     pub fn from_name(name: &str) -> Option<PlaneRefusal> {
-        PlaneRefusal::ALL.into_iter().find(|r| r.name() == name)
+        PlaneRefusal::ALL.iter().copied().find(|r| r.name() == name)
     }
 }
 
@@ -985,11 +991,14 @@ pub fn said_on(name: &'static str, path: &str) -> String {
 
 /// Every name the API plane refuses with, at a call or when the plane is built: the one list [`said`] and [`taught`]
 /// answer for, held by a row that reads this file's own refusals, so a new name can't go untaught (D m/30986).
-pub const PLANE_REFUSALS: [&str; 21] = {
-    let mut names = [""; 21];
+pub const PLANE_REFUSALS: &[&str] = &NAMES;
+
+/// [`PLANE_REFUSALS`], sized as [`PlaneRefusal::ALL`] is, built from it.
+const NAMES: [&str; REFUSALS.len()] = {
+    let mut names = [""; REFUSALS.len()];
     let mut i = 0;
-    while i < PlaneRefusal::ALL.len() {
-        names[i] = PlaneRefusal::ALL[i].name();
+    while i < REFUSALS.len() {
+        names[i] = REFUSALS[i].name();
         i += 1;
     }
     names
