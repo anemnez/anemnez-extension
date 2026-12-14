@@ -257,8 +257,9 @@ async fn a_lost_send_is_read_back_from_the_intents_time() {
 /// crash is found, and never sent twice.
 #[tokio::test]
 async fn a_recovered_call_reads_back_from_the_first_intent() {
-    let (_dir, clock, log, _crashed, at) = written_then(SEC * 600).await;
-    let recovering = logged(Scripted::new(&clock), &log, &clock);
+    let (_dir, clock, log, crashed, at) = written_then(SEC * 600).await;
+    drop(crashed);
+    let recovering = logged(Scripted::new(&clock), &log, &clock).recovering();
     let request = Request { total_until: clock.clock().now_host() + SEC * 30, ..write_request(&clock) };
     let call = Call::recover(request, SEC * 120, clock.clock().now_host(), anemnez_connector::call::Stamped::Elsewhere)
         .expect("a write");
@@ -266,6 +267,12 @@ async fn a_recovered_call_reads_back_from_the_first_intent() {
     assert_eq!(settled, Settled::Done(Landed::ReadBack), "the send that landed is found");
     let looked = recovering.wire().looked_from.lock().expect("looked").clone();
     assert_eq!(looked.first(), Some(&at), "looked from the first intent, not from now");
+    // It recovers the intent, so it settles it, though it wrote none of its own.
+    assert_eq!(recovering.written_ms(), None, "found by read-back, nothing resent");
+    assert!(
+        matches!(log.stands(recovering.key()).await.expect("read"), Stands::Settled(..)),
+        "settled by its recovery"
+    );
 }
 
 /// With no intent on the log, a read-back can't say where to look from: unclear, never a guess.
@@ -294,11 +301,7 @@ async fn written_then(after: Duration) -> (tempfile::TempDir, ManualClock, Log, 
 /// still its own; once it settles and goes, the key is free. Red with `same_call` alone.
 #[tokio::test]
 async fn a_second_call_of_a_key_in_flight_here_is_refused_never_sent_again() {
-    let dir = tempfile::tempdir().expect("a temp dir");
-    let clock = ManualClock::new();
-    let log = log(dir.path(), &clock);
-    let first = logged(Scripted::new(&clock), &log, &clock);
-    first.append_intent(false).await.expect("the first is written");
+    let (_dir, clock, log, first, _at) = written_then(Duration::ZERO).await;
     let second = logged(Scripted::new(&clock), &log, &clock);
     let refused = second.append_intent(false).await.expect_err("the same key, in flight here");
     assert!(refused.contains("in flight here"), "{refused}");
@@ -330,4 +333,21 @@ fn an_unanswered_intent_is_ours_only_by_its_time() {
     assert!(!own_append(Some(2_000), &earlier, &ours), "an earlier call's intent of the same body and term");
     let recovered = Intent { supersedes: true, ..ours.clone() };
     assert!(!own_append(Some(2_000), &recovered, &ours), "a recovery's, never a first append");
+}
+
+/// A call refused its key never settles that key: the call host settles a refused intent with an outcome, and written
+/// under another call's unanswered intent it would close a send that may have landed, as refused. Here the second call
+/// runs through the call host while the first is in flight here: the first's intent stays unanswered, and the first then
+/// settles it with what it came to. Red with `append_outcome` settling what its call never wrote.
+#[tokio::test]
+async fn a_call_refused_its_key_never_settles_anothers_intent() {
+    let (_dir, clock, log, first, _at) = written_then(Duration::ZERO).await;
+    let second = logged(Scripted::new(&clock), &log, &clock);
+    let settled = crate::call_host::run(write_call(&clock), &second, &clock.clock()).await;
+    assert!(matches!(settled, Settled::Refused(_)), "{settled:?}");
+    assert!(
+        matches!(log.stands(first.key()).await.expect("read"), Stands::Unanswered(_)),
+        "the first's intent stays unanswered: nothing of the second's settled it"
+    );
+    first.append_outcome(&Settled::Done(Landed::Answered)).await.expect("the first settles its own");
 }

@@ -73,6 +73,9 @@ pub struct Logged<W, B, S> {
     /// refusal), and [`UNWRITTEN`] before: every ask again carries this time, so its own intent is known by value (E's
     /// should [ours-is-the-intent-we-asked-for], m/94455).
     asked: AtomicI64,
+    /// Whether this call recovers the key's unanswered intent (`Call::recover`), so it settles that intent though it
+    /// wrote none of its own.
+    recovering: bool,
 }
 
 impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
@@ -91,6 +94,7 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
             written: AtomicI64::new(UNWRITTEN),
             id,
             asked: AtomicI64::new(UNWRITTEN),
+            recovering: false,
         }
     }
 
@@ -98,6 +102,14 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
     #[must_use]
     pub fn granted(mut self, grant: String) -> Self {
         self.grant = Some(grant);
+        self
+    }
+
+    /// A recovery of the key's unanswered intent (run by `Call::recover`): it settles that intent, its read-back's or
+    /// its resend's, though it may write none of its own.
+    #[must_use]
+    pub fn recovering(mut self) -> Self {
+        self.recovering = true;
         self
     }
 
@@ -201,11 +213,21 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
         Ok(())
     }
 
-    /// Write what `settled` came to, once.
+    /// Write what `settled` came to, once: only by the call whose intent it is, one this call wrote or superseded, or
+    /// recovers. A call refused its key settles nothing, so another call's intent, whose send may have landed, is never
+    /// closed by it (T, direct m/5, 12-14).
     ///
     /// # Errors
-    /// The call isn't unanswered (unknown, or settled already), or the log refused.
+    /// This call wrote no intent and recovers none, the call isn't unanswered (unknown, or settled already), or the log
+    /// refused.
     pub async fn append_outcome(&self, settled: &Settled) -> Result<(), String> {
+        if self.written_ms().is_none() && !self.recovering {
+            self.log.release(&self.key, self.id);
+            return Err(format!(
+                "{}: this call wrote no intent, so it settles none: the call whose intent it is settles it",
+                self.key
+            ));
+        }
         let said = self.log.settle(&self.key, self.wire.outcome_of(settled)).await;
         self.log.release(&self.key, self.id);
         said
