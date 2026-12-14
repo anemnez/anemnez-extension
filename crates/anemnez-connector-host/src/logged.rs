@@ -9,7 +9,7 @@
 //! the adapter's [`Wire`]: the lead, the send, the read-back by marker, what a settled call came to, and whether a
 //! resend may still go.
 
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::time::Duration;
 
 use anemnez_clock::{Clock, Host};
@@ -75,7 +75,7 @@ pub struct Logged<W, B, S> {
     asked: AtomicI64,
     /// Whether this call recovers the key's unanswered intent (`Call::recover`), so it settles that intent though it
     /// wrote none of its own.
-    recovering: bool,
+    recovering: AtomicBool,
 }
 
 impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
@@ -94,7 +94,7 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
             written: AtomicI64::new(UNWRITTEN),
             id,
             asked: AtomicI64::new(UNWRITTEN),
-            recovering: false,
+            recovering: AtomicBool::new(false),
         }
     }
 
@@ -108,8 +108,8 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
     /// A recovery of the key's unanswered intent (run by `Call::recover`): it settles that intent, its read-back's or
     /// its resend's, though it may write none of its own.
     #[must_use]
-    pub fn recovering(mut self) -> Self {
-        self.recovering = true;
+    pub fn recovering(self) -> Self {
+        self.recovering.store(true, Ordering::Release);
         self
     }
 
@@ -221,7 +221,7 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
     /// This call wrote no intent and recovers none, the call isn't unanswered (unknown, or settled already), or the log
     /// refused.
     pub async fn append_outcome(&self, settled: &Settled) -> Result<(), String> {
-        if self.written_ms().is_none() && !self.recovering {
+        if self.written_ms().is_none() && !self.recovering.load(Ordering::Acquire) {
             self.log.release(&self.key, self.id);
             return Err(format!(
                 "{}: this call wrote no intent, so it settles none: the call whose intent it is settles it",
@@ -293,7 +293,7 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Calls for Logged<W, B, S> {
             // [recovery-reads-back-from-the-first-intent]). Never from now: with no intent written, nothing can say.
             // A recovery claims its key at its start, as any call does: while another call of the key is in flight
             // here, it reads nothing and settles nothing (M's should [a-recovery-claims-its-key], m/94657).
-            if self.recovering && self.log.claim(&self.key, self.id).is_err() {
+            if self.recovering.load(Ordering::Acquire) && self.log.claim(&self.key, self.id).is_err() {
                 return Found::Unclear;
             }
             let since = match self.written_ms() {
@@ -309,5 +309,9 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Calls for Logged<W, B, S> {
 
     fn append_outcome<'a>(&'a self, outcome: &'a Settled) -> Boxed<'a, Result<(), String>> {
         Box::pin(Logged::append_outcome(self, outcome))
+    }
+
+    fn recovers(&self) {
+        self.recovering.store(true, Ordering::Release);
     }
 }

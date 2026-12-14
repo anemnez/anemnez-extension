@@ -374,3 +374,19 @@ async fn a_recovery_of_a_key_in_flight_here_is_refused_and_settles_nothing() {
     );
     first.append_outcome(&Settled::Done(Landed::Answered)).await.expect("the first settles its own");
 }
+
+/// The call host tells the call it runs that it recovers (E's should [recover-says-it-once], m/94673): an adapter that
+/// builds its recovery as a plain Logged, never naming `recovering()`, still settles the intent its read-back finds.
+/// Red with the recovery said only by the adapter.
+#[tokio::test]
+async fn the_call_host_says_a_recovery_so_no_adapter_must_remember() {
+    let (_dir, clock, log, crashed, _at) = written_then(SEC * 600).await;
+    drop(crashed);
+    let plain = logged(Scripted::new(&clock), &log, &clock);
+    let request = Request { total_until: clock.clock().now_host() + SEC * 30, ..write_request(&clock) };
+    let call = Call::recover(request, SEC * 120, clock.clock().now_host(), anemnez_connector::call::Stamped::Elsewhere)
+        .expect("a write");
+    let settled = crate::call_host::run(call, &plain, &clock.clock()).await;
+    assert_eq!(settled, Settled::Done(Landed::ReadBack), "the send that landed is found");
+    assert!(matches!(log.stands(plain.key()).await.expect("read"), Stands::Settled(..)), "settled by its recovery");
+}

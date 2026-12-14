@@ -341,6 +341,13 @@ impl Call {
         Ok(call)
     }
 
+    /// Whether this call recovers an unanswered intent ([`Call::recover`]): its host tells the calls it runs, so an
+    /// adapter never has to remember (E's should [recover-says-it-once]).
+    #[must_use]
+    pub fn recovered(&self) -> bool {
+        self.recovered
+    }
+
     pub fn state(&self) -> &State {
         &self.state
     }

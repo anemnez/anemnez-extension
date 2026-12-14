@@ -57,12 +57,19 @@ pub trait Calls: Send + Sync {
     fn read_back(&self, bound: Duration) -> Boxed<'_, Found>;
     /// Append the call's settled outcome (a Write's second record; a Read's one). `Err` says why it didn't land.
     fn append_outcome<'a>(&'a self, outcome: &'a Settled) -> Boxed<'a, Result<(), String>>;
+    /// Told once, before the first event, when the call it runs recovers an unanswered intent (`Call::recover`): so it
+    /// settles the intent it reads back though it writes none, with nothing for an adapter to remember. A seam with no
+    /// chain of its own ignores it.
+    fn recovers(&self) {}
 }
 
 /// Run `call` through `calls` on `clock` until it settles, and answer how. A recovered call (`Call::recover`) starts
 /// by reading back, as the machine says.
 pub async fn run(mut call: Call, calls: &dyn Calls, clock: &Clock) -> Settled {
     let mut draws = Draws::default();
+    if call.recovered() {
+        calls.recovers();
+    }
     let mut actions = call.step(at(calls, clock, &mut draws), Event::Start);
     loop {
         let mut io = None;
