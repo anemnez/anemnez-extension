@@ -143,3 +143,18 @@ fn a_route_stamp_saying_a_newer_proof_reads_at_placed() {
     assert_eq!(at("claimed"), Ok(Proof::Claimed));
     assert!(at("token").is_err(), "a token's word stays malformed");
 }
+
+/// D m/91901: a route stamp's publisher, proven at Vouched where the route was published, is stamped at Placed, and a
+/// believed route stamp sets no principal and no name.
+#[test]
+fn a_route_stamp_never_carries_a_vouch() {
+    let cause = Cause::new("ergon:item/7#12", "item/7", 12);
+    let vouched = RouteStamp::new("themis-follows", 3, name("G"), Proof::Vouched, cause);
+    assert_eq!(vouched.proof, Proof::Placed);
+    assert_eq!(RouteStamp::from_metadata(&vouched.to_metadata()).map(|s| s.proof), Ok(Proof::Placed));
+    let themis = code("ai.anemnez.themisd");
+    let mut caller = local(&Ok(themis.clone()));
+    read_route(&mut caller, Some(&vouched.to_metadata()), Some(&themis));
+    assert_eq!(caller.route().map(|a| a.proof), Some(Proof::Placed));
+    assert_eq!((caller.on_behalf.name.clone(), caller.on_behalf.principal.clone()), (None, None));
+}

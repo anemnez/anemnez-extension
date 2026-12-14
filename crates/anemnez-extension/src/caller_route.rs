@@ -55,6 +55,9 @@ enum Strength {
     Placed,
     /// A token's strength, which no route stamp carries: refused as malformed, never read down.
     Token,
+    /// A word this reader doesn't know, read as `placed` (E m/92272 a-new-word-stands-at-placed-or-above). That holds
+    /// only while every word added to a route stamp's proof after this reader is at least Placed: a weaker word, added later,
+    /// would be read up here, so none is ever added; a weaker strength takes `claimed`.
     #[serde(other)]
     Unknown,
 }

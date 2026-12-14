@@ -499,6 +499,65 @@ pub struct Stamp {
     pub cwd: Option<String>,
     /// The lane's lease on this host, held by the caller's own tree.
     pub lease: Option<StampLease>,
+    /// The token Agora verified for the call, as its stamp says it (agora `Near::stamp`, AGORA.md; I m/91833), or why
+    /// the stamp's `token` doesn't read as one. Agora's word, believed only by `caller::judge_at` and only from the
+    /// near Agora's judged peer; `None` when the stamp carries none.
+    pub token: Option<Result<StampToken, String>>,
+}
+
+/// What Agora says it proved of a token it stamps: the one word read ([`StampToken::proof`]), agora `near::PROOF`.
+pub const NEAR_VERIFIED: &str = "token verified, cnf held";
+
+/// A token the near Agora verified, as its stamp carries it: `{iss, sub, proof, exp}` (agora near.rs `Near::stamp`,
+/// 4452ab3). The words as said, never judged here: `caller::judge_at` reads them with `Principal::new`'s checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StampToken {
+    pub iss: String,
+    pub sub: String,
+    /// What Agora proved of it: [`NEAR_VERIFIED`] is the one word that vouches.
+    pub proof: String,
+    /// The token's own end, unix seconds as the token says it; `None` when the stamp doesn't say (an Agora before
+    /// 4452ab3).
+    pub exp: Option<i64>,
+}
+
+impl StampToken {
+    #[must_use]
+    pub fn new(
+        iss: impl Into<String>,
+        sub: impl Into<String>,
+        proof: impl Into<String>,
+        exp: Option<i64>,
+    ) -> StampToken {
+        StampToken { iss: iss.into(), sub: sub.into(), proof: proof.into(), exp }
+    }
+
+    fn to_json(&self) -> Value {
+        let mut token = json!({ "iss": self.iss, "sub": self.sub, "proof": self.proof });
+        if let Some(exp) = self.exp {
+            token["exp"] = json!(exp);
+        }
+        token
+    }
+
+    /// A stamp's `token`, or why it isn't Agora's shape: an object whose `iss`, `sub` and `proof` are strings and whose
+    /// `exp`, when said, is whole seconds. Fields it doesn't know are left unread (readers first).
+    fn from_json(value: &Value) -> Result<StampToken, String> {
+        let Some(token) = value.as_object() else { return Err("not an object".to_owned()) };
+        let word = |key: &str| {
+            token
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{key}: missing or not a string"))
+        };
+        let exp = match token.get("exp") {
+            None => None,
+            Some(exp) => Some(exp.as_i64().ok_or_else(|| format!("exp: {exp} is not whole seconds"))?),
+        };
+        Ok(StampToken { iss: word("iss")?, sub: word("sub")?, proof: word("proof")?, exp })
+    }
 }
 
 /// The lane's lease as a stamp carries it: its fencing token, and whether it is lapsed.
@@ -537,20 +596,32 @@ impl Untrusted<Stamp> {
     pub fn claimed_lane(&self) -> Option<&str> {
         self.0.lane.as_deref()
     }
+
+    /// Whether it carries a token, said for a note only: a token is never read from a stamp nothing vouched for.
+    #[must_use]
+    pub fn carries_token(&self) -> bool {
+        self.0.token.is_some()
+    }
 }
 
 impl Stamp {
     /// External, with no lane, place or lease: what a call from any peer but Agora's daemon reads as.
     #[must_use]
     pub fn unvouched() -> Stamp {
-        Stamp { lane: None, cwd: None, lease: None }
+        Stamp { lane: None, cwd: None, lease: None, token: None }
     }
 
     /// The stamp Agora writes. A lease with no lane is dropped.
     #[must_use]
     pub fn new(lane: Option<String>, cwd: Option<String>, lease: Option<StampLease>) -> Stamp {
         let lease = lease.filter(|_| lane.is_some());
-        Stamp { lane, cwd, lease }
+        Stamp { lane, cwd, lease, token: None }
+    }
+
+    /// The same, carrying the token Agora verified for the call.
+    #[must_use]
+    pub fn with_token(self, token: StampToken) -> Stamp {
+        Stamp { token: Some(Ok(token)), ..self }
     }
 
     /// The stamp as `_meta.anemnez.caller` carries it.
@@ -568,6 +639,9 @@ impl Stamp {
                 stamp["lease"] = json!(lease.token);
             }
         }
+        if let Some(Ok(token)) = &self.token {
+            stamp["token"] = token.to_json();
+        }
         stamp
     }
 
@@ -579,7 +653,8 @@ impl Stamp {
 
     /// A peer's `_meta.anemnez.caller`, parsed and not trusted. Whatever does not read as Agora writes
     /// it reads as no lane, failing closed: not `external`, a lane that is not a `plain_label`, a
-    /// lease with no lane or a token of 0.
+    /// lease with no lane or a token of 0. A `token` that isn't Agora's shape is kept as why, so the one judge that
+    /// reads it refuses it by name rather than reading it as none.
     #[must_use]
     pub fn from_json(value: &Value) -> Untrusted<Stamp> {
         if value.get("class").and_then(Value::as_str) != Some("external") {
@@ -601,7 +676,8 @@ impl Stamp {
             (false, true, Some(token)) if token > 0 => Some(StampLease::new(token, true)),
             _ => None,
         };
-        Untrusted(Stamp::new(lane, cwd, lease))
+        let token = value.get("token").map(StampToken::from_json);
+        Untrusted(Stamp { token, ..Stamp::new(lane, cwd, lease) })
     }
 
     /// A call's [`STAMP_METADATA_KEY`] bytes, parsed and not trusted; bytes that are not a stamp read

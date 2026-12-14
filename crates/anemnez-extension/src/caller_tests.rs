@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::carried::{CodeIdentity, Holder};
-use crate::mcp::StampLease;
+use crate::mcp::{NEAR_VERIFIED, StampLease, StampToken};
 
 fn code(identifier: &str) -> Result<Code, String> {
     Ok(Code { identifier: identifier.into(), team: "HOUSE".into() })
@@ -259,7 +259,8 @@ fn a_principal_is_its_issuer_and_sub_and_a_name_is_asked_by_its_least_proof() {
 }
 
 /// Every combination, against the rules: nothing is Placed but by Agora's live stamp or placement, nothing is Token but
-/// by a seat, a principal is there exactly when a token verified, and a carried name is never Placed.
+/// by a seat, a principal is there exactly when a token verified, and a carried name is never Placed; with no stamp
+/// token, `judge_at` answers as `judge`.
 #[test]
 fn no_combination_raises_what_it_wasnt_proven() {
     let peer = code("ai.anemnez.x");
@@ -297,7 +298,10 @@ fn no_combination_raises_what_it_wasnt_proven() {
                             };
                             let case = format!("{role:?} {presented:?}");
                             let verified = matches!(token, Token::Verified(_));
-                            match judge(Some(accept), presented) {
+                            let judged = judge(Some(accept), presented.clone());
+                            // No stamp here carries a token, so the clock changes nothing.
+                            assert_eq!(judge_at(Some(accept), presented, NOW), judged, "{case}");
+                            match judged {
                                 Err(refused) => {
                                     assert!(verified && *seat == Seat::Is(name("K")), "{case}: {refused}");
                                 }
@@ -311,10 +315,8 @@ fn no_combination_raises_what_it_wasnt_proven() {
                                             assert!(verified && matches!(seat, Seat::Is(_)), "{case}")
                                         }
                                         Some(Proof::Placed) => assert!(by_stamp || by_place, "{case}"),
-                                        // Nothing vouches until the judge reads a stamp's token (the next head).
-                                        Some(Proof::Vouched) => {
-                                            panic!("{case}: vouched before any stamp's token is read")
-                                        }
+                                        // Only a stamp's token vouches, and none of these carries one.
+                                        Some(Proof::Vouched) => panic!("{case}: vouched with no stamp token"),
                                         Some(Proof::Claimed) | None => {}
                                     }
                                 }
@@ -406,4 +408,166 @@ fn vouched_sits_between_placed_and_token() {
     let words: Vec<&str> =
         [Proof::Claimed, Proof::Placed, Proof::Vouched, Proof::Token].iter().map(|p| p.as_str()).collect();
     assert_eq!(words, ["claimed", "placed", "vouched", "token"]);
+}
+
+/// The clock a vouch is judged on, unix seconds.
+const NOW: i64 = 1_797_000_000;
+
+/// The token Agora verified for lane I, as its stamp says it, ending `exp`.
+fn near(exp: Option<i64>) -> StampToken {
+    StampToken::new("swarm", "lane:I", NEAR_VERIFIED, exp)
+}
+
+/// Agora's placed stamp for lane `lane`, carrying `token`.
+fn vouching(lane: &str, token: StampToken) -> Stamp {
+    said(Some(lane), Some("/repo"), live()).with_token(token)
+}
+
+/// The near Agora's call carrying `vouched`, with its own `token` and the standing principal's `seat`.
+fn through_agora(vouched: Stamp, token: Token, seat: Seat) -> Result<Caller, Refusal> {
+    let agora = code("ai.anemnez.agora");
+    let bytes = vouched.to_metadata();
+    let presented = Presented { stamp: Some(&bytes), vouched: Some(vouched), token, seat, ..Presented::default() };
+    judge_at(local(Role::Agora, &agora), presented, NOW)
+}
+
+fn proof_of(caller: &Caller) -> Option<Proof> {
+    caller.on_behalf.principal.as_ref().map(Principal::proof)
+}
+
+/// D m/91867 vouched-is-a-principal: the near Agora's stamp, in the shape Agora writes it (agora near.rs `Near::stamp`,
+/// 4452ab3), gives the caller its principal (iss, sub) at Vouched, and its seat's name at Vouched: a floor of Placed or
+/// Vouched admits it, a floor of Token refuses it. With no seat read the name stays as stamped; with no `exp` the vouch
+/// is Placed (M m/91890); with no clock it isn't read at all.
+#[test]
+fn vouch_a_near_agoras_stamped_token_is_the_principal_at_vouched() {
+    // Agora's wire, read as itself: mcp::tests::a_stamps_token_is_read_in_agoras_shape_and_kept_as_why_when_not.
+    let stamp = vouching("I", near(Some(NOW + 600)));
+
+    let caller = through_agora(stamp.clone(), Token::Absent, Seat::Is(name("I"))).expect("a caller");
+    let principal = caller.on_behalf.principal.clone().expect("the vouched principal");
+    assert_eq!((principal.iss(), principal.sub(), principal.owner()), ("swarm", "lane:I", None));
+    assert_eq!(principal.proof(), Proof::Vouched);
+    assert_eq!(named(&caller), Some(("I", Proof::Vouched)), "its seat, at the vouch's strength");
+    assert_eq!(caller.name_at_least(Proof::Placed), Some(&name("I")));
+    assert_eq!(caller.name_at_least(Proof::Vouched), Some(&name("I")));
+    assert_eq!(caller.name_at_least(Proof::Token), None, "a floor of Token refuses a vouch");
+    assert_eq!(caller.principal_at_least(Proof::Vouched), Some(&principal));
+    assert_eq!(caller.principal_at_least(Proof::Token), None, "a floor of Token refuses a vouched principal");
+    assert!(caller.noted.is_empty(), "{:?}", caller.noted);
+
+    let unseated = through_agora(stamp.clone(), Token::Absent, Seat::Unread).expect("a caller");
+    assert_eq!(proof_of(&unseated), Some(Proof::Vouched));
+    assert_eq!(named(&unseated), Some(("I", Proof::Placed)), "no seat read: the name stays as stamped");
+
+    let endless = through_agora(vouching("I", near(None)), Token::Absent, Seat::Is(name("I"))).expect("a caller");
+    assert_eq!(proof_of(&endless), Some(Proof::Placed), "no exp: placed, never vouched");
+    assert_eq!(named(&endless), Some(("I", Proof::Placed)));
+    assert_eq!(endless.noted.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [STAMP_TOKEN_WITHOUT_END]);
+
+    let agora = code("ai.anemnez.agora");
+    let presented = Presented { vouched: Some(stamp), seat: Seat::Is(name("I")), ..Presented::default() };
+    let unclocked = judge(local(Role::Agora, &agora), presented).expect("a caller");
+    assert_eq!(unclocked.on_behalf.principal, None, "no clock, no vouch");
+    assert_eq!(named(&unclocked), Some(("I", Proof::Placed)));
+    assert_eq!(unclocked.noted.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [STAMP_TOKEN_UNREAD]);
+}
+
+/// D m/91867 a-vouch-is-never-raised-or-passed-up: the same stamp from any peer not judged the near Agora is read for no
+/// token: a product's, a CLI's or fabricd's is set aside whole, a carried one is a claim with its token noted, and the
+/// raw bytes beside Agora's believed stamp are believed for nothing.
+#[test]
+fn vouch_only_the_near_agoras_stamp_is_read_for_a_token() {
+    let stamp = vouching("I", near(Some(NOW + 600)));
+    let bytes = stamp.to_metadata();
+    let peer = code("ai.anemnez.agora");
+    let far = preface(Some("ai.anemnez.agora"));
+    for role in [Role::Other, Role::HouseReader, Role::Fabricd, Role::Carried] {
+        let accept = Accept { role, code: &peer, carried: (role == Role::Carried).then_some(&far) };
+        let presented = Presented {
+            stamp: Some(&bytes),
+            vouched: Some(stamp.clone()),
+            seat: Seat::Is(name("I")),
+            ..Presented::default()
+        };
+        let caller = judge_at(Some(accept), presented, NOW).expect("a caller");
+        assert_eq!(caller.on_behalf.principal, None, "{role:?}");
+        assert!(caller.name_at_least(Proof::Placed).is_none(), "{role:?}: never raised");
+        let said = if role == Role::Carried { STAMP_TOKEN_NOT_BELIEVED } else { STAMP_NOT_FROM_A_PRESENTER };
+        assert!(caller.noted.iter().any(|(n, _)| *n == said), "{role:?}: {:?}", caller.noted);
+    }
+    let unbelieved = Presented { stamp: Some(&bytes), seat: Seat::Is(name("I")), ..Presented::default() };
+    let caller = judge_at(local(Role::Agora, &peer), unbelieved, NOW).expect("a caller");
+    assert!(caller.on_behalf.is_nobody(), "only the stamp peer::caller believed is read");
+}
+
+/// Agora's proof word says what it verified: any word but NEAR_VERIFIED vouches for nothing, noted, and raises nothing.
+#[test]
+fn vouch_a_stamp_token_agora_didnt_say_it_verified_is_set_aside() {
+    for word in ["token unchecked", "", "token verified"] {
+        let token = StampToken::new("swarm", "lane:I", word, Some(NOW + 600));
+        let caller = through_agora(vouching("I", token), Token::Absent, Seat::Is(name("I"))).expect("a caller");
+        assert_eq!(caller.on_behalf.principal, None, "{word:?}");
+        assert_eq!(named(&caller), Some(("I", Proof::Placed)), "{word:?}: the stamp's name, never raised");
+        assert_eq!(caller.noted.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [STAMP_TOKEN_NOT_VERIFIED], "{word:?}");
+    }
+}
+
+/// A stamp token read and found bad refuses by name (D m/91867 a-vouch-ends-with-its-token): its words by
+/// `Principal::new`'s own checks, its end against the clock, its shape as Agora writes it.
+#[test]
+fn vouch_a_malformed_or_ended_stamp_token_is_refused_by_name() {
+    let refused = |stamp: Stamp| through_agora(stamp, Token::Absent, Seat::Unread).expect_err("refused");
+    let at = |iss: &str, sub: &str, exp| vouching("I", StampToken::new(iss, sub, NEAR_VERIFIED, Some(exp)));
+    for (stamp, why) in [
+        (at("a\nb", "lane:I", NOW + 1), "iss"),
+        (at("swarm", &"s".repeat(SUB_MAX + 1), NOW + 1), "sub"),
+        (at("swarm", "", NOW + 1), "sub"),
+        (at("swarm", "lane:I", NOW), "ended at"),
+        (at("swarm", "lane:I", NOW - 1), "ended at"),
+    ] {
+        let refusal = refused(stamp);
+        assert_eq!(refusal.name(), STAMP_TOKEN_REFUSED, "{why}");
+        assert!(refusal.to_string().contains(why), "{refusal}");
+    }
+    // Not Agora's shape, as mcp's reader keeps it (its row reads each shape).
+    let misshapen =
+        Stamp { token: Some(Err("exp: \"soon\" is not whole seconds".into())), ..said(Some("I"), None, None) };
+    let refusal = refused(misshapen);
+    assert_eq!(refusal.name(), STAMP_TOKEN_REFUSED);
+    assert!(refusal.to_string().contains("malformed: the token exp"), "{refusal}");
+}
+
+/// The call's own token, verified by the serving host, stands over Agora's word: Token, its seat's name at Token; a
+/// different vouched principal is noted, never dropped and never refused; the same one says nothing.
+#[test]
+fn vouch_the_calls_own_token_stands_over_a_stamp_token() {
+    let stamp = vouching("M", near(Some(NOW + 600)));
+    let caller = through_agora(stamp, Token::Verified(someone()), Seat::Is(name("M"))).expect("a caller");
+    assert_eq!(caller.on_behalf.principal, Some(someone()));
+    assert_eq!(proof_of(&caller), Some(Proof::Token));
+    assert_eq!(named(&caller), Some(("M", Proof::Token)));
+    assert_eq!(caller.noted, [(VOUCH_BESIDE_A_TOKEN, "swarm lane:I".to_owned())]);
+
+    let same = Principal::new("swarm", "lane:I").expect("well formed");
+    let stamp = vouching("M", near(Some(NOW + 600)));
+    let caller = through_agora(stamp, Token::Verified(same.clone()), Seat::Unread).expect("a caller");
+    assert_eq!(proof_of(&caller), Some(Proof::Token));
+    assert_eq!(caller.on_behalf.principal, Some(same));
+    assert!(caller.noted.is_empty(), "{:?}", caller.noted);
+}
+
+/// With no stamp token, judge_at is today's judge, by value: a seat is never read without a principal, and nothing
+/// is noted that wasn't before.
+#[test]
+fn vouch_no_stamp_token_is_todays_caller() {
+    let agora = code("ai.anemnez.agora");
+    let stamp = said(Some("M"), Some("/repo"), live());
+    for (token, seat) in [(Token::Absent, Seat::Is(name("K"))), (Token::Unread("u".into()), Seat::Is(name("K")))] {
+        let presented = Presented { vouched: Some(stamp.clone()), token: token.clone(), seat, ..Presented::default() };
+        let caller = judge_at(local(Role::Agora, &agora), presented.clone(), NOW).expect("a caller");
+        assert_eq!(named(&caller), Some(("M", Proof::Placed)), "{token:?}: no principal, so no seat read");
+        assert_eq!(caller.on_behalf.principal, None);
+        assert_eq!(Ok(caller), judge(local(Role::Agora, &agora), presented), "{token:?}");
+    }
 }
