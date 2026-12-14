@@ -102,7 +102,9 @@ message StoreGc {
   GcKept kept_why = 6;
   // The same in words, for a person: the policy's limit, the entries kept unpushed, what the record didn't say.
   string kept_said = 7;
-  // How it was collected, or that it wasn't. A dry run says how a real run would collect it.
+  // How it was collected, or that it wasn't. A dry run says how a real run would collect it. A run that took more than
+  // one step says the furthest it reached: FLOOR over BUDGET over RETENTION, since each begins only where the one
+  // before it was not enough (E m/94614).
   GcHow how = 8;
 }
 
