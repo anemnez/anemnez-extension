@@ -1267,6 +1267,18 @@ proto, and answers the events with their positions and the `next` to pass as `fr
 its floor, and a product whose events aren't on its log refuses `events-call-unserved`, said by name. A method that
 flattens to `log_read` is a reserved name, as one flattening to `events` is.
 
+<!-- claim: a-shared-method-says-its-contract -->
+**A shared contract's method may carry its own options** (D's ruling m/94616, on `Resources.Gc`). Long, write and its
+bound are said once, where the method is defined, never by each product that serves it. Such a contract is `shared`
+(`Resources` is `resources`), so its method is named `<contract>_<op>` on every face by the one `mcp::tool_name`:
+`resources_gc`, as `config_set` reads `config set`, never `gc`, and a product's own method may still be called `Gc`
+(D's must a-shared-method-says-its-contract).
+<!-- claim: a-shared-method-is-listed-only-where-it-runs -->
+It is offered, so listed and described, only where the product's own service states what serves it:
+`check_descriptor` leaves it out otherwise, so no face lists a write that answers Unimplemented. `Gc` needs both
+`resources_served` and `jobs_served`, since a face starts it through `Jobs.Start`; a product stating only
+`resources_served` describes no `Gc` (D's must listed-only-where-it-runs).
+
 <!-- claim: the-config-set-tool-is-listed-where-config-is-served -->
 **The `config_set` tool is listed where a product serves its configuration** (M, 2026-12-11; anemnez-service
 CONFIG_STANDARD §2c; ergon:M/config-knob-set-verbs, D m/84823). A product whose own service states `config_served`
