@@ -123,6 +123,7 @@ change every bridge's read for no gain.
 | `orient` | `bool` (field 15) | this method is the product's orient, what matters to the calling agent now (ORIENTATION.md `#orient-is-one-bounded-read`): at most one per descriptor, a unary `agent` read with no request fields and a `bound: 1` result (one reply; its text capped at `ORIENT_TEXT_MAX`, 1,500 characters, by the product), else `check_descriptor` refuses it by name (`orient-twice`, `orient-not-a-read`, `orient-takes-input`, `orient-unbounded`, `orient-not-for-agents`, `orient-streams`). Its flattened tool says `orient: true` under `_meta.anemnez` |
 | `causes` | `repeated string` (field 17), kinds | the event kinds a call to this method may publish, each a `kind` in the product's own registry (§1a). Routes' cycle check reads it (nomos ROUTING.md §5.4). A cause naming no declared kind refuses the descriptor, `cause-undeclared` with the kind; with the registry undeclared every cause is undeclared |
 | `repeat` | `Repeat { oneof { None none = 1; SameBy same_by = 2 } }` (field 18) | whether a second call is the same call. `same_by { field }`: a second call carrying the same value in `field` is the same call, answered with the first one's outcome (an idempotency key), so an unanswered call resolves by calling again (rule 5). `field` names a top-level, non-repeated scalar field of the request, checked as a keyed route's `key` is, else `repeat-field`. Absent reads as `none`, never as `same_by`, and a route may target only a `same_by` method (ROUTING §3.3); a oneof variant a reader doesn't know is `repeat-unknown`, refused, never defaulted |
+| `resource_from` | `ResourceFrom { string template = 1; }` (field 19) | where a call's resource is read from: what consent judges and a card names (IRIS.md §4.2). Beside `permission`, never inside it: a read with no consent still names its resource. Literal text with `{field}` (a top-level, non-repeated string field of the request, by its proto name, as `same_by` names one) and `{=name}` (a value the product hands at its start, never the request's). Refused `resource-from` at the descriptor check, naming the placeholder, for a field that isn't such a string, a template with no `{field}` (a constant is said in the description), or an unclosed brace. Absent: the method names no resource from its call |
 
 <!-- claim: a-keyed-route-names-a-string-field -->
 **A keyed route names one string field of the call** (B, D, H, 2026-11-07). `leader(group, key)`
@@ -576,6 +577,32 @@ window a retry of an unanswered call arrives in, must answer alike with one effe
 Otherwise it is `same-by-not-kept`, naming the method and what differed. A `same_by` method the product gives no request
 for is `same-by-unproven`, and each step is bounded on the handed clock (rule 4). Routes target only `same_by` methods,
 so a product that declares it and doesn't dedupe would turn every unanswered retry into a double write.
+
+<!-- claim: a-resource-is-built-from-the-call -->
+**A call's resource is built from the call, once, by the face** (M m/93708; ergon:I/ghx-fromargs-scope). A method that
+says `resource_from` has its resource filled by -serve's `ResourceLayer`, under the digest and above every handler,
+from the call's own bytes (the digest's, when it took them) and the givens the product handed. The handler, its consent
+path and Iris read the filled value with `resource_of(&request)` and never re-derive it from the arguments (rule 2). A
+field sent twice is read as a decoder keeps it, the last, so the resource names what the handler reads.
+`resource_from::Template` is the one parser, pure, for the descriptor check, the faces' start and each call.
+
+<!-- claim: a-resource-template-is-refused-by-name -->
+**A template that doesn't read whole is refused at Describe.** `resource-from`, naming the placeholder: a `{field}`
+that isn't a top-level, non-repeated string of the request, a `{=name}` that isn't lowercase letters, digits and `_`,
+a template with no `{field}`, an empty `{}`, or a brace that doesn't close.
+
+<!-- claim: a-resource-given-is-handed-at-start -->
+**A given is the product's, handed at its start.** `{=host}` is the product's own value (its config), never the
+request's, so `github:{=host}/{owner}/{repo}` reads whole and a caller steers nothing but its own fields' values.
+`ApiFaces::resources_given(given)` refuses faces whose templates read a name it doesn't hold, or holds empty,
+`resource-given-unhanded`, naming each `<path>: {=name}`. Faces built without handing one say so at ERROR and refuse
+each call to that method `resource-unread` by the given's name: never a resource with a hole in it.
+
+<!-- claim: a-resource-value-never-reaches-past-its-place -->
+**A value never reaches past its place.** A call whose field is absent or empty, or holds `/`, `:`, `{`, `}` or a
+control character, or whose request doesn't read as one uncompressed message of text fields, is refused
+`resource-unread`, INVALID_ARGUMENT, naming the field and never its value, before any handler runs: a value can't
+add a path segment, a scheme or a template of its own.
 
 **`causes` is declared once, on the methods** (G, rule 2). Option 17 is the one declaration: a product never writes an
 entry's `causes`, which `check_described` refuses (`causes-written`, naming the kind). The serving face fills each

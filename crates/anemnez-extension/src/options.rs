@@ -357,6 +357,10 @@ pub struct MethodOptions {
     /// Whether a second call is the same call (option 18): `None` unless the descriptor says `same_by`.
     #[serde(default, skip_serializing_if = "Repeat::is_none")]
     pub repeat: Repeat,
+    /// Where a call's resource is read from, as the descriptor wrote it (`resource_from`, CONTRACT.md §1): checked at
+    /// the descriptor check into [`crate::descriptor::Method::resource_from`], which -serve fills. Absent: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_from: Option<String>,
 }
 
 /// Whether a repeated call is the same call (CONTRACT.md §1's `repeat`; nomos ROUTING.md §3.3). A route targets only
@@ -448,6 +452,7 @@ impl MethodOptions {
             bound_secs: None,
             causes: Vec::new(),
             repeat: Repeat::None,
+            resource_from: None,
         }
     }
 

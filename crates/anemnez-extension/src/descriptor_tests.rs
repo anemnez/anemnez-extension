@@ -257,6 +257,7 @@ pub(crate) fn good() -> wire::MethodOptions {
         bound_secs: None,
         causes: Vec::new(),
         repeat: None,
+        resource_from: None,
     }
 }
 
@@ -977,5 +978,37 @@ mod registry {
         assert_eq!(none[0].options.repeat, crate::options::Repeat::None);
         let absent = check_descriptor(&causing(&[])).expect("admitted");
         assert_eq!(absent[0].options.repeat, crate::options::Repeat::None, "absent is none");
+    }
+
+    /// CONTRACT.md's resource_from option (M m/93708): a template that reads whole from the request comes back checked
+    /// on the method, for -serve to fill; one naming a field that isn't a top-level string, or none at all, refuses the
+    /// descriptor `resource-from`, naming the placeholder; absent is none.
+    #[test]
+    fn a_resource_from_reads_whole_from_the_request_or_is_refused_by_name() {
+        let resource = |template: &str| {
+            let from = Some(wire::ResourceFrom { template: template.into() });
+            let options = wire::MethodOptions { resource_from: from, ..good() };
+            check_descriptor(&set(vec![method(
+                "Land",
+                ".herald.v2.LandRequest",
+                ".herald.v2.LandReply",
+                Some(&options),
+            )]))
+        };
+        let admitted = resource("herald:{=host}/{repo}").expect("admitted");
+        let template = admitted[0].resource_from.as_ref().expect("checked on the method");
+        assert_eq!(template.text(), "herald:{=host}/{repo}");
+        assert_eq!(admitted[0].options.resource_from.as_deref(), Some("herald:{=host}/{repo}"));
+        for (bad, said) in [
+            ("herald:{missing}", "`{missing}` is not a top-level field of LandRequest"),
+            ("herald:{=host}", "names no field"),
+            ("herald:{repo", "an unclosed `{`"),
+        ] {
+            let refused = resource(bad).expect_err(bad);
+            assert_eq!(names(refused.clone()), ["resource-from"], "{bad}");
+            assert!(refused[0].to_string().contains(said), "{bad}: {}", refused[0]);
+        }
+        let absent = check_descriptor(&causing(&[])).expect("admitted");
+        assert_eq!((absent[0].resource_from.as_ref(), absent[0].options.resource_from.as_ref()), (None, None));
     }
 }
