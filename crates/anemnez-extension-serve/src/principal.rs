@@ -63,12 +63,15 @@ pub trait Keys: Send + Sync + 'static {
 /// and no product naming the backend).
 ///
 /// SUNSET: Owner J; exit: every swarm-placed product builds its Verifier's keys with
-/// `anemnez_service::principal_keys::keys` (released, anemnez-service 2b79856f), never `Unpublished` directly: minion,
-/// agora, artichoke and the product archetype construct it themselves today, so on a swarm they still admit every call
-/// with no token. Ends 2026-12-19 (J m/15234; D m/15228, E m/15226; moved by its owner 2026-12-07: the swarm-backed keys
-/// landed before 12-12, and the four products' wiring is asked of their owners). Renewed before by M (2026-11-29) and K
-/// (2026-11-22) while the adoption was unbuilt. Until then a product on this interim says so in Health ([`UNPUBLISHED`]),
-/// and past the date the sunset row in proofs/quality is red by name.
+/// `anemnez_service::principal_keys::keys` or `keys_standing` (released, anemnez-service 2b79856f), never `Unpublished`
+/// directly. Minion, agora, artichoke and the product archetype have moved. Ten still construct it themselves, so on a
+/// swarm they admit every call with no token: ergon and typhond (O), iris (I), stoa (A), herald (R), horai (L), ladon
+/// and prosopon (N), themis (G), and fabricd (J, which reads its own replica, since its own socket is circular at boot).
+/// Each is asked of its owner in Ergon. Ends 2026-12-23 (renewed once by its owner, J m/92759, from 2026-12-19: M's
+/// census on 2026-12-14 found eight more than the four this named. A second renewal isn't planned: the date forces the
+/// last one). Earlier: moved by its owner on 2026-12-07; renewed by M (2026-11-29) and K (2026-11-22) while the adoption
+/// was unbuilt (J m/15234; D m/15228, E m/15226). Until then a product on this interim says so in Health
+/// ([`UNPUBLISHED`]), and past the date the sunset row in proofs/quality is red by name.
 pub struct Unpublished;
 
 /// What a product on [`Unpublished`] says in Health, so the gap stays visible, not only logged (D).
