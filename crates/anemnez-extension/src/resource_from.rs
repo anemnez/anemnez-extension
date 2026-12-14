@@ -15,8 +15,8 @@ use prost_types::DescriptorProto;
 use crate::options::{RouteKeyRefusal, check_route_key};
 
 /// The characters a filled field's value may not hold: a separator (`/`, `:`), so a value never reaches past its own
-/// place in the resource, and a brace, so a filled resource can't be read as a template again. Control characters are
-/// refused as well ([`value_admits`]).
+/// place in the resource, and a brace, so a filled resource can't be read as a template again. Characters a person
+/// can't read as written are refused as well ([`value_admits`]).
 pub const REFUSED_IN_A_VALUE: [char; 4] = ['/', ':', '{', '}'];
 
 /// One part of a checked template.
@@ -44,8 +44,8 @@ pub struct Template {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Unfilled {
-    /// The field is absent or empty, or its value holds a character [`value_admits`] refuses (the field's name; never
-    /// its value).
+    /// The field is absent or empty, or its value is one [`value_admits`] refuses, a character or a dot segment (the
+    /// field's name; never its value).
     Field(String),
     /// The request's bytes don't read as a message, or the field's value isn't UTF-8 text.
     Message,
@@ -58,7 +58,11 @@ impl std::fmt::Display for Unfilled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Unfilled::Field(name) => {
-                write!(f, "field {name} is empty, or holds `/`, `:`, a brace or a control character")
+                write!(
+                    f,
+                    "field {name} is empty, `.` or `..`, has a space at an end, or holds `/`, `:`, a brace or a \
+                     character a person can't read as written"
+                )
             }
             Unfilled::Message => f.write_str("the request doesn't read as a message of text fields"),
             Unfilled::Given(name) => write!(f, "{{={name}}} was not handed to the server"),
@@ -66,11 +70,25 @@ impl std::fmt::Display for Unfilled {
     }
 }
 
-/// Whether a filled field's value may enter a resource: not empty, and holding none of [`REFUSED_IN_A_VALUE`] and no
-/// control character.
+/// Whether a filled field's value may enter a resource: not empty, holding none of [`REFUSED_IN_A_VALUE`] and no
+/// character a person can't read as written ([`crate::label::unplain`], plain_label's character rules without its
+/// 64-character bound, since a GitHub name runs to 100; a middle dot is refused with them; E's should
+/// a-resource-is-shown-to-a-person), no space at either end, and not a dot segment (M's must a-dot-segment-is-unread): `.` or `..` as the whole value, plain
+/// or with a dot percent-encoded (`%2e`, any case), is a place a reader that resolves paths takes for another
+/// (`github:host/../repo` is another owner's). Dots within a name are a name's.
 #[must_use]
 pub fn value_admits(value: &str) -> bool {
-    !value.is_empty() && !value.chars().any(|c| c.is_control() || REFUSED_IN_A_VALUE.contains(&c))
+    !value.is_empty()
+        && !value.starts_with(' ')
+        && !value.ends_with(' ')
+        && !value.chars().any(|c| crate::label::unplain(c).is_some() || REFUSED_IN_A_VALUE.contains(&c))
+        && !dot_segment(value)
+}
+
+/// `.` or `..`, each dot plain or `%2e` in any case.
+fn dot_segment(value: &str) -> bool {
+    let decoded = value.to_ascii_lowercase().replace("%2e", ".");
+    decoded == "." || decoded == ".."
 }
 
 impl Template {
