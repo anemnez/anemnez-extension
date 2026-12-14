@@ -174,7 +174,41 @@ async fn a_given_the_product_did_not_hand_refuses_the_start_by_name() {
     assert_eq!(unhanded, [format!("{OPEN}: {{=host}}")]);
     let handler = Handler::default();
     let (code, message) = call(&ResourceLayer::new(resources), &handler, OPEN, framed("anemnez", "iris")).await;
-    assert_eq!(code, "InvalidArgument");
+    // The product's fault, not the caller's (E's should the-products-fault-is-not-the-callers): no input of theirs helps.
+    assert_eq!(code, "FailedPrecondition");
     assert!(message.contains("{=host}"), "{message}");
     assert!(handler.0.lock().expect("held").is_empty());
+}
+
+/// M's should an-unchecked-descriptor-names-no-resource-quietly: a descriptor the contract's check refuses is refused
+/// here too, never read as one whose methods name no resource, so no call reaches its handler unjudged.
+#[test]
+fn a_descriptor_the_check_refuses_is_refused_never_read_as_naming_none() {
+    let refused = Resources::of(b"\xff\xff not a descriptor", BTreeMap::new()).expect_err("fails closed");
+    assert!(refused.iter().any(|why| why.starts_with("descriptor-unchecked: ")), "{refused:?}");
+    let (_, said) = Resources::unhanded(b"\xff\xff not a descriptor");
+    assert_eq!(said, refused, "the faces' build says it");
+}
+
+/// M's choice on a-given-not-handed-is-refused-at-start: `try_new` refuses faces whose template reads a given at
+/// build, by name; `new` builds them, and `resources_given` hands it. Faces whose templates read none pass `try_new`.
+#[test]
+fn try_new_refuses_a_given_unhanded_at_build() {
+    let faces = |template: &str, strict: bool| {
+        let manual = anemnez_clock::ManualClock::new();
+        let journal = crate::Journal::new("forge/proof", 1, manual.clock());
+        let events =
+            crate::journal::EventsService::new(journal.clone(), crate::principal_tests::verifier(&manual, false));
+        let describe = crate::Describe::new(forge(template));
+        if strict {
+            crate::ApiFaces::try_new(describe, crate::Board::new(journal), events).map(|_| ())
+        } else {
+            crate::ApiFaces::new(describe, crate::Board::new(journal), events).resources_given(host()).map(|_| ())
+        }
+    };
+    let refused = faces("github:{=host}/{owner}/{repo}", true).expect_err("unhanded at build");
+    assert_eq!(refused.0, crate::serve::RESOURCE_GIVEN_UNHANDED);
+    assert!(refused.1.contains(&format!("{OPEN}: {{=host}}")), "{}", refused.1);
+    assert!(faces("github:{=host}/{owner}/{repo}", false).is_ok(), "new, then the given handed");
+    assert!(faces("github:host/{owner}/{repo}", true).is_ok(), "no given read");
 }

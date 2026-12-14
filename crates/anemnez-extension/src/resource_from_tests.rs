@@ -115,6 +115,26 @@ fn a_value_that_would_reach_past_its_place_refuses_the_call_by_its_field() {
     }
     assert_eq!(template.fill(&RepoRequest::default().encode_to_vec(), &host()), Err(Unfilled::Field("owner".into())));
     assert!(value_admits("iris-app.v2_x"), "names and dots are a repository's");
+    // M's must a-dot-segment-is-unread: `.` or `..` as a whole value, plain or percent-encoded, is a segment a reader
+    // that resolves paths takes for another place (github:host/../repo is another owner's), so it is refused too.
+    for dots in [".", "..", "%2e", "%2E", "%2e%2e", ".%2E", "%2e."] {
+        assert_eq!(template.fill(&call(dots, "repo"), &host()), Err(Unfilled::Field("owner".into())), "{dots:?}");
+        assert!(!value_admits(dots), "{dots:?}");
+    }
+    assert!(value_admits("...") && value_admits(".github") && value_admits("a.."), "dots within a name are a name's");
+    // E's should a-resource-is-shown-to-a-person: the resource is the words a card names, so a value holds no character
+    // label.rs refuses (a bidi control, an invisible, a line separator, a space other than U+0020, a separator
+    // lookalike) and no space at either end. Its 64-character bound isn't a value's: a GitHub name runs to 100.
+    for unshown in ["\u{202E}gro", "a\u{200B}b", "a\u{2028}b", " a", "a ", "a\u{00A0}b", "a\u{00B7}b"] {
+        assert_eq!(
+            template.fill(&call("anemnez", unshown), &host()),
+            Err(Unfilled::Field("repo".into())),
+            "{unshown:?}"
+        );
+        assert!(!value_admits(unshown), "{unshown:?}");
+    }
+    assert!(value_admits(&"r".repeat(100)), "a hundred characters is a GitHub name");
+    assert!(value_admits("a b"), "a space within is a name's");
     // A field sent with another wire type, or bytes that aren't a message, read as no message: fail closed.
     assert_eq!(template.fill(&[0x08, 0x01], &host()), Err(Unfilled::Message), "owner as a varint");
     assert_eq!(template.fill(&[0x0a, 0x05, b'a'], &host()), Err(Unfilled::Message), "a short value");

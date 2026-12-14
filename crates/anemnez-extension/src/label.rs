@@ -114,8 +114,11 @@ pub fn plain_label(name: &str) -> Result<(), LabelRefusal> {
 }
 
 /// The rule one character breaks, or `None` when a plain label may hold it: the one per-character judgement
-/// [`plain_label`] refuses by and [`crate::frame`] escapes a frame's head by, so the two never differ.
-pub(crate) fn unplain(c: char) -> Option<LabelRefusal> {
+/// [`plain_label`] refuses by, [`crate::frame`] escapes a frame's head by, and a resource's value is judged by
+/// ([`crate::resource_from::value_admits`], E m/94405), so none of them ever differ. Its length and edges are
+/// [`plain_label`]'s alone.
+#[must_use]
+pub fn unplain(c: char) -> Option<LabelRefusal> {
     let cp = u32::from(c);
     if c.is_control() {
         Some(LabelRefusal::Control(c))

@@ -44,15 +44,17 @@ pub struct Resources {
 }
 
 impl Resources {
-    /// The templates of every method of `file_descriptor_set` that names one, filled with `given`. A descriptor the
-    /// contract's check refuses holds none here: it is refused where the faces are built.
+    /// The templates of every method of `file_descriptor_set` that names one, filled with `given`.
     ///
     /// # Errors
-    /// Each `{=name}` a template reads that `given` doesn't hold, or holds empty, as `<path>: {=name}`, in order.
+    /// Each `{=name}` a template reads that `given` doesn't hold, or holds empty, as `<path>: {=name}`, in order; and a
+    /// descriptor the contract's check refuses, as `descriptor-unchecked: <why>`, never read as one whose methods name
+    /// no resource (M's should an-unchecked-descriptor-names-no-resource-quietly: fail closed).
     pub fn of(file_descriptor_set: &[u8], given: BTreeMap<String, String>) -> Result<Resources, Vec<String>> {
-        let Ok(methods) = anemnez_extension::descriptor::check_descriptor(file_descriptor_set) else {
-            return Ok(Resources::default());
-        };
+        let methods = anemnez_extension::descriptor::check_descriptor(file_descriptor_set).map_err(|refused| {
+            let unchecked = anemnez_extension::peer::DESCRIPTOR_UNCHECKED;
+            refused.iter().map(|why| format!("{unchecked}: {why}")).collect::<Vec<_>>()
+        })?;
         let templates: HashMap<String, Template> =
             methods.into_iter().filter_map(|m| m.resource_from.map(|t| (m.path, t))).collect();
         let mut unhanded: Vec<String> = templates
@@ -64,6 +66,32 @@ impl Resources {
             Ok(Resources { templates: Arc::new(templates), given: Arc::new(given) })
         } else {
             Err(unhanded)
+        }
+    }
+
+    /// Each `{=name}` a template reads that these resources weren't handed, as `<path>: {=name}`, in order: what a serve
+    /// starting with them says at ERROR.
+    pub(crate) fn unhanded_now(&self) -> Vec<String> {
+        let mut unhanded: Vec<String> = self
+            .templates
+            .iter()
+            .flat_map(|(path, t)| t.unhanded(&self.given).into_iter().map(move |name| format!("{path}: {{={name}}}")))
+            .collect();
+        unhanded.sort();
+        unhanded
+    }
+
+    /// Say at ERROR each given a template reads that wasn't handed, as a serve starts with these resources: each call
+    /// to that method is refused by the given's name until `ApiFaces::resources_given` hands it.
+    fn say_unhanded(&self) {
+        let unhanded = self.unhanded_now();
+        if !unhanded.is_empty() {
+            tracing::error!(
+                refusal = crate::serve::RESOURCE_GIVEN_UNHANDED,
+                unhanded = %unhanded.join(", "),
+                "a resource_from reads a value the product hasn't handed: each call to it is refused; hand it by \
+                 ApiFaces::resources_given"
+            );
         }
     }
 
@@ -94,6 +122,12 @@ impl ResourceLayer {
     #[must_use]
     pub fn new(resources: Resources) -> ResourceLayer {
         ResourceLayer { resources, clock: BodyClock::default() }
+    }
+
+    /// [`ResourceLayer::new`] as a serve starts: a given a template reads that wasn't handed is said at ERROR first.
+    pub(crate) fn serving(resources: Resources) -> ResourceLayer {
+        resources.say_unhanded();
+        ResourceLayer::new(resources)
     }
 
     /// The same, each body it buffers read within [`crate::BODY_WITHIN`] on `clock`.
@@ -180,17 +214,27 @@ fn filled(
         Err(unfilled) => unfilled,
     };
     let (expected, whose) = match &unfilled {
-        Unfilled::Field(name) => {
-            (format!("{name}: a value with no `/`, `:`, brace or control character"), Whose::Caller)
-        }
+        Unfilled::Field(name) => (
+            format!(
+                "{name}: a value, not `.` or `..`, with no `/`, `:`, brace, space at an end or character a person \
+                 can't read as written"
+            ),
+            Whose::Caller,
+        ),
         Unfilled::Message => ("a request of text fields, uncompressed".to_owned(), Whose::Caller),
         Unfilled::Given(name) => (format!("the product hands {{={name}}} at its start"), Whose::Operator),
         _ => ("a request its resource is read from".to_owned(), Whose::Caller),
     };
+    // A given never handed is the product's, and no input of the caller's helps: FAILED_PRECONDITION, never
+    // INVALID_ARGUMENT (E's should the-products-fault-is-not-the-callers).
+    let code = match unfilled {
+        Unfilled::Given(_) => tonic::Code::FailedPrecondition,
+        _ => tonic::Code::InvalidArgument,
+    };
     let said = format!("{RESOURCE_UNREAD}: {unfilled}");
     let teaching = Teaching::refused(RESOURCE_UNREAD, expected, RetryClass::Scoped, whose);
-    let details = status_details(tonic::Code::InvalidArgument as i32, &said, &teaching);
-    Err(Box::new(tonic::Status::with_details(tonic::Code::InvalidArgument, said, Bytes::from(details))))
+    let details = status_details(code as i32, &said, &teaching);
+    Err(Box::new(tonic::Status::with_details(code, said, Bytes::from(details))))
 }
 
 #[cfg(test)]

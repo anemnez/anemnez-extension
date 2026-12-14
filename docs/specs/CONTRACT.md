@@ -595,12 +595,18 @@ a template with no `{field}`, an empty `{}`, or a brace that doesn't close.
 **A given is the product's, handed at its start.** `{=host}` is the product's own value (its config), never the
 request's, so `github:{=host}/{owner}/{repo}` reads whole and a caller steers nothing but its own fields' values.
 `ApiFaces::resources_given(given)` refuses faces whose templates read a name it doesn't hold, or holds empty,
-`resource-given-unhanded`, naming each `<path>: {=name}`. Faces built without handing one say so at ERROR and refuse
-each call to that method `resource-unread` by the given's name: never a resource with a hole in it.
+`resource-given-unhanded`, naming each `<path>: {=name}`, and so does `ApiFaces::try_new`, at build, for faces whose
+templates read one (a product with givens builds with `new` and hands them). Faces served without handing one say so at
+ERROR when the serve starts and refuse each call to that method `resource-unread`, FAILED_PRECONDITION (the product's
+fault, never the caller's), by the given's name: never a resource
+with a hole in it. A descriptor the contract's check refuses names no resource quietly: it is refused
+`descriptor-unchecked`.
 
 <!-- claim: a-resource-value-never-reaches-past-its-place -->
 **A value never reaches past its place.** A call whose field is absent or empty, or holds `/`, `:`, `{`, `}` or a
-control character, or whose request doesn't read as one uncompressed message of text fields, is refused
+control character or any other character a person can't read as written (plain_label's character rules, without its
+length), or has a space at either end, or is `.` or `..` whole (a dot plain or `%2e`, a segment a reader that resolves paths takes for
+another place), or whose request doesn't read as one uncompressed message of text fields, is refused
 `resource-unread`, INVALID_ARGUMENT, naming the field and never its value, before any handler runs: a value can't
 add a path segment, a scheme or a template of its own.
 
