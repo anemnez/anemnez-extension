@@ -1013,6 +1013,73 @@ async fn a_house_reader_reads_the_log_with_no_token_as_its_code_identity() {
     assert_eq!(seen.lock().unwrap().len(), 1, "never decided");
 }
 
+/// ergon:E/local-house-reads (I m/92769, J m/92770): a product whose policy admits every local peer as Other names the
+/// house readers its log takes, and each reads with no token as a House known by its identity. Everyone else is judged
+/// by the token as before: a house-signed caller it doesn't name (any agent can run a house command line), another
+/// team under the named identifier, an unsigned peer, and the named one when it carries a token, good or bad. SEEN RED
+/// with the names unread, with the team unread, and with the signature taken over a carried token.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_named_local_house_reader_reads_with_no_token_and_nobody_else_does() {
+    use crate::log_events::HouseBy;
+    use anemnez_extension::peer::Role;
+    use anemnez_trust::ANEMNEZ_TEAM;
+    const STOAD: &str = "ai.anemnez.stoad";
+    let f = fixture();
+    f.publish(0);
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let face = |named: &[&str]| {
+        let saw = Arc::clone(&seen);
+        let authorize = Authorize::new(move |a| {
+            saw.lock().unwrap().push(a.house.map(|h| (h.identifier, h.by)));
+            async { Ok(()) }
+        });
+        let verifier = crate::principal_tests::verifier(&f.manual, false);
+        LogEvents::new(Arc::clone(&f.log), verifier, authorize, f.manual.clock())
+            .with_local_house_readers(named.iter().copied())
+    };
+    let call = |judged: crate::accepted::Judged, token: Option<&'static str>| {
+        let mut request =
+            tonic::Request::new(pb::CallRequest { request: read_request(&from_start(), 10, Duration::ZERO).unwrap() });
+        request.extensions_mut().insert(judged);
+        if let Some(token) = token {
+            let key = anemnez_extension::principal::GRPC_METADATA_KEY;
+            request.metadata_mut().insert(key, tonic::metadata::MetadataValue::from_static(token));
+        }
+        request
+    };
+    let named = face(&[STOAD]);
+    let read = named.call(call(judged_as(Role::Other, ANEMNEZ_TEAM, STOAD), None)).await.expect("the named one reads");
+    let reply = read_reply(&read.into_inner().reply);
+    assert!(matches!(reply, Ok(Read::Events { ref events, .. }) if events.len() == 1), "the log was read: {reply:?}");
+    assert_eq!(*seen.lock().unwrap(), [Some((STOAD.to_owned(), HouseBy::Identity))], "decided as House, by identity");
+
+    let mut unsigned = judged_as(Role::Other, ANEMNEZ_TEAM, STOAD);
+    unsigned.peer.code = Err("unsigned".into());
+    let other = |team: &str, id: &str| judged_as(Role::Other, team, id);
+    for (who, face, judged, token) in [
+        ("no reader named", &face(&[]), other(ANEMNEZ_TEAM, STOAD), None),
+        ("a house command line", &named, other(ANEMNEZ_TEAM, "ai.anemnez.stoa"), None),
+        ("another team", &named, other("OTHERTEAM", STOAD), None),
+        ("an unsigned peer", &named, unsigned, None),
+        ("the named one with a bad token", &named, other(ANEMNEZ_TEAM, STOAD), Some("not-a-token")),
+    ] {
+        let refused = face.call(call(judged, token)).await.err().unwrap_or_else(|| panic!("{who} read the log"));
+        assert!(refused.message().starts_with("malformed: "), "{who}: the verifier's own: {}", refused.message());
+    }
+    assert_eq!(seen.lock().unwrap().len(), 1, "none of them was decided");
+}
+
+/// [`crate::log_events::house_of`] names no local Other, whatever a log's product names: products ask it of other calls.
+#[test]
+fn how_a_house_principal_was_proven_is_said() {
+    use crate::log_events::{HouseBy, house_of};
+    let reader =
+        judged_as(anemnez_extension::peer::Role::HouseReader, anemnez_trust::ANEMNEZ_TEAM, "ai.anemnez.themisd");
+    assert_eq!(house_of(Some(&reader)).expect("a house reader").by, HouseBy::Reader);
+    let names = [HouseBy::Reader, HouseBy::Preface, HouseBy::Identity].map(HouseBy::name);
+    assert_eq!(names, ["house-reader", "carried-preface", "house-reader-by-identity"]);
+}
+
 /// ergon:L/herald-horai-api-remote (O m/47881; horaid's rule, D m/42661, made one for every product, rule 2): a far
 /// caller reads only as a house product, its preface proven; one that isn't is refused by name, and so is a call no
 /// accept judged. Every role the plane admits locally reads. A proven house principal reads whatever its role (M
