@@ -56,6 +56,19 @@ message MethodOptions {
   repeated string causes = 17;
   // Whether a second call is the same call. Absent reads as none, never as same_by; a route targets only same_by.
   Repeat repeat = 18;
+  // Where a call's resource is read from: what consent judges and a card names (CONTRACT.md §1, the resource_from
+  // option; IRIS.md §4.2). Beside permission, never inside it: a read with no consent still names its resource.
+  // Absent: the method names no resource from its call.
+  optional ResourceFrom resource_from = 19;
+}
+
+// A call's resource, built from its request by -serve before anything judges it (CONTRACT.md §1, resource_from).
+message ResourceFrom {
+  // Literal text with placeholders: `{field}` is a top-level string field of the request, by its proto name, as
+  // Repeat.same_by names one; `{=name}` is a value the product hands -serve when it builds its routes (its own
+  // config, e.g. `{=host}`), never the request's. "github:{=host}/{owner}/{repo}" reads whole, and a caller steers
+  // none of it but its own fields' values. At least one `{field}`; refused otherwise, each by name, at Describe.
+  string template = 1;
 }
 
 // Whether a repeated call is the same call (CONTRACT.md §1, the repeat option; nomos ROUTING.md §3.3).

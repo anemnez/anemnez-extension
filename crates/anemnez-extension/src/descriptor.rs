@@ -15,6 +15,7 @@ use prost_types::{DescriptorProto, FileDescriptorProto, FileDescriptorSet};
 use crate::options::{
     Callers, Effect, MethodOptions, Permission, Presence, ResultShape, Route, RouteKey, Session, check_route_key,
 };
+use crate::resource_from::Template;
 
 /// The extension field number of `anemnez_method` on `google.protobuf.MethodOptions`.
 pub const METHOD_OPTIONS_FIELD: u32 = 51701;
@@ -31,6 +32,9 @@ pub struct Method {
     pub options: MethodOptions,
     /// For a keyed route, the input field its key is read from.
     pub route_key: Option<RouteKey>,
+    /// The method's `resource_from`, checked against its request: what -serve fills a call's resource from
+    /// (CONTRACT.md §1). `None` when the method names no resource from its call.
+    pub resource_from: Option<Template>,
     pub client_streaming: bool,
     pub server_streaming: bool,
     /// The request message's top-level fields, in declaration order: what a bridge builds the op's
@@ -286,6 +290,9 @@ pub enum DescriptorRefusal {
     RepeatField(String, String),
     /// A `repeat` with no variant this build knows: a newer descriptor's, refused, never read as none.
     RepeatUnknown(String),
+    /// A `resource_from` template that doesn't read whole from the request (the path, and why, naming the
+    /// placeholder): a field that isn't a top-level string, no field at all, or an unclosed brace (M m/93708).
+    ResourceFrom(String, String),
     /// A method's `causes` names a kind the registry doesn't declare (the path, and the kind); with the registry
     /// undeclared, every cause is (CONTRACT.md §1a).
     CauseUndeclared(String, String),
@@ -367,6 +374,7 @@ impl DescriptorRefusal {
             Self::OrientStreams(_) => "orient-streams",
             Self::RepeatField(..) => "repeat-field",
             Self::RepeatUnknown(_) => "repeat-unknown",
+            Self::ResourceFrom(..) => "resource-from",
             Self::CauseUndeclared(..) => "cause-undeclared",
             Self::EntryUnread(..) => "entry-unread",
             Self::EntryNotAnEntry(..) => "entry-not-an-entry",
@@ -503,6 +511,7 @@ impl std::fmt::Display for DescriptorRefusal {
             ),
             Self::OrientUnbounded(p) => write!(f, "{p}: orient-unbounded: an orient answers one reply: bound 1"),
             Self::RepeatField(p, why) => write!(f, "{p}: repeat-field: {why}"),
+            Self::ResourceFrom(p, why) => write!(f, "{p}: resource-from: {why}"),
             Self::CauseUndeclared(p, kind) => {
                 write!(f, "{p}: cause-undeclared: {kind:?} is not a kind the product's registry declares")
             }
@@ -700,14 +709,14 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
                 let streams = method.client_streaming() || method.server_streaming();
                 let output_at_most = crate::at_most::of(&capped, method.output_type());
                 match check_method(&path, &bytes, input, (output, &output_at_most)) {
-                    Ok((options, _)) if options.orient && streams => {
+                    Ok((options, ..)) if options.orient && streams => {
                         refused.push(DescriptorRefusal::OrientStreams(path));
                     }
-                    Ok((options, _)) if options.orient && orient.is_some() => {
+                    Ok((options, ..)) if options.orient && orient.is_some() => {
                         let first = orient.clone().unwrap_or_default();
                         refused.push(DescriptorRefusal::OrientTwice(first, path));
                     }
-                    Ok((options, route_key)) => {
+                    Ok((options, route_key, resource_from)) => {
                         if options.orient {
                             orient = Some(path.clone());
                         }
@@ -715,6 +724,7 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
                             path,
                             options,
                             route_key,
+                            resource_from,
                             client_streaming: method.client_streaming(),
                             server_streaming: method.server_streaming(),
                             input: fields_of(input)
@@ -855,7 +865,7 @@ fn check_method(
     bytes: &[u8],
     input: Option<&DescriptorProto>,
     (output, capped): (Option<&DescriptorProto>, &[(String, u32)]),
-) -> Result<(MethodOptions, Option<RouteKey>), Vec<DescriptorRefusal>> {
+) -> Result<(MethodOptions, Option<RouteKey>, Option<Template>), Vec<DescriptorRefusal>> {
     let p = || path.to_owned();
     let raw = wire::MethodOptions::decode(bytes).map_err(|_| vec![DescriptorRefusal::OptionsMalformed(p())])?;
     let mut refused = Vec::new();
@@ -903,6 +913,7 @@ fn check_method(
         }
     }
     let repeat = repeat_of(path, &raw, input, &mut refused);
+    let resource_from = resource_from_of(path, &raw, input, &mut refused);
     let mut route_key = None;
     let unnamed = match &route {
         Route::Leader(group) | Route::Keyed { group, .. } if group.is_empty() => Some("group"),
@@ -946,8 +957,10 @@ fn check_method(
                 bound_secs: raw.bound_secs,
                 causes: raw.causes,
                 repeat,
+                resource_from: resource_from.as_ref().map(|t| t.text().to_owned()),
             },
             route_key,
+            resource_from,
         )),
         _ => Err(refused),
     }
@@ -982,6 +995,23 @@ fn repeat_of(
             crate::options::Repeat::None
         }
     }
+}
+
+/// A method's `resource_from` as a checked [`Template`], a refusal it earns pushed onto `refused` (`resource-from`).
+fn resource_from_of(
+    path: &str,
+    raw: &wire::MethodOptions,
+    input: Option<&DescriptorProto>,
+    refused: &mut Vec<DescriptorRefusal>,
+) -> Option<Template> {
+    let template = &raw.resource_from.as_ref()?.template;
+    let Some(input) = input else {
+        refused.push(DescriptorRefusal::InputUnknown(path.to_owned()));
+        return None;
+    };
+    Template::check(input, template)
+        .map_err(|why| refused.push(DescriptorRefusal::ResourceFrom(path.to_owned(), why)))
+        .ok()
 }
 
 /// The options' enums and oneofs as the kernel's types; `None` where a field is not stated.
@@ -1343,6 +1373,14 @@ pub(crate) mod wire {
         pub causes: Vec<String>,
         #[prost(message, optional, tag = "18")]
         pub repeat: Option<Repeat>,
+        #[prost(message, optional, tag = "19")]
+        pub resource_from: Option<ResourceFrom>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct ResourceFrom {
+        #[prost(string, tag = "1")]
+        pub template: String,
     }
 
     #[derive(Clone, PartialEq, prost::Message)]
