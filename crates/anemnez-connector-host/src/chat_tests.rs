@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 use crate::call_host::Sent;
+use crate::calls_log::Intent;
 use crate::decide_host::{Answer, Answered, Granted};
 use crate::logged::Lead;
 use crate::stream_host::Answer as Boxed;
@@ -430,4 +431,45 @@ async fn a_part_that_doesnt_land_stops_the_send() {
     assert_eq!(landed, [posted("bot/i-1#1")]);
     assert_eq!(f.vendor.sent(), ["bot/i-1#1", "bot/i-1#2"]);
     assert_eq!(f.stands("bot/i-1#3").await, Stands::Unknown);
+}
+
+/// E's must [a-known-end-is-not-a-crash]: a part the run settled whose outcome append the log refused is never taken
+/// for a crash: the loop writes what the run came to once more, and answers it landed. Red with the second judge
+/// sending our own unanswered intent to `crashed` (settled unsettleable, the parts after it stopped).
+#[tokio::test]
+async fn a_part_whose_outcome_append_failed_once_is_settled_by_what_the_run_came_to() {
+    let f = Fixture::new();
+    let consent = Consent::allowing();
+    let chat = f.chat(&consent, ReadBack::None);
+    f.log.refuse("write", 0);
+    let came = f.sends(&chat, &f.send(&[("bot/i-1#1", "one"), ("bot/i-1#2", "two")])).await;
+    assert_eq!(came, Came::Sent { parts: vec![posted("bot/i-1#1"), posted("bot/i-1#2")] });
+    assert_eq!(
+        f.stands("bot/i-1#1").await,
+        Stands::Settled(intent_of(&f, "bot/i-1#1").await, Outcome::Sent(posted("bot/i-1#1")))
+    );
+}
+
+/// E's must [unread-after-a-run-may-have-sent]: after a run that landed, a log that doesn't answer never says nothing
+/// was sent: the part is what the run came to, landed. Red with the second judge's unread said as calls-unread,
+/// "nothing was sent".
+#[tokio::test]
+async fn a_log_silent_after_a_landed_run_never_says_nothing_was_sent() {
+    let f = Fixture::new();
+    let consent = Consent::allowing();
+    let chat = f.chat(&consent, ReadBack::None);
+    f.log.refuse("stands", 1);
+    let came = f.sends(&chat, &f.send(&[("bot/i-1#1", "one")])).await;
+    assert_eq!(came, Came::Sent { parts: vec![posted("bot/i-1#1")] });
+    assert_eq!(f.vendor.sent(), ["bot/i-1#1"]);
+}
+
+/// The intent `key` stands under now, settled or not.
+async fn intent_of(f: &Fixture, key: &str) -> Intent<Words> {
+    match f.stands(key).await {
+        Stands::Settled(intent, _) | Stands::Unanswered(intent) => intent,
+        other @ (Stands::Unknown | Stands::Dropped | Stands::AgedSettled(_)) => {
+            panic!("{key} has an intent, not {other:?}")
+        }
+    }
 }
