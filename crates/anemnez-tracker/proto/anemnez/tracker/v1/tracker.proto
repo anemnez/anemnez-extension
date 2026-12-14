@@ -9,11 +9,13 @@
 // What only one tracker has stays in that tracker's own contract (jira.v1: JQL, custom fields, resolutions, workflow
 // and transition ids). There is no Intake service and no people in v1 (TRACKER.md §6, rulings 1 and 2).
 //
-// A write settles by value (TRACKER.md §4; rule 5). Add and Apply carry the caller's intent id, which the server sets
-// as a property the tracker keeps on what it writes; the same intent again is the same write, answered with its
-// outcome and never sent twice. An unanswered write is read back by its intent, never resent blind, and until the
-// call's whole bound (CONNECTOR.md §1's total bound) has passed, a read-back that finds no marker is Unclear, never a
-// retry.
+// A write settles by value (TRACKER.md §4; rule 5). Add and Apply carry the caller's intent id, which the server sets,
+// with a digest of the request's words, as a property the tracker keeps on what it writes; the same intent again is
+// the same write, answered with its outcome and never sent twice, and with other words it is refused INTENT_TAKEN.
+// Apply reads the issue's intent property beside its status, so a retry never moves an issue a person has moved since,
+// and an issue keeps one intent: it is remembered until the next Apply on that issue. An unanswered write is read back
+// by its intent, never resent blind, and until the call's whole bound (CONNECTOR.md §1's total bound) has passed, a
+// read-back that finds no marker is Unclear, never a retry.
 syntax = "proto3";
 
 package anemnez.tracker.v1;
@@ -58,7 +60,7 @@ service Comments {
   }
   rpc Add(AddCommentRequest) returns (AddCommentReply) {
     option (anemnez.extension.v1.anemnez_method) = {
-      description: "Comment on an issue. intent is your id for this comment, kept on it by the tracker: the same intent again is the same comment, answered with its outcome and never added twice. UNCLEAR means ask again with the same intent: it settles by reading the issue's comments for it."
+      description: "Comment on an issue. intent is your id for this comment, kept on it by the tracker with a digest of its body: the same intent again is the same comment, answered with its outcome and never added twice, while that comment is among the newest 100. The same intent with another body is refused INTENT_TAKEN, naming the first body's digest: use a new intent for new words. UNCLEAR means ask again with the same intent: it settles by reading the issue's comments for it."
       result: { one: {} } effect: ACT presence: FULL permission: ASK callers: AGENT
       repeat: { same_by: { field: "intent" } }
       examples: { args_json: '{"binding": "work", "key": "PROJ-123", "body": "Built and green.", "intent": "m/42"}' caption: "Comment once" }
@@ -85,7 +87,7 @@ service Transitions {
   }
   rpc Apply(ApplyRequest) returns (ApplyReply) {
     option (anemnez.extension.v1.anemnez_method) = {
-      description: "Move an issue to the status its binding names to, filling the required fields given. The issue is read first: one already there answers landed and nothing is moved. intent is your id for this move, kept on the issue: the same intent again is the same move, never a second one. UNCLEAR means ask again with the same intent."
+      description: "Move an issue to the status its binding names to, filling the required fields given. intent is your id for this move, kept on the issue with a digest of to and fields until the next Apply on that issue: asked again while it is kept, the same intent is the same move, never a second one. The issue is read first, its status and its intent: one already in to answers landed and nothing is moved; one carrying this intent in another status landed and was moved since by someone else, so it answers LOST with the status it is in and nothing is moved, never moving it over them. The same intent with another to or fields is refused INTENT_TAKEN, naming the first request's digest: use a new intent for a new move. UNCLEAR means ask again with the same intent."
       result: { one: {} } effect: ACT presence: FULL permission: ASK callers: AGENT
       repeat: { same_by: { field: "intent" } }
       examples: { args_json: '{"binding": "work", "key": "PROJ-123", "to": "review", "intent": "m/42-review"}' caption: "Move it once" }
@@ -171,7 +173,8 @@ message AddCommentRequest {
   string binding = 1;
   string key = 2;
   string body = 3;
-  // The caller's id for this comment: non-empty. The same intent again is the same comment.
+  // The caller's id for this comment: non-empty, kept on it with a digest of `body`. The same intent again, with the
+  // same body, is the same comment; with another body it is refused INTENT_TAKEN.
   string intent = 4;
 }
 message AddCommentReply {
@@ -218,23 +221,27 @@ message ApplyRequest {
   string to = 3;
   // The move's required fields, by name, each its value as text.
   map<string, string> fields = 4;
-  // The caller's id for this move: non-empty, set as an issue property in the same move. The same intent again is the
-  // same move.
+  // The caller's id for this move: non-empty, set as an issue property in the same move, with a digest of `to` and
+  // `fields`. The same intent again, with the same `to` and `fields`, is the same move; with others it is refused
+  // INTENT_TAKEN. The issue keeps one intent, so it is remembered until the next Apply on that issue.
   string intent = 5;
 }
 message ApplyReply {
   // The issue's current key; empty when it was refused before it resolved.
   string key = 1;
   oneof outcome {
-    // In `to` by this intent, or already in `to` when read before the move, so no call was made.
+    // In `to` by this intent (found by its marker when it was asked again, so no call was made), or already in `to`
+    // with no intent of ours when read before the move, so no call was made.
     Landed landed = 2;
     // In `to` with another intent, or none: someone else moved it there. Never our landing; the outcome wanted holds,
     // so nothing is retried.
     Theirs theirs = 3;
-    // In a status that is neither `from` nor `to`: someone else moved it elsewhere. Said, never retried.
+    // Someone else moved it after our move or instead of it: read before the move, it carries this intent in a status
+    // that isn't `to` (no call was made); read back, it is in a status that is neither `from` nor `to`, or still in
+    // `from` with this intent (it landed and was moved back). Said, never retried, never moved over them.
     Lost lost = 4;
-    // Unanswered, and the read-back couldn't answer, or found it still in `from` before the call's whole bound passed:
-    // ask again with the same intent, it settles, never moves twice.
+    // Unanswered, and the read-back couldn't answer, or found it still in `from` with no intent of ours before the
+    // call's whole bound passed: ask again with the same intent, it settles, never moves twice.
     Unclear unclear = 5;
     Refused refused = 6;
   }
@@ -243,7 +250,7 @@ message ApplyReply {
 message Landed {
   // The status it is in now: `to`.
   Status status = 1;
-  // It was already in `to` when read before the move: no call was made.
+  // It was already in `to`, with no intent of ours, when read before the move: no call was made.
   bool already = 2;
   // Found by its intent property after an answer was lost, rather than answered.
   bool read_back = 3;
@@ -258,7 +265,8 @@ message Theirs {
 message Lost {
   // The status someone else moved it to.
   Status status = 1;
-  // The status it was in when read before the move.
+  // The status it was in when read before the move. Absent when this call read none: asked again, it found this
+  // intent on the issue in another status, so this move had landed earlier and no move was made.
   Status from = 2;
 }
 
@@ -273,7 +281,7 @@ message Unclear {
 // Why a call can't go (TRACKER.md §5): every unmet cause, each with its fix.
 message Refused {
   // At most one of each kind.
-  repeated Unmet unmet = 1 [(anemnez.extension.v1.anemnez_field) = { at_most: 6 }];
+  repeated Unmet unmet = 1 [(anemnez.extension.v1.anemnez_field) = { at_most: 7 }];
 }
 
 enum UnmetKind {
@@ -290,6 +298,9 @@ enum UnmetKind {
   UNCATEGORIZED = 5;
   // The tracker asked us to wait: nothing was written; ask again after retry_after_secs.
   THROTTLED = 6;
+  // The intent was first asked with other words (Add's body, Apply's `to` and fields): `subject` is the intent and
+  // `first_digest` the digest the first request kept, never its words. Nothing was written; ask with a new intent.
+  INTENT_TAKEN = 7;
 }
 
 message Unmet {
@@ -306,4 +317,6 @@ message Unmet {
   string capability = 6;
   // THROTTLED: the tracker's retry-after, in seconds; 0 otherwise.
   uint32 retry_after_secs = 7;
+  // INTENT_TAKEN: the digest (SHA-256, hex) of the words the intent was first asked with; empty otherwise.
+  string first_digest = 8;
 }

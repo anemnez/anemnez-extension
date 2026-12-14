@@ -561,6 +561,7 @@ spoken_for("every-tracker-method-passes-the-descriptor-check (capped)", "tests::
 spoken_for("every-answer-carries-the-current-key (shape)", "tests::every_tracker_answer_carries_the_current_key")
 spoken_for("a-status-with-no-category-is-refused-by-name (shape)", "tests::every_tracker_refusal_names_its_cause_and_a_status_its_category")
 spoken_for("every-refusal-names-its-cause-and-fix (shape)", "tests::every_tracker_refusal_names_its_cause_and_a_status_its_category")
+spoken_for("the-same-intent-with-other-words-is-refused (shape)", "tests::every_tracker_refusal_names_its_cause_and_a_status_its_category")
 spoken_for("an-unanswered-apply-settles-by-its-marker (shape)", "tests::a_tracker_write_says_each_reading_apart")
 spoken_for("an-unanswered-add-settles-by-its-marker (shape)", "tests::a_tracker_write_says_each_reading_apart")
 
