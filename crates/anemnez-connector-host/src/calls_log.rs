@@ -10,8 +10,10 @@
 //! An intent with no outcome is a call that may have landed unseen: it settles by read-back (or, for a write that
 //! can't be read back, as unsettleable) before anything resends it.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anemnez_clock::Clock;
@@ -140,12 +142,44 @@ pub struct CallsLog<B, S> {
     log: Owned,
     kind: &'static str,
     clock: Clock,
+    /// Each key a call is in flight for in this process, and which call: a term is one holder's, so two calls of a key
+    /// under one term are two in this process, and only the first is ever written (T, direct m/1, 12-14).
+    flights: Arc<Mutex<BTreeMap<String, u64>>>, // lock: in-flight claims, served to no reader; held only to claim or let go
     of: std::marker::PhantomData<fn() -> (B, S)>,
 }
 
 impl<B, S> Clone for CallsLog<B, S> {
     fn clone(&self) -> Self {
-        CallsLog { log: self.log.clone(), kind: self.kind, clock: self.clock.clone(), of: std::marker::PhantomData }
+        CallsLog {
+            log: self.log.clone(),
+            kind: self.kind,
+            clock: self.clock.clone(),
+            flights: Arc::clone(&self.flights),
+            of: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<B, S> CallsLog<B, S> {
+    /// Claim `key` for the call `by`: refused with the call that holds it, when another call of the key is in flight in
+    /// this process. The same call claiming again is its own.
+    pub(crate) fn claim(&self, key: &str, by: u64) -> Result<(), u64> {
+        let mut flights = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
+        match flights.get(key) {
+            Some(&holder) if holder != by => Err(holder),
+            _ => {
+                flights.insert(key.to_owned(), by);
+                Ok(())
+            }
+        }
+    }
+
+    /// Let `key` go, when `by` holds it.
+    pub(crate) fn release(&self, key: &str, by: u64) {
+        let mut flights = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
+        if flights.get(key) == Some(&by) {
+            flights.remove(key);
+        }
     }
 }
 
@@ -167,7 +201,7 @@ impl<B: Body, S: Body> CallsLog<B, S> {
         settings: Settings,
     ) -> Result<(Self, Vec<String>), String> {
         let (log, cuts) = Owned::open(data, CALLS_DIR, settings)?;
-        Ok((CallsLog { log, kind, clock, of: std::marker::PhantomData }, cuts))
+        Ok((CallsLog { log, kind, clock, flights: Arc::default(), of: std::marker::PhantomData }, cuts))
     }
 
     /// Write `intent` as call `key`'s first record: [`Intended::New`] when written now, else where the call with that
