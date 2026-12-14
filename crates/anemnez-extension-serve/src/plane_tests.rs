@@ -662,7 +662,7 @@ fn an_unbound_carried_write_is_said_by_its_method() {
 fn every_plane_refusal_carries_its_teaching_beside_its_house_form_message() {
     use anemnez_extension::teaching::{InDetails, Outcome, RetryClass, Whose, teaching_in};
     let path = "/anemnez.ergon.v1.Items/Place";
-    for name in PLANE_REFUSALS {
+    for &name in PLANE_REFUSALS {
         let status = refused(name, path);
         assert_eq!(status.code(), tonic::Code::PermissionDenied, "{name}");
         assert_eq!(status.message(), said_on(name, path), "{name}: the house form, unchanged");
@@ -714,7 +714,7 @@ fn every_name_the_plane_refuses_with_is_on_its_one_list() {
 fn every_plane_refusal_round_trips_by_its_name() {
     use crate::plane::PlaneRefusal;
     assert_eq!(PLANE_REFUSALS.len(), PlaneRefusal::ALL.len());
-    for (refusal, name) in PlaneRefusal::ALL.into_iter().zip(PLANE_REFUSALS) {
+    for (&refusal, &name) in PlaneRefusal::ALL.iter().zip(PLANE_REFUSALS) {
         assert_eq!(refusal.name(), name);
         assert_eq!(PlaneRefusal::from_name(name), Some(refusal), "{name}");
         let taught = taught(name, "/h.v1.H/Land");
