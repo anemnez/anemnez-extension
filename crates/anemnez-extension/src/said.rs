@@ -15,8 +15,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use prost::Message as _;
 use prost_types::field_descriptor_proto::{Label, Type};
-use prost_types::{DescriptorProto, FileDescriptorSet};
+use prost_types::{DescriptorProto, FieldDescriptorProto, FileDescriptorSet};
 use serde_json::Value;
 
 use crate::descriptor::DescriptorRefusal;
@@ -53,14 +54,19 @@ impl Marked {
 
 /// Every said and foreign field in the set, with every refusal: said on a repeated field or one that isn't a string
 /// (`said-not-string`), a second said in one message (`said-twice`, naming both), said and foreign on one field (`said-and-foreign`), foreign on a field that isn't a
-/// string or bytes (`foreign-not-text`), and option bytes that don't read (`field-options-malformed`).
+/// string or bytes (`foreign-not-text`, a `map<K, string>`'s with a fix of its own), and option bytes that don't read (`field-options-malformed`).
 ///
 /// # Errors
 /// Every [`DescriptorRefusal`] found, in descriptor order.
 pub fn marked_fields(file_descriptor_set: &[u8]) -> Result<Marked, Vec<DescriptorRefusal>> {
+    let tagged_fields = crate::media::tagged(file_descriptor_set)?;
+    // `tagged` read the same bytes, so the set decodes; its messages tell a map of words from any other message field.
+    let set = FileDescriptorSet::decode(file_descriptor_set)
+        .map_err(|e| vec![DescriptorRefusal::Malformed(e.to_string())])?;
+    let messages = crate::at_most::messages_by_name(&set);
     let mut marked = Marked::default();
     let mut refused = Vec::new();
-    for tagged in crate::media::tagged(file_descriptor_set)? {
+    for tagged in tagged_fields {
         let field = tagged.field.name().to_owned();
         // Said is shown outside the frame and foreign inside it, so one field marked both is a door for another
         // party's words into the server's own (D m/92900 never-both): neither mark is taken.
@@ -84,12 +90,22 @@ pub fn marked_fields(file_descriptor_set: &[u8]) -> Result<Marked, Vec<Descripto
         if tagged.options.foreign {
             if matches!(tagged.field.r#type(), Type::String | Type::Bytes) {
                 marked.foreign.push(MarkedField { message: tagged.message.clone(), field });
+            } else if map_of_text(&messages, &tagged.field) {
+                refused.push(DescriptorRefusal::ForeignMapOfText(tagged.path));
             } else {
                 refused.push(DescriptorRefusal::ForeignNotText(tagged.path));
             }
         }
     }
     if refused.is_empty() { Ok(marked) } else { Err(refused) }
+}
+
+/// Whether `field` is a `map<K, string>` or `map<K, bytes>`: words with no field of their own to mark foreign.
+fn map_of_text(messages: &HashMap<String, &DescriptorProto>, field: &FieldDescriptorProto) -> bool {
+    crate::at_most::field_is_map(messages, field)
+        && messages.get(field.type_name()).is_some_and(|entry| {
+            entry.field.iter().any(|v| v.number() == 2 && matches!(v.r#type(), Type::String | Type::Bytes))
+        })
 }
 
 /// One step from a message to a message its field holds, toward a foreign field: the field, the message it holds,
@@ -115,6 +131,10 @@ pub struct ReplyMarks {
     pub foreign: BTreeMap<String, Vec<String>>,
     /// Each message the reply reaches, with its fields that lead on to a foreign field.
     pub through: BTreeMap<String, Vec<Through>>,
+    /// Each message above, with the proto3 JSON name of each field named above whose JSON name isn't its proto name
+    /// (`post_text`'s `postText`): the descriptor's `json_name`, or proto3's lowerCamel when it has none. An answer
+    /// may be keyed either way, and [`framed`] finds a field by either (E m/92917, a-mark-found-by-either-name).
+    pub json: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl ReplyMarks {
@@ -123,6 +143,14 @@ impl ReplyMarks {
     pub fn is_empty(&self) -> bool {
         self.said.is_none() && self.foreign.is_empty()
     }
+
+    /// The keys an answer may hold `field` of `message` (`.pkg.Message`) under: its proto name, then its JSON name
+    /// when that differs.
+    #[must_use]
+    pub fn keys<'a>(&'a self, message: &str, field: &'a str) -> Vec<&'a str> {
+        let json = self.json.get(message).and_then(|names| names.get(field)).map(String::as_str);
+        std::iter::once(field).chain(json).collect()
+    }
 }
 
 /// The message graph of a set, as far as foreign fields go: for each message, the messages its fields hold, and
@@ -130,6 +158,8 @@ impl ReplyMarks {
 pub(crate) struct Graph {
     edges: HashMap<String, Vec<Through>>,
     reaches: BTreeSet<String>,
+    /// Each message's fields whose JSON name isn't their proto name, with that JSON name.
+    json: HashMap<String, BTreeMap<String, String>>,
 }
 
 impl Graph {
@@ -138,6 +168,18 @@ impl Graph {
         let messages = crate::at_most::messages_by_name(set);
         let edges: HashMap<String, Vec<Through>> =
             messages.iter().map(|(name, message)| (name.clone(), holds(&messages, message))).collect();
+        let json = messages
+            .iter()
+            .map(|(name, message)| {
+                let renamed = message
+                    .field
+                    .iter()
+                    .map(|f| (f.name().to_owned(), json_name(f)))
+                    .filter(|(proto, json)| proto != json)
+                    .collect();
+                (name.clone(), renamed)
+            })
+            .collect();
         let mut reaches: BTreeSet<String> = marked.foreign.iter().map(|f| f.message.clone()).collect();
         loop {
             let more: Vec<String> = edges
@@ -150,13 +192,16 @@ impl Graph {
             }
             reaches.extend(more);
         }
-        Graph { edges, reaches }
+        Graph { edges, reaches, json }
     }
 
     /// `reply`'s marks: its own said field, and every way from it to a foreign field.
     pub(crate) fn reply(&self, marked: &Marked, reply: &str) -> ReplyMarks {
         let said = marked.said.iter().find(|f| f.message == reply).map(|f| f.field.clone());
         let mut marks = ReplyMarks { reply: reply.to_owned(), said, ..ReplyMarks::default() };
+        if let Some(said) = marks.said.clone() {
+            self.renamed(&mut marks, reply, &said);
+        }
         let mut below = vec![reply.to_owned()];
         let mut seen = BTreeSet::new();
         while let Some(name) = below.pop() {
@@ -165,6 +210,9 @@ impl Graph {
             }
             let own: Vec<String> =
                 marked.foreign.iter().filter(|f| f.message == name).map(|f| f.field.clone()).collect();
+            for field in &own {
+                self.renamed(&mut marks, &name, field);
+            }
             if !own.is_empty() {
                 marks.foreign.insert(name.clone(), own);
             }
@@ -174,11 +222,21 @@ impl Graph {
                 .map(|out| out.iter().filter(|t| self.reaches.contains(&t.message)).cloned().collect())
                 .unwrap_or_default();
             below.extend(on.iter().map(|t| t.message.clone()));
+            for t in &on {
+                self.renamed(&mut marks, &name, &t.field);
+            }
             if !on.is_empty() {
                 marks.through.insert(name, on);
             }
         }
         marks
+    }
+
+    /// Notes `field` of `message`'s JSON name in `marks`, when it isn't its proto name.
+    fn renamed(&self, marks: &mut ReplyMarks, message: &str, field: &str) {
+        if let Some(json) = self.json.get(message).and_then(|names| names.get(field)) {
+            marks.json.entry(message.to_owned()).or_default().insert(field.to_owned(), json.clone());
+        }
     }
 
     /// The must foreign-text-is-marked: each method's reply that reaches a foreign field and has no said field of its
@@ -211,6 +269,27 @@ impl Graph {
     }
 }
 
+/// `field`'s proto3 JSON name: the descriptor's `json_name` (protoc always writes one), or, when a hand-built set has
+/// none, proto3's own lowerCamel of its name, as protoc derives it (each `_` dropped and the letter after it raised).
+fn json_name(field: &FieldDescriptorProto) -> String {
+    if let Some(json) = field.json_name.as_deref().filter(|j| !j.is_empty()) {
+        return json.to_owned();
+    }
+    let mut out = String::with_capacity(field.name().len());
+    let mut raise = false;
+    for c in field.name().chars() {
+        if c == '_' {
+            raise = true;
+        } else if raise {
+            out.push(c.to_ascii_uppercase());
+            raise = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// The messages `message`'s fields hold, a map's by its values' message.
 fn holds(messages: &HashMap<String, &DescriptorProto>, message: &DescriptorProto) -> Vec<Through> {
     message
@@ -228,10 +307,13 @@ fn holds(messages: &HashMap<String, &DescriptorProto>, message: &DescriptorProto
         .collect()
 }
 
-/// `answer` (one reply in the proto3 JSON mapping, by its proto field names) with each foreign value `marks` reaches
-/// replaced by `frame(field, words)`: a string, or each string of a list, at any depth the marks lead to, a map's
-/// values and a list's messages included. An empty string holds no words and stays as it is; every other field stays
-/// by value. Pure.
+/// `answer` (one reply in the proto3 JSON mapping, keyed by proto field names, JSON names, or both) with each foreign
+/// value `marks` reaches replaced by `frame(field, words)`: a string, or each string of a list, at any depth the marks
+/// lead to, a map's values and a list's messages included. A field is found under either of its names
+/// ([`ReplyMarks::keys`]; E m/92917, a-mark-found-by-either-name), so an answer keyed as the proto3 JSON mapping keys
+/// it by default never passes through raw. Each key is framed once and walked once as each message, so a key two
+/// fields share across the forms (a set protoc refuses) is framed if either field is foreign, never left raw. An
+/// empty string holds no words and stays as it is; every other field stays by value. Pure.
 ///
 /// # Errors
 /// The first refusal `frame` answers, as it said it.
@@ -251,29 +333,41 @@ fn walk(
     frame: &impl Fn(&str, &str) -> Result<String, String>,
 ) -> Result<(), String> {
     let Some(fields) = value.as_object_mut() else { return Ok(()) };
+    let mut framed_keys = BTreeSet::new();
     for field in marks.foreign.get(message).into_iter().flatten() {
-        let words: Vec<&mut Value> = match fields.get_mut(field) {
-            Some(Value::Array(list)) => list.iter_mut().collect(),
-            Some(one) => vec![one],
-            None => Vec::new(),
-        };
-        for value in words {
-            if let Value::String(text) = value
-                && !text.is_empty()
-            {
-                *text = frame(field, text)?;
+        for key in marks.keys(message, field) {
+            if !framed_keys.insert(key) {
+                continue;
+            }
+            let words: Vec<&mut Value> = match fields.get_mut(key) {
+                Some(Value::Array(list)) => list.iter_mut().collect(),
+                Some(one) => vec![one],
+                None => Vec::new(),
+            };
+            for value in words {
+                if let Value::String(text) = value
+                    && !text.is_empty()
+                {
+                    *text = frame(field, text)?;
+                }
             }
         }
     }
+    let mut walked = BTreeSet::new();
     for through in marks.through.get(message).into_iter().flatten() {
-        let held: Vec<&mut Value> = match fields.get_mut(&through.field) {
-            Some(Value::Array(list)) => list.iter_mut().collect(),
-            Some(Value::Object(map)) if through.map => map.values_mut().collect(),
-            Some(one) => vec![one],
-            None => Vec::new(),
-        };
-        for value in held {
-            walk(value, &through.message, marks, frame)?;
+        for key in marks.keys(message, &through.field) {
+            if !walked.insert((key, through.message.as_str())) {
+                continue;
+            }
+            let held: Vec<&mut Value> = match fields.get_mut(key) {
+                Some(Value::Array(list)) => list.iter_mut().collect(),
+                Some(Value::Object(map)) if through.map => map.values_mut().collect(),
+                Some(one) => vec![one],
+                None => Vec::new(),
+            };
+            for value in held {
+                walk(value, &through.message, marks, frame)?;
+            }
         }
     }
     Ok(())

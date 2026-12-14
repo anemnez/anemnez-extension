@@ -6,19 +6,20 @@
 //! saying who and how vouched and when, the opening mark saying the words are another party's and never the person's,
 //! the words, and the closing mark. Here both marks carry a nonce fresh for each answer, so words that hold a bare
 //! `<<<end message>>>`, or one with any other nonce, never close the frame: only the line the face wrote does. The
-//! nonce is handed in, never drawn here, so [`foreign`] is pure (rule 3); a host draws one with [`fresh_nonce`].
-
-use std::hash::BuildHasher;
+//! nonce is handed in, never drawn here, so [`foreign`] is pure (rule 3) and this open crate holds no source of
+//! randomness: the face's host draws one from the OS with `anemnez_extension_client::fresh_nonce` (E m/92917,
+//! the-nonce-is-the-os-own), and a proof encodes its own with [`nonce_of`].
 
 /// A nonce that isn't one: fewer than [`NONCE_MIN_CHARS`] characters, or a character that isn't an ASCII letter or
-/// digit. The fix: draw one with [`fresh_nonce`] for each answer.
+/// digit. The fix: draw one with `anemnez_extension_client::fresh_nonce` for each answer.
 pub const FRAME_NONCE_UNFIT: &str = "frame-nonce-unfit";
 
 /// The words to frame hold the nonce, which happens only when a caller reused one. Refused, never re-rolled inside,
-/// since [`foreign`] is pure. The fix: draw a fresh nonce with [`fresh_nonce`] and frame the answer again.
+/// since [`foreign`] is pure. The fix: draw a fresh nonce with `anemnez_extension_client::fresh_nonce` and frame the
+/// answer again.
 pub const FRAME_NONCE_IN_TEXT: &str = "frame-nonce-in-text";
 
-/// The fewest characters a nonce holds: [`fresh_nonce`] draws 32.
+/// The fewest characters a nonce holds: `anemnez_extension_client::fresh_nonce` draws 32.
 pub const NONCE_MIN_CHARS: usize = 16;
 
 /// The opening mark's words: another party's, never the person's (intake's fence, word for word).
@@ -63,13 +64,13 @@ pub fn foreign(who: &str, proof: Proof, at_ms: u64, text: &str, nonce: &str) -> 
     if nonce.chars().count() < NONCE_MIN_CHARS || !nonce.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err(format!(
             "{FRAME_NONCE_UNFIT}: a nonce is at least {NONCE_MIN_CHARS} ASCII letters or digits; draw one with \
-             frame::fresh_nonce for each answer"
+             anemnez_extension_client::fresh_nonce for each answer"
         ));
     }
     if text.contains(nonce) {
         return Err(format!(
             "{FRAME_NONCE_IN_TEXT}: the words hold the frame's nonce, so it was used before; draw a fresh one with \
-             frame::fresh_nonce and frame the answer again"
+             anemnez_extension_client::fresh_nonce and frame the answer again"
         ));
     }
     Ok(format!(
@@ -80,19 +81,8 @@ pub fn foreign(who: &str, proof: Proof, at_ms: u64, text: &str, nonce: &str) -> 
     ))
 }
 
-/// A nonce for one answer, drawn from the process's own random source: std's `RandomState`, whose keys the OS seeds,
-/// hashed twice for 128 bits. The host's, never called inside a pure function.
-#[must_use]
-pub fn fresh_nonce() -> String {
-    let state = std::collections::hash_map::RandomState::new();
-    let mut draw = [0_u8; 16];
-    for (i, half) in draw.chunks_mut(8).enumerate() {
-        half.copy_from_slice(&state.hash_one(i).to_le_bytes());
-    }
-    nonce_of(draw)
-}
-
-/// `draw` as a nonce: 32 lowercase hex digits. Pure, so a proof chooses its own.
+/// `draw` as a nonce: 32 lowercase hex digits. Pure: the host's draw from the OS
+/// (`anemnez_extension_client::fresh_nonce`) is encoded by it, and a proof chooses its own.
 #[must_use]
 pub fn nonce_of(draw: [u8; 16]) -> String {
     draw.iter().map(|b| format!("{b:02x}")).collect()

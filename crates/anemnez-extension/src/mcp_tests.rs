@@ -593,3 +593,22 @@ fn an_unmarked_reply_is_unchanged() {
     let refused = super::tool_result(&board_tool(), reused, NONCE, AT_MS).expect_err("a reused nonce");
     assert!(refused.starts_with(crate::frame::FRAME_NONCE_IN_TEXT), "{refused}");
 }
+
+/// The must a-mark-found-by-either-name (E m/92917) on the MCP face: an answer keyed by JSON names, as the proto3 JSON
+/// mapping writes one by default, shows another party's order only inside a frame, in structuredContent and in the
+/// text content alike, at the top level and at depth; its said field, found by its JSON name too, opens the text.
+/// SEEN RED with the JSON-name lookup planted off.
+#[test]
+fn a_json_keyed_answer_is_framed_in_content_and_structured_content() {
+    use crate::said::tests::{ORDER, framed_only, notes, notes_by_json_name};
+    let methods = crate::descriptor::check_descriptor(&notes()).expect("admitted");
+    let tools = flatten(&service(0), &methods).expect("flattens");
+    let result = super::tool_result(&tools[0], notes_by_json_name(), NONCE, AT_MS).expect("a result");
+    assert_eq!(framed_only(&result["structuredContent"], ORDER, NONCE), 3, "structuredContent");
+    let text = result["content"][0]["text"].as_str().expect("text content");
+    let opens = "3 notes\n\n";
+    assert!(text.starts_with(opens), "said, found by its JSON name, opens the text: {text}");
+    let rest: serde_json::Value = serde_json::from_str(&text[opens.len()..]).expect("the rest is the answer's JSON");
+    assert_eq!(framed_only(&rest, ORDER, NONCE), 3, "text content");
+    assert!(rest.get("saidWords").is_none(), "said once, above");
+}
