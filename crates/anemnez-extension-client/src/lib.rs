@@ -142,7 +142,8 @@ pub const NONCE_UNREAD: &str = "nonce-unread";
 /// [`NONCE_UNREAD`], with the OS's reason, when the source doesn't answer.
 pub fn fresh_nonce() -> Result<String, String> {
     let mut draw = [0_u8; 16];
-    getrandom::fill(&mut draw).map_err(|e| format!("{NONCE_UNREAD}: the OS's random source didn't answer ({e})"))?;
+    getrandom::getrandom(&mut draw)
+        .map_err(|e| format!("{NONCE_UNREAD}: the OS's random source didn't answer ({e})"))?;
     Ok(anemnez_extension::frame::nonce_of(draw))
 }
 
