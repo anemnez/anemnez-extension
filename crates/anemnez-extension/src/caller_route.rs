@@ -45,12 +45,18 @@ impl Cause {
     }
 }
 
-/// How a route's publisher was proven when the set was published: never a token's strength.
+/// How a route's publisher was proven when the set was published: never a token's strength. Read before any publisher
+/// writes more (readers first, D m/91867): any word this reader doesn't know is read as `placed`, never refused;
+/// `token` stays malformed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Strength {
     Claimed,
     Placed,
+    /// A token's strength, which no route stamp carries: refused as malformed, never read down.
+    Token,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -124,7 +130,8 @@ impl RouteStamp {
         let publisher = Name::new(&wire.publisher).map_err(|e| format!("publisher: {e}"))?;
         let proof = match wire.proof {
             Strength::Claimed => Proof::Claimed,
-            Strength::Placed => Proof::Placed,
+            Strength::Placed | Strength::Unknown => Proof::Placed,
+            Strength::Token => return Err("a token's strength, which no route stamp carries".to_owned()),
         };
         Ok(RouteStamp {
             route: wire.route,

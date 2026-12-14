@@ -311,6 +311,10 @@ fn no_combination_raises_what_it_wasnt_proven() {
                                             assert!(verified && matches!(seat, Seat::Is(_)), "{case}")
                                         }
                                         Some(Proof::Placed) => assert!(by_stamp || by_place, "{case}"),
+                                        // Nothing vouches until the judge reads a stamp's token (the next head).
+                                        Some(Proof::Vouched) => {
+                                            panic!("{case}: vouched before any stamp's token is read")
+                                        }
                                         Some(Proof::Claimed) | None => {}
                                     }
                                 }
@@ -390,4 +394,16 @@ fn own_scope_admits_its_own_name_at_claimed_and_never_anothers() {
     assert!(another.to_string().contains("O") && another.to_string().contains("K"), "{another}");
     let none = own_scope_admits_claimed(&nobody, &name("O")).expect_err("no name");
     assert_eq!(none.name(), NEEDS_PLACED);
+}
+
+/// D m/91867: the ladder is Token > Vouched > Placed > Claimed, by the enum's own order, so a floor of Placed admits a
+/// vouched caller and a floor of Token refuses it; each says its one word.
+#[test]
+fn vouched_sits_between_placed_and_token() {
+    assert!(Proof::Claimed < Proof::Placed && Proof::Placed < Proof::Vouched && Proof::Vouched < Proof::Token);
+    assert!(Proof::Vouched >= Proof::Placed, "meets any floor of Placed");
+    assert!(Proof::Vouched < Proof::Token, "never meets a floor of Token");
+    let words: Vec<&str> =
+        [Proof::Claimed, Proof::Placed, Proof::Vouched, Proof::Token].iter().map(|p| p.as_str()).collect();
+    assert_eq!(words, ["claimed", "placed", "vouched", "token"]);
 }

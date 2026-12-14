@@ -127,3 +127,19 @@ fn a_stamps_hops_are_read_with_the_rest_and_an_older_stamp_still_reads() {
     read_route(&mut caller, Some(&hopped.to_metadata()), Some(&themis));
     assert_eq!(caller.route().map(|a| a.hops), Some(Some(4)), "believed with the rest");
 }
+
+/// D m/91867 readers-first: a route stamp from a newer publisher saying `vouched`, or a word this reader doesn't know,
+/// reads at Placed, never refused; `token` stays malformed. Red with the reader closed.
+#[test]
+fn a_route_stamp_saying_a_newer_proof_reads_at_placed() {
+    let at = |word: &str| {
+        let stamp = format!(
+            r#"{{"route":"r","version":1,"publisher":"G","proof":"{word}","cause":{{"address":"p:s#1","subject":"s","offset":1}}}}"#
+        );
+        RouteStamp::from_metadata(stamp.as_bytes()).map(|s| s.proof)
+    };
+    assert_eq!(at("vouched"), Ok(Proof::Placed));
+    assert_eq!(at("witnessed"), Ok(Proof::Placed));
+    assert_eq!(at("claimed"), Ok(Proof::Claimed));
+    assert!(at("token").is_err(), "a token's word stays malformed");
+}

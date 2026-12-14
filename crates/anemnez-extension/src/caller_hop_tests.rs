@@ -89,6 +89,26 @@ fn a_hop_is_never_above_placed_and_its_principal_is_only_noted() {
     assert!(noted(&raised, HOP_MALFORMED));
 }
 
+/// D m/91867 readers-first: a hop from a newer sender saying `vouched`, or a word this reader doesn't know, is believed
+/// at Placed, the most a hop's name carries, never refused; `claimed` stays claimed and `token` stays malformed. Red
+/// with the reader closed (an unknown word refused), or with an unknown word read above Placed.
+#[test]
+fn a_hop_saying_a_newer_proof_is_read_at_placed_never_refused() {
+    for word in ["vouched", "witnessed"] {
+        let newer = format!(r#"{{"name":"G","proof":"{word}","chain":[]}}"#);
+        let mut caller = from("ai.anemnez.ergond");
+        read_hop(&mut caller, Some(newer.as_bytes()), &Source::HouseProduct, None);
+        assert_eq!(caller.on_behalf.name, Some((name("G"), Proof::Placed)), "{word}");
+        assert!(!noted(&caller, HOP_MALFORMED), "{word}");
+    }
+    let claimed = Hop::from_metadata(br#"{"name":"G","proof":"claimed","chain":[]}"#).map(|h| h.proof);
+    assert_eq!(claimed, Ok(Proof::Claimed));
+    assert!(
+        Hop::from_metadata(br#"{"name":"G","proof":"token","chain":[]}"#).is_err(),
+        "a token's word stays malformed"
+    );
+}
+
 /// A call made for nobody (a product's own, or a route's) forwards nothing: a call it makes is its own.
 #[test]
 fn a_call_for_nobody_forwards_no_hop() {
