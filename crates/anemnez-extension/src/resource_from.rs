@@ -15,9 +15,12 @@ use prost_types::DescriptorProto;
 use crate::options::{RouteKeyRefusal, check_route_key};
 
 /// The characters a filled field's value may not hold: a separator (`/`, `:`), so a value never reaches past its own
-/// place in the resource, and a brace, so a filled resource can't be read as a template again. Characters a person
-/// can't read as written are refused as well ([`value_admits`]).
-pub const REFUSED_IN_A_VALUE: [char; 4] = ['/', ':', '{', '}'];
+/// place in the resource; a brace, so a filled resource can't be read as a template again; and `%`, so no value is
+/// percent-encoded into one a reader that decodes takes for another place (`a%2fb` read as `a/b`, `%2e%2e` as `..`;
+/// M's must a-percent-is-no-escape: decoding once and checking again only moves it to `%252f`). No GitHub owner or
+/// repository, label or tracker key holds one. Characters a person can't read as written are refused as well
+/// ([`value_admits`]).
+pub const REFUSED_IN_A_VALUE: [char; 5] = ['/', ':', '{', '}', '%'];
 
 /// One part of a checked template.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,7 +63,7 @@ impl std::fmt::Display for Unfilled {
             Unfilled::Field(name) => {
                 write!(
                     f,
-                    "field {name} is empty, `.` or `..`, has a space at an end, or holds `/`, `:`, a brace or a \
+                    "field {name} is empty, `.` or `..`, has a space at an end, or holds `/`, `:`, `%`, a brace or a \
                      character a person can't read as written"
                 )
             }
@@ -73,9 +76,10 @@ impl std::fmt::Display for Unfilled {
 /// Whether a filled field's value may enter a resource: not empty, holding none of [`REFUSED_IN_A_VALUE`] and no
 /// character a person can't read as written ([`crate::label::unplain`], plain_label's character rules without its
 /// 64-character bound, since a GitHub name runs to 100; a middle dot is refused with them; E's should
-/// a-resource-is-shown-to-a-person), no space at either end, and not a dot segment (M's must a-dot-segment-is-unread): `.` or `..` as the whole value, plain
-/// or with a dot percent-encoded (`%2e`, any case), is a place a reader that resolves paths takes for another
-/// (`github:host/../repo` is another owner's). Dots within a name are a name's.
+/// a-resource-is-shown-to-a-person), no space at either end, and not a dot segment (M's must a-dot-segment-is-unread):
+/// `.` or `..` as the whole value is a place a reader that resolves paths takes for another (`github:host/../repo` is
+/// another owner's). A percent-encoded dot never gets this far: `%` is refused outright. Dots within a name are a
+/// name's.
 #[must_use]
 pub fn value_admits(value: &str) -> bool {
     !value.is_empty()
@@ -85,10 +89,9 @@ pub fn value_admits(value: &str) -> bool {
         && !dot_segment(value)
 }
 
-/// `.` or `..`, each dot plain or `%2e` in any case.
+/// `.` or `..`.
 fn dot_segment(value: &str) -> bool {
-    let decoded = value.to_ascii_lowercase().replace("%2e", ".");
-    decoded == "." || decoded == ".."
+    value == "." || value == ".."
 }
 
 impl Template {
