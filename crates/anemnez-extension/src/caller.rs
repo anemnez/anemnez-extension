@@ -11,7 +11,7 @@
 //! - **A name and a principal are two things** until a seat says they are one ([`Subject`]). A lane's name comes from a
 //!   stamp, a placement or a claim; a principal, (iss, sub), from a verified token alone. Each carries its own proof,
 //!   and neither lends it to the other.
-//! - **Proof is named, never inferred**: [`Proof::Token`] over [`Proof::Placed`] over [`Proof::Claimed`].
+//! - **Proof is named, never inferred**: [`Proof::Token`] over [`Proof::Vouched`] over [`Proof::Placed`] over [`Proof::Claimed`].
 //! - **A fact not read never raises and never refuses.** A fact read and found bad refuses: a token judged bad
 //!   ([`TOKEN_REFUSED`]), or a seat that names another ([`CALLER_DISAGREES`]).
 
@@ -48,6 +48,9 @@ pub enum Proof {
     Claimed,
     /// Agora's kernel-proven placement of the calling process, with its lane's live lease.
     Placed,
+    /// A token the near Agora verified and stamped on the call, not the one serving it: Agora's word, believed as far as
+    /// Agora's own peer is (D m/91867). Above Placed, below Token, so a floor of Token refuses it by name.
+    Vouched,
     /// A token verified, its binding included.
     Token,
 }
@@ -59,6 +62,7 @@ impl Proof {
         match self {
             Proof::Claimed => "claimed",
             Proof::Placed => "placed",
+            Proof::Vouched => "vouched",
             Proof::Token => "token",
         }
     }

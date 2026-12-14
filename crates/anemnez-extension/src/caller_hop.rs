@@ -41,12 +41,18 @@ pub const HOPPED_NOT_PRESENTED: &str = "hopped-not-presented";
 /// The most products a call may hop through.
 pub const MAX_HOPS: usize = 4;
 
-/// How a hop's name was proven where it was judged: never a token's strength.
+/// How a hop's name was proven where it was judged: never a token's strength. Read before any sender writes more
+/// (readers first, D m/91867): `vouched`, and any word this reader doesn't know, is read as `placed`, never refused,
+/// so a newer sender's hop is still believed, at the most a hop's name carries. `token` stays malformed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Strength {
     Claimed,
     Placed,
+    /// A token's strength, which no hop carries: refused as malformed, never read down.
+    Token,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -103,13 +109,14 @@ impl Hop {
     /// The hop `bytes` carry, or why they don't read as one.
     ///
     /// # Errors
-    /// Why, in words: a field unknown or missing, a proof other than `claimed` or `placed`, a name that isn't a lane's.
+    /// Why, in words: a field unknown or missing, a proof that isn't a word, a name that isn't a lane's.
     pub fn from_metadata(bytes: &[u8]) -> Result<Hop, String> {
         let wire: Wire = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         let name = Name::new(&wire.name).map_err(|e| format!("name: {e}"))?;
         let proof = match wire.proof {
             Strength::Claimed => Proof::Claimed,
-            Strength::Placed => Proof::Placed,
+            Strength::Placed | Strength::Unknown => Proof::Placed,
+            Strength::Token => return Err("a token's strength, which no hop carries".to_owned()),
         };
         let chain = wire.chain.into_iter().map(|c| Code { identifier: c.identifier, team: c.team }).collect();
         Ok(Hop { name, proof, principal: wire.principal, chain })
