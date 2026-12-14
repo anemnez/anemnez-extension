@@ -422,7 +422,8 @@ fn log_tool() -> Tool {
 }
 
 /// One call's answer as an MCP tool result, `{content, structuredContent}`: `answer` is the reply in the proto3 JSON
-/// mapping, by its proto field names, as a face decodes it. Pure: the answer's `nonce` and time are handed in.
+/// mapping, by its proto field names as `anemnez-extension-client` decodes it, or by its JSON names, each field found
+/// by either. Pure: the answer's `nonce` and time are handed in.
 ///
 /// - **foreign** (the must no-unframed-foreign-text-on-mcp): each foreign value the reply reaches is shown only inside
 ///   [`crate::frame::foreign`]'s frame, in the text content and in `structuredContent` alike, named by its field and
@@ -436,7 +437,7 @@ fn log_tool() -> Tool {
 ///
 /// # Errors
 /// [`crate::frame::FRAME_NONCE_UNFIT`] or [`crate::frame::FRAME_NONCE_IN_TEXT`], as the frame said it: the host draws
-/// a fresh nonce ([`crate::frame::fresh_nonce`]) and asks again.
+/// a fresh nonce (`anemnez_extension_client::fresh_nonce`) and asks again.
 pub fn tool_result(tool: &Tool, answer: Value, nonce: &str, at_ms: u64) -> Result<Value, String> {
     let pretty = |value: &Value| serde_json::to_string_pretty(value).unwrap_or_default();
     if tool.reply.is_empty() {
@@ -447,8 +448,13 @@ pub fn tool_result(tool: &Tool, answer: Value, nonce: &str, at_ms: u64) -> Resul
         crate::frame::foreign(&who, crate::frame::Proof::Claimed, at_ms, words, nonce)
     };
     let answer = crate::said::framed(answer, &tool.reply, &frame)?;
-    let said =
-        tool.reply.said.as_deref().and_then(|f| answer.get(f)?.as_str().filter(|s| !s.is_empty()).map(|s| (f, s)));
+    // Said is found by either of its names, as each foreign field is (E m/92917, a-mark-found-by-either-name).
+    let said = tool.reply.said.as_deref().and_then(|f| {
+        tool.reply
+            .keys(&tool.reply.reply, f)
+            .into_iter()
+            .find_map(|key| answer.get(key)?.as_str().filter(|s| !s.is_empty()).map(|s| (key, s)))
+    });
     let text = match said {
         Some((field, said)) => {
             let mut rest = answer.clone();

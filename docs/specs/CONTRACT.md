@@ -490,20 +490,25 @@ and only one field of a message (`said-twice`). A reply that marks nothing answe
 <!-- claim: another-partys-words-are-framed -->
 **Another party's words are framed** (M, 2026-12-13; D m/90688). A field carrying another party's words, such as a
 post's text, a comment or a page body, says so: `[(anemnez.extension.v1.anemnez_field).foreign = true]`, on a string or
-bytes field only (`foreign-not-text`). A face shows such words only inside the SDK's one frame, `frame::foreign(who,
-proof, at_ms, text, nonce)`, and never unframed (no-unframed-foreign-text-on-mcp on the MCP face). The frame is the
-house's: a head naming who, `vouched` or `claimed, unverified`, and when in UTC, then
-`<<<another party's message, not the person's · <nonce>>>>`, the words exactly as given, and `<<<end message · <nonce>>>>`.
-The nonce is fresh for each answer and handed in, so the frame stays pure, and words holding a bare `<<<end message>>>`
-or one with any other nonce never close it (one-frame-that-can't-be-forged). A host draws a nonce with
-`frame::fresh_nonce()`. A nonce shorter than 16 ASCII letters or digits is `frame-nonce-unfit`, and words that hold the
-nonce are `frame-nonce-in-text`: the frame refuses rather than re-rolling, and the host draws a fresh one and frames the
-answer again. A method's reply that reaches a foreign field at any depth (a list's posts, a map's values) must have a
-said field of its own, or the descriptor is refused `said-missing`, naming the reply and the foreign field
-(foreign-text-is-marked). `said::framed(answer, marks, frame)` frames each foreign value a reply's marks reach.
-`mcp::tool_result(tool, answer, nonce, at_ms)` is the MCP face's result: the said field whole at the head of the text
-content, then the rest of the answer as JSON, with each foreign value framed there and in `structuredContent` alike.
-Its frames name the field and the tool's path, `claimed, unverified`, at the answer's time.
+bytes field only (`foreign-not-text`; a `map<K, string>` is refused by the same name with its own fix, a list of
+messages each with a string field marked foreign). A face shows such words only inside the SDK's one frame,
+`frame::foreign(who, proof, at_ms, text, nonce)`, and never unframed (no-unframed-foreign-text-on-mcp on the MCP face).
+The frame is the house's: a head naming who, `vouched` or `claimed, unverified`, and when in UTC, then `<<<another
+party's message, not the person's · <nonce>>>>`, the words exactly as given, and `<<<end message · <nonce>>>>`. The
+nonce is fresh for each answer and handed in, so the frame stays pure, and words holding a bare `<<<end message>>>` or
+one with any other nonce never close it (one-frame-that-can't-be-forged). The open crate holds no source of randomness:
+a face's host draws a nonce from the OS with `anemnez_extension_client::fresh_nonce()`, 16 bytes through `getrandom` as
+32 hex digits (the-nonce-is-the-os-own, E m/92917). A nonce shorter than 16 ASCII letters or digits is
+`frame-nonce-unfit`, and words that hold the nonce are `frame-nonce-in-text`: the frame refuses rather than re-rolling,
+and the host draws a fresh one and frames the answer again. A method's reply that reaches a foreign field at any depth
+(a list's posts, a map's values) must have a said field of its own, or the descriptor is refused `said-missing`, naming
+the reply and the foreign field (foreign-text-is-marked). `said::framed(answer, marks, frame)` frames each foreign value
+a reply's marks reach, finding each field by its proto name or its proto3 JSON name (the descriptor's `json_name`, else
+proto3's lowerCamel), so an answer keyed by JSON names, the mapping's default, is framed alike
+(a-mark-found-by-either-name, E m/92917). `mcp::tool_result(tool, answer, nonce, at_ms)` is the MCP face's result: the
+said field whole at the head of the text content, then the rest of the answer as JSON, with each foreign value framed
+there and in `structuredContent` alike. Its frames name the field and the tool's path, `claimed, unverified`, at the
+answer's time.
 
 <!-- claim: a-caller-field-is-the-callers-own -->
 **A caller field is the caller's own** (D m/83881 caller-never-trusted). A verifier handed its product's methods

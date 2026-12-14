@@ -124,6 +124,23 @@ impl Calls {
     }
 }
 
+/// The OS's random source didn't answer a nonce's draw: the face answers this call's error rather than frame with a
+/// weaker nonce.
+pub const NONCE_UNREAD: &str = "nonce-unread";
+
+/// A nonce for one answer's frames (`anemnez_extension::frame::foreign`, `anemnez_extension::mcp::tool_result`): 16
+/// bytes from the OS's own random source (`getrandom`), as 32 lowercase hex digits (`frame::nonce_of`). The open crate
+/// takes the nonce as a value and holds no source of randomness; a face draws one here for each answer, and again on
+/// `frame-nonce-in-text` (E m/92917, the-nonce-is-the-os-own).
+///
+/// # Errors
+/// [`NONCE_UNREAD`], with the OS's reason, when the source doesn't answer.
+pub fn fresh_nonce() -> Result<String, String> {
+    let mut draw = [0_u8; 16];
+    getrandom::fill(&mut draw).map_err(|e| format!("{NONCE_UNREAD}: the OS's random source didn't answer ({e})"))?;
+    Ok(anemnez_extension::frame::nonce_of(draw))
+}
+
 /// Why `args_json` isn't `input`, naming a key and the kinds of value only, never a value (E m/41989): serde quotes a
 /// mistyped value (`invalid type: string "…"`), and a token or a person's text passed into the wrong field would reach
 /// the caller's transcript. A top-level key the message lacks, or whose JSON kind the field can never take, is named;
@@ -427,3 +444,7 @@ mod client_tests;
 #[cfg(test)]
 #[path = "carries_tests.rs"]
 mod carries_tests;
+
+#[cfg(test)]
+#[path = "nonce_tests.rs"]
+mod nonce_tests;

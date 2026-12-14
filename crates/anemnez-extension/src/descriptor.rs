@@ -248,6 +248,10 @@ pub enum DescriptorRefusal {
     SaidTwice(String, String, String),
     /// A field that isn't a string or bytes says `foreign` (the field named): only words are another party's.
     ForeignNotText(String),
+    /// A `map<K, string>` or `map<K, bytes>` says `foreign` (the field named): named `foreign-not-text` as any other
+    /// field that isn't words, with a fix of its own, since its values have no field to mark (E m/92917,
+    /// a-map-of-words).
+    ForeignMapOfText(String),
     /// One field says both `said` and `foreign` (the field named): said is shown outside the frame and foreign inside
     /// it, so the mark would let another party's words pass as the server's own (D m/92900 never-both).
     SaidAndForeign(String),
@@ -345,7 +349,7 @@ impl DescriptorRefusal {
             Self::FilledNotInput(_) => "filled-not-input",
             Self::SaidNotString(_) => "said-not-string",
             Self::SaidTwice(..) => "said-twice",
-            Self::ForeignNotText(_) => "foreign-not-text",
+            Self::ForeignNotText(_) | Self::ForeignMapOfText(_) => "foreign-not-text",
             Self::SaidAndForeign(_) => "said-and-foreign",
             Self::SaidMissing(..) => "said-missing",
             Self::GuidanceTooLong(..) => "guidance-too-long",
@@ -430,6 +434,10 @@ impl DescriptorRefusal {
                 "{p}: foreign-not-text: foreign marks another party's words, a string or bytes; mark the field that \
                  holds the words"
             ),
+            Self::ForeignMapOfText(p) => format!(
+                "{p}: foreign-not-text: foreign marks another party's words, a string or bytes, and a map's values have \
+                 no field to mark; hold the words in a list of messages, each with a string field marked foreign"
+            ),
             Self::SaidMissing(reply, field) => format!(
                 "{reply}: said-missing: it carries another party's words in {field} and no words of its own; add a \
                  string field marked said and word the answer there, so a face shows the server's words beside the \
@@ -464,6 +472,7 @@ impl std::fmt::Display for DescriptorRefusal {
             | Self::SaidNotString(_)
             | Self::SaidTwice(..)
             | Self::ForeignNotText(_)
+            | Self::ForeignMapOfText(_)
             | Self::SaidAndForeign(_)
             | Self::SaidMissing(..) => f.write_str(self.name()),
             Self::FilledUnknown(path, number) => {
