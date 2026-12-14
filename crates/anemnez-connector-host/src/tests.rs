@@ -545,3 +545,38 @@ fn a_list_entry_egress_check_refuses_never_builds_a_client() {
     let dial: Arc<dyn Dial> = Arc::new(TcpDial);
     assert!(matches!(Client::with_dial(Vec::new(), roots(&pki), dial, clock.clock()), Err(BuildError::Empty)));
 }
+
+/// [a-refusal-names-the-host-only] (D m/92887): a refusal says a URL's scheme, host and port, never its path, query or
+/// userinfo, since a vendor's signed redirect or a caller's tokened URL is a working link while it lasts. Red with any
+/// refusal holding the whole URL.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_names_the_host_never_the_path_query_or_credential() {
+    let pki = pki(&[NAME]);
+    let w = world(&[443], &pki);
+    serve(&w.net, 443, &pki, |_| {
+        redirect(&format!("https://{NAME}:8443/dl/secret-path?X-Amz-Signature=sig-secret#frag"))
+    });
+    let send = |u: String| w.client.send(get(u));
+    let refusals = [
+        refused(w.client.send(get(url(443, "/"))).await),
+        refused(send(format!("http://{NAME}/hook/token-secret?sig=sig-secret")).await),
+        refused(send("https://user:pass-secret@ bad host/x?sig=sig-secret".into()).await),
+        refused(send("not a url/path-secret?sig=sig-secret".into()).await),
+    ];
+    for refusal in &refusals {
+        let said = format!("{refusal:?} {}", refusal.fix());
+        for secret in ["secret-path", "sig-secret", "token-secret", "pass-secret", "frag"] {
+            assert!(!said.contains(secret), "{secret} said in {said}");
+        }
+    }
+    assert!(
+        matches!(&refusals[0], Refused::RedirectOffList { to } if to == &format!("https://{NAME}:8443")),
+        "{:?}",
+        refusals[0]
+    );
+    assert!(
+        matches!(&refusals[1], Refused::NotHttps { url } if url == &format!("http://{NAME}:80")),
+        "{:?}",
+        refusals[1]
+    );
+}

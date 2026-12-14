@@ -106,10 +106,11 @@ pub enum BuildError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Refused {
-    /// Not a URL at all.
+    /// Not a URL at all: what it said, up to its host, never past it ([`unparsed`]).
     Malformed {
         url: String,
     },
+    /// Its scheme, host and port only ([`said_origin`]).
     NotHttps {
         url: String,
     },
@@ -126,7 +127,8 @@ pub enum Refused {
         host: String,
         port: u16,
     },
-    /// A redirect to a URL off the list: never dialled (D's [no-redirect-off-list]).
+    /// A redirect to a URL off the list: never dialled (D's [no-redirect-off-list]). `to` is its scheme, host and port
+    /// alone, the host to list: a vendor's redirect often carries a signed query, a working link while it lasts.
     RedirectOffList {
         to: String,
     },
@@ -435,7 +437,7 @@ impl Client {
         let loopback = run_time.iter().filter(|r| r.loopback).map(|r| &r.entry);
         match admit(loopback, url, "http") {
             Ok(()) => Ok(()),
-            Err(Refused::NotListed { .. }) => Err(Refused::NotHttps { url: url.as_str().to_owned() }),
+            Err(Refused::NotListed { .. }) => Err(Refused::NotHttps { url: said_origin(url) }),
             Err(refused) => Err(refused),
         }
     }
@@ -444,7 +446,7 @@ impl Client {
     pub async fn send(&self, request: Request) -> Outcome {
         let url = match Url::parse(&request.url) {
             Ok(url) => url,
-            Err(_) => return Outcome::Refused(Refused::Malformed { url: request.url }),
+            Err(_) => return Outcome::Refused(Refused::Malformed { url: unparsed(&request.url) }),
         };
         if let Err(refused) = self.admit_request(&url) {
             return Outcome::Refused(refused);
@@ -505,7 +507,7 @@ impl Client {
             };
             drop(opened);
             if self.admit(&next, "https").is_err() {
-                return Err(Failed::Refused(Refused::RedirectOffList { to: next.as_str().to_owned() }));
+                return Err(Failed::Refused(Refused::RedirectOffList { to: said_origin(&next) }));
             }
             // 301, 302 and 303 turn a write into a GET without a body, as every client does; 307 and 308 keep both.
             if matches!(status, StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND | StatusCode::SEE_OTHER)
@@ -551,7 +553,7 @@ impl Client {
         written: &AtomicBool,
     ) -> Result<Opened, Failed> {
         let (Some(Host::Domain(host)), Some(port)) = (url.host(), url.port_or_known_default()) else {
-            return Err(Failed::Refused(Refused::NotHttps { url: url.as_str().to_owned() }));
+            return Err(Failed::Refused(Refused::NotHttps { url: said_origin(url) }));
         };
         let name = match ServerName::try_from(host.to_owned()) {
             Ok(name) => name,
@@ -598,7 +600,7 @@ impl Client {
         }
         let out = match out.body(sending) {
             Ok(out) => out,
-            Err(e) => return Err(Failed::Refused(Refused::NotHttps { url: format!("{url}: {e}") })),
+            Err(e) => return Err(Failed::Refused(Refused::NotHttps { url: format!("{}: {e}", said_origin(url)) })),
         };
         written.store(true, Ordering::SeqCst);
         let response = match sender.send_request(out).await {
@@ -749,14 +751,44 @@ fn default_port(scheme: &str) -> Option<u16> {
     }
 }
 
+/// What a refusal may say of a URL: its scheme, host and port, never its path, query, fragment or userinfo (D m/92887
+/// [a-refusal-names-the-host-only]). A vendor's redirect, or a caller's webhook, carries a signed query or a token in
+/// its path, a working link while it lasts, and a refusal reaches logs, Health and callers.
+fn said_origin(url: &Url) -> String {
+    match origin_of(url) {
+        (Some(host), Some(port)) => format!("{}://{host}:{port}", url.scheme()),
+        (Some(host), None) => format!("{}://{host}", url.scheme()),
+        (None, _) => format!("{}:", url.scheme()),
+    }
+}
+
+/// What a refusal may say of a string that didn't parse as a URL: up to its host, with any userinfo cut out, so no
+/// path, query or credential in it is said. At most [`UNPARSED_SAID`] characters.
+fn unparsed(said: &str) -> String {
+    let said = said.split(['?', '#']).next().unwrap_or_default();
+    let said = match said.find("://") {
+        Some(at) => {
+            let (scheme, rest) = said.split_at(at + 3);
+            let authority = rest.split('/').next().unwrap_or_default();
+            let host = authority.rsplit('@').next().unwrap_or_default();
+            format!("{scheme}{host}")
+        }
+        None => said.split('/').next().unwrap_or_default().rsplit('@').next().unwrap_or_default().to_owned(),
+    };
+    said.chars().take(UNPARSED_SAID).collect()
+}
+
+/// How much of an unparsed URL a refusal says.
+const UNPARSED_SAID: usize = 120;
+
 /// Whether `url` may be dialled: `scheme` (https for a request, wss for a stream), a name (never an IP literal), on
 /// the list, no userinfo.
 fn admit<'a>(mut list: impl Iterator<Item = &'a Egress>, url: &Url, scheme: &str) -> Result<(), Refused> {
     if url.scheme() != scheme {
         return Err(if scheme == "wss" {
-            Refused::NotWss { url: url.as_str().to_owned() }
+            Refused::NotWss { url: said_origin(url) }
         } else {
-            Refused::NotHttps { url: url.as_str().to_owned() }
+            Refused::NotHttps { url: said_origin(url) }
         });
     }
     if !url.username().is_empty() || url.password().is_some() {
@@ -766,7 +798,7 @@ fn admit<'a>(mut list: impl Iterator<Item = &'a Egress>, url: &Url, scheme: &str
         Some(Host::Domain(name)) => name.to_owned(),
         Some(Host::Ipv4(ip)) => return Err(Refused::IpLiteral { host: ip.to_string() }),
         Some(Host::Ipv6(ip)) => return Err(Refused::IpLiteral { host: ip.to_string() }),
-        None => return Err(Refused::NotHttps { url: url.as_str().to_owned() }),
+        None => return Err(Refused::NotHttps { url: said_origin(url) }),
     };
     let port = url.port_or_known_default().unwrap_or(443);
     if list.any(|entry| entry.host == host && entry.port == port) {
