@@ -999,8 +999,26 @@ tool and the API answer from one specification (AX4c).
   name, so `stores` and `volumes` are whole (`at_most` 64).
 - **Bytes no store claims** (D's should bytes-no-store-claims): `undeclared_bytes`, from the same walk, absent when the
   walk didn't run whole.
+- **Gc collects by policy, as a named job** (PRODUCT_ARCHITECTURE §5.5 `resources gc [--store <name>] [--dry-run]`;
+  ergon:M/resources-face head 5a). `Gc` is long work: its descriptor says `runs_to_completion`, with its own
+  `bound_secs`, and its effect `write`, so a product that states `jobs_served` holds it as a job (§7,
+  a-product-holds-its-long-calls) and a face starts it through `Jobs.Start` and reads it by `Jobs.Get`, whose reply is
+  `ResourcesGcOutcome` itself. A dry run is the same job with `dry_run` said, so a caller never branches: it frees
+  nothing and names what a real run would free, store by store. Its request is the CLI's two flags, one for one; an
+  empty `store` is every declared store, and an undeclared one is refused `store-unknown`, naming the declared ones.
+- **What a GC may free** (resources/gc-limits, claimed in PRODUCT_ARCHITECTURE §5.5): never a `state` or `data` store
+  (listed in the outcome, `GC_HOW_NOT_RUN`, kept `GC_KEPT_STATE_NEVER` or `GC_KEPT_DATA_NEVER`), never work not yet on
+  its remote (`GC_KEPT_NOT_ON_REMOTE`), and "last used" is read from the tool's own record, never file times: an entry
+  the record doesn't say is kept (`GC_KEPT_LAST_USE_UNREAD`). A row an event made ends only by a transition, never a
+  sweep (`GC_KEPT_IN_USE`). A log store compacts through its own kernel (hydramq-log-kernel's Retention,
+  `GC_HOW_LOG_COMPACTION`) and a consensus group by snapshot (`GC_HOW_SNAPSHOT`). Bytes no declared store owns are a
+  finding on Health, never deleted: the outcome says them in `said`.
+- **The outcome is read by value:** each store says the bytes and files it freed (on a dry run, would free) and the
+  bytes it kept, each optional, so unread is absent and never 0; why it kept them (`GcKept`, by the rule that kept the
+  most, the rest in `kept_said`) and how it was collected (`GcHow`) are enums whose zero is `UNREAD`, never read as safe
+  to free or as collected. The outcome names its host and instance, and its `stores` are whole (`at_most` 64).
 - **Order:** this contract (head 3); then anemnez-service serves `Resources` and its CLI's `resources usage` (head 4);
-  then `gc` as a named job (rule 14), its own head.
+  then `Gc`'s contract (head 5a, here), and anemnez-service runs it as a job with `resources gc` (head 5b).
 
 ## 3. The fixture: `anemnez-extension-fixture`
 
