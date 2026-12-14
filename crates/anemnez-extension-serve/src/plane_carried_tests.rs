@@ -2,7 +2,7 @@
 //! judgement on [`HttpReads`], and through [`ApiPlaneLayer`], where it alone reaches the product's own HTTP routes.
 
 use crate::accepted::Judged;
-use crate::plane::{ApiPlaneLayer, HttpReads, Reads};
+use crate::plane::{ApiPlaneLayer, Far, HttpReads, Reads};
 use crate::plane_tests::{Seen, carried};
 
 /// A product's declared carried reads admit a GET or HEAD at a prefix or under it by whole segments, on a plain path,
@@ -63,7 +63,10 @@ async fn the_layer_lets_a_carried_get_reach_a_declared_http_read_alone() {
         let response = service.call(request).await.expect("answered");
         (response.status(), seen.got().is_some())
     }
-    let declared = ApiPlaneLayer::new(Reads::default()).http_reads(HttpReads::of(["/files"]).expect("plain"));
+    // The far rule names every path sent, so each carried call meets the HTTP reads rule this row judges (since
+    // NO_FAR_RULE_ENFORCED, a plane naming none refuses it first).
+    let named = || ApiPlaneLayer::new(Reads::default()).far(Far::Named(&["/files/a", "/admin", "/files/../x"]));
+    let declared = named().http_reads(HttpReads::of(["/files"]).expect("plain"));
     assert_eq!(sent(&declared, http::Method::GET, "/files/a").await, (http::StatusCode::OK, true), "served");
     assert_eq!(sent(&declared, http::Method::HEAD, "/files/a").await, (http::StatusCode::OK, true), "served");
     for (method, path) in
@@ -73,6 +76,6 @@ async fn the_layer_lets_a_carried_get_reach_a_declared_http_read_alone() {
         assert!(!reached, "{method} {path}: refused before any route");
         assert_ne!(status, http::StatusCode::OK, "{method} {path}");
     }
-    let undeclared = ApiPlaneLayer::new(Reads::default());
+    let undeclared = named();
     assert!(!sent(&undeclared, http::Method::GET, "/files/a").await.1, "none declared: refused as today");
 }

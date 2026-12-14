@@ -103,6 +103,8 @@ mod plane_products_tests;
 #[cfg(test)]
 mod plane_tests;
 #[cfg(test)]
+mod plane_unruled_tests;
+#[cfg(test)]
 mod principal_door_tests;
 #[cfg(test)]
 mod principal_tests;

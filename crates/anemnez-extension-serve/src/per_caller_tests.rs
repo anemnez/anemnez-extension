@@ -106,7 +106,12 @@ async fn called(
     use tower_layer::Layer as _;
     use tower_service::Service as _;
     let kept = Kept::default();
-    let mut service = ApiPlaneLayer::new(Reads::of(descriptor)).visible(visible).layer(kept.clone());
+    // The plane names its far rule, admitting the one method these rows call, so a carried call reaches the rules
+    // they judge (since NO_FAR_RULE_ENFORCED, a plane naming none refuses it first).
+    let mut service = ApiPlaneLayer::new(Reads::of(descriptor))
+        .visible(visible)
+        .far(crate::plane::Far::Named(&[LAND]))
+        .layer(kept.clone());
     let mut request = http::Request::builder()
         .uri(LAND)
         .header("content-type", "application/grpc")
