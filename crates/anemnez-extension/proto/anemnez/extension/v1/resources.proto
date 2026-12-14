@@ -21,6 +21,7 @@ service Resources {
   // method's `ResourcesGcOutcome`; a dry run is a job too, so a caller never branches on the flag. A GC never touches a
   // `state` or `data` store, nor work not yet on its remote; a log store compacts through its own kernel and a consensus
   // group by snapshot. A store name the product doesn't declare is refused `store-unknown`, naming the declared ones.
+  // A run that reaches its bound ends there, and its outcome says what it freed so far, never nothing freed.
   rpc Gc(ResourcesGcRequest) returns (ResourcesGcOutcome) {
     option (anemnez_method) = {
       description: "Collect what each store's retention lets go, or with dry_run say what a real run would, and free nothing. Never a state or data store, nor work not yet on its remote. Long: a named job, its outcome each store's bytes freed and what it kept and why."
@@ -112,7 +113,8 @@ enum GcKept {
   GC_KEPT_STATE_NEVER = 1;
   // A `data` store: never touched by a GC.
   GC_KEPT_DATA_NEVER = 2;
-  // Its retention keeps it: younger than its age, or within its bytes or count.
+  // Its policy keeps it: each entry inside its retention, the store within its budget, and the volume at or above its
+  // floor (section 5.5, resources/gc-kinds), so nothing more is freed.
   GC_KEPT_WITHIN_POLICY = 3;
   // Work not yet on its remote: only the remote is sacred, so what isn't there yet is kept.
   GC_KEPT_NOT_ON_REMOTE = 4;
@@ -134,6 +136,12 @@ enum GcHow {
   GC_HOW_SNAPSHOT = 3;
   // Not collected: a `state` or `data` store, never touched; `kept_why` says which.
   GC_HOW_NOT_RUN = 4;
+  // Trimmed to its byte budget, every entry inside its retention: the oldest by its record first, since age ranks and
+  // never gates (section 5.5, resources/gc-kinds; E's must a-budget-trim-has-a-name).
+  GC_HOW_BUDGET = 5;
+  // Trimmed for the volume's floor, until its free bytes stood at or above it, every entry inside its retention and
+  // the store within its budget: the oldest by its record first. `kept_said` says the floor and where it stood.
+  GC_HOW_FLOOR = 6;
 }
 
 // One volume, as one reading of it said it.
