@@ -213,6 +213,51 @@ intent and is written once, a recovery supersedes an unanswered intent and survi
 dropped is never sent again, one whose intent aged out is still settled, a stalled log is unclear at its bound, and
 a record written before the lift reads the same.
 
+### 1b. The chat send loop (anemnez_connector_host::chat, feature `chat`; S's one-send-machine, M m/92407)
+
+One send of a chat message, from the API's ask to what it came to, once for every chat connector: Slack's and
+Telegram's `send` each kept this loop (rule 2). A message is one or more parts, in order, and each part is one call on
+the calls log (§1a), run by the call host through [`Logged`] (the chain: an intent under the lead's term before
+anything leaves, a second call of a key refused as the first, the outcome written once, only by the call that wrote or
+recovers it). The loop is:
+
+1. **Each part, in order, answered from the log first.** A part already on the log is never sent again: settled, it is
+   what it came to; dropped, it is refused `call-dropped` with its fix. Unread, the send stops there `calls-unread`,
+   since nothing can say whether the part is a call already.
+2. **The lead before the gate.** A bot this instance doesn't hold sends nothing and asks no one: `not-leading`, by name.
+3. **The gate once per send.** `decide_host` is asked when the first part would leave, never before (a send answered
+   whole from the log asks no one), and every part after it leaves under that grant, kept on its intent. A refusal is
+   every unmet precondition, a silent consent named in a refused grant's why.
+4. **One deadline for the whole send,** taken once: each part, and the gate, has what is left of it, inside the
+   caller's bound (rule 4, inner shorter).
+5. **What a part came to is read from the log by value** once its run ends, the run's own end only when nothing was
+   written. A part that didn't land stops the send: the parts before it are said as landed, the parts after it aren't
+   sent.
+
+What stays the adapter's, each as a predicate or its wire, never a copy of the loop:
+
+- **Its parts and their keys.** How a message splits, and each part's key. Slack's one part keeps `<binding>/<intent>`,
+  as its records were written; Telegram's are `<binding>/<intent>#<n>`. A key the loop is handed is the key it uses.
+- **Its wire** ([`Wire`]): the lead (a bot's lease), the send, the read-back by marker, what a settled call came to, and
+  a recovery's regate. Pacing is the wire's, through `buckets_host::Pacing` (§2).
+- **What an unanswered part is.** A part whose intent stands unanswered and that no call here is running crashed between
+  its send and its answer. A connector that reads back (Slack: its marker in the message's metadata) says it `unclear`
+  and leaves it to recovery, which reads it back; one that can't (Telegram: `sendMessage` carries no marker) settles it
+  `unsettleable` now, never sent again. The loop asks the adapter's `Kind`: `ReadBack::None` settles, anything else is
+  recovery's.
+- **Its gate's words:** the method, target, resource, summary, binding and args `decide_host` judges.
+
+**A part in flight here is the first call.** The log's claim (§1a's chain) is the one in-flight set: a part another
+call here is running is refused `in-flight` with its fix, touching nothing, and an unanswered part is taken as crashed
+only when no call here claims it. Telegram's own `InFlight` goes for it, so the log answers whether a key is claimed
+(today `claim` and `release` are the crate's own).
+
+**A send is its parts in order, each once** (its claim, `a-send-is-its-parts-in-order-each-once`, is marked with the
+module's rows). A part on the log is answered from there and never sent again; the gate is
+asked once, when the first part would leave, and every part leaves under its grant; a part that doesn't land stops the
+send, the parts before it said as landed; and an unanswered part no call here runs is recovery's where it reads back,
+and unsettleable where it can't.
+
 ## 2. rate
 
 <!-- claim: a-rate-wait-is-capped -->
