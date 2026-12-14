@@ -82,8 +82,8 @@ pub mod protos {
     }
 
     /// Write each `(path, text)` of `files` under `root`, only when its bytes differ, stamped with the epoch: the one
-    /// writer for every crate that ships its protos as text (anemnez-forge's and anemnez-chat's `FILES`, and this
-    /// crate's own through [`write_all`]), so none keeps a copy and every one gets the stamp below.
+    /// writer for every crate that ships its protos as text (anemnez-forge's, anemnez-chat's and anemnez-tracker's
+    /// `FILES`, and this crate's own through [`write_all`]), so none keeps a copy and every one gets the stamp below.
     ///
     /// ```no_run
     /// // build.rs: the contract's protos, then forge's beside them.

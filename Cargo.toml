@@ -30,6 +30,8 @@ anemnez-trust = { path = "crates/anemnez-trust", version = "0.13", registry-inde
 anemnez-forge = { path = "crates/anemnez-forge", version = "0.13", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 # The chat-neutral contract (anemnez.chat.v1, CHAT.md; D m/79390): protos as text, beside extension.v1's, as forge's are.
 anemnez-chat = { path = "crates/anemnez-chat", version = "0.13", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
+# The tracker-neutral contract (anemnez.tracker.v1, TRACKER.md; D m/79437): protos as text, beside extension.v1's, as forge's are.
+anemnez-tracker = { path = "crates/anemnez-tracker", version = "0.13", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
 # The one clock, by version from Artichoke's index, never a git rev (C m/56838; ergon:E/clock-switch-hand-heads): each rev
 # is a crate of its own, and cargo picks one 0.1.x, as layout, sim and hydramq take it.
 anemnez-clock = { version = "0.1.55", registry-index = "sparse+http://127.0.0.1:7787/crates/index/" }
