@@ -30,6 +30,7 @@ pub mod log_events;
 pub mod many;
 pub mod mcp_face;
 pub mod opening;
+pub mod per_caller;
 pub mod plane;
 pub mod principal;
 pub mod repeat;
@@ -55,6 +56,7 @@ pub use log_events::{
     Method, ROLE_UNDECIDED, Revoke, UNJUDGED_READER, Unopened, house_of, local_or_far_house,
 };
 pub use many::Family;
+pub use per_caller::{HIDDEN_METADATA_KEY, HeldTo, Visible};
 pub use plane::{
     ApiPlaneLayer, Binder, BoundDecided, CarriedBound, Claimed, ClaimedMethods, ClaimedWrites, Far, FarSaid,
     LOCAL_NODE, ProductCaller, ProductCallers, Reads, Said, WouldRefuse, answer_refusal, api_admits, bound_admits,

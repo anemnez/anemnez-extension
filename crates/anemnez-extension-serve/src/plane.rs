@@ -34,6 +34,13 @@
 //!   closed ([`product_admits`]). A carried agent write still needs its bound token: a code identity never opens a
 //!   method that isn't `callers = PRODUCT`.
 //!
+//! - a call to a method of a product that answers per caller ([`ApiPlaneLayer::visible`]) is admitted, past every rule
+//!   above, by the kernel's `visible::judge`, the one function its Describe shows by (`shown-is-the-admission`): from
+//!   the caller's party ([`crate::per_caller::party`]: a product admitted by its method's allow-list, an agent carried
+//!   or stamped, the owner a local unstamped peer), the method's options and the product's grants. A method it hides is
+//!   refused with the why it is hidden with; an admitted one carries [`HeldTo`] on the request, its permission and, for
+//!   grants that couldn't be read, `grants-unread`.
+//!
 //! Which principal a call then runs as, and whether a grant covers it, is the product's own decision
 //! (`one-decision-per-call-at-the-product`); these rules only say who may reach it at all.
 
@@ -54,11 +61,13 @@ use anemnez_extension::peer::{
     PRODUCT_CALLERS_TWICE, PRODUCT_CALLERS_UNNAMED, REMOTE_PLANE_NO_FAR_RULE, Role, STAMP_NOT_FROM_AGORA,
 };
 use anemnez_extension::teaching::{RetryClass, Teaching, Whose, status_details};
+use anemnez_extension::visible;
 use tonic::body::BoxBody;
 
 use crate::accepted::Judged;
 use crate::digest::{BodyClock, Unbuffered, buffered, replay};
 use crate::journal::{CALL_METHOD, EVENTS_METHOD, WATCH_METHOD};
+use crate::per_caller::{HeldTo, Visible, party, principal_of};
 use hydramq_events::wire::RequestKind;
 
 /// The path prefix of the contract's `Describe` service, the one thing fabricd reads on the API plane.
@@ -91,11 +100,17 @@ pub enum PlaneRefusal {
     FarCallerNotHouse,
     ProductCallerConfined,
     RemotePlaneNoFarRule,
+    NotForAgent,
+    NotForOwner,
+    NotForProduct,
+    NotListed,
+    DeniedByDefault,
+    DeniedByGrant,
 }
 
 impl PlaneRefusal {
     /// Every refusal, in the one order [`PLANE_REFUSALS`] lists their names.
-    pub const ALL: [PlaneRefusal; 21] = [
+    pub const ALL: [PlaneRefusal; 27] = [
         PlaneRefusal::NotJudged,
         PlaneRefusal::FabricdReadsDescribeOnly,
         PlaneRefusal::StampNotFromAgora,
@@ -117,6 +132,12 @@ impl PlaneRefusal {
         PlaneRefusal::FarCallerNotHouse,
         PlaneRefusal::ProductCallerConfined,
         PlaneRefusal::RemotePlaneNoFarRule,
+        PlaneRefusal::NotForAgent,
+        PlaneRefusal::NotForOwner,
+        PlaneRefusal::NotForProduct,
+        PlaneRefusal::NotListed,
+        PlaneRefusal::DeniedByDefault,
+        PlaneRefusal::DeniedByGrant,
     ];
 
     /// Its name on the wire, as every reader matches it.
@@ -144,6 +165,12 @@ impl PlaneRefusal {
             PlaneRefusal::FarCallerNotHouse => FAR_CALLER_NOT_HOUSE,
             PlaneRefusal::ProductCallerConfined => PRODUCT_CALLER_CONFINED,
             PlaneRefusal::RemotePlaneNoFarRule => REMOTE_PLANE_NO_FAR_RULE,
+            PlaneRefusal::NotForAgent => visible::NOT_FOR_AGENT,
+            PlaneRefusal::NotForOwner => visible::NOT_FOR_OWNER,
+            PlaneRefusal::NotForProduct => visible::NOT_FOR_PRODUCT,
+            PlaneRefusal::NotListed => visible::NOT_LISTED,
+            PlaneRefusal::DeniedByDefault => visible::DENIED_BY_DEFAULT,
+            PlaneRefusal::DeniedByGrant => visible::DENIED_BY_GRANT,
         }
     }
 
@@ -217,6 +244,28 @@ impl PlaneRefusal {
                  served: its owner sets one (ApiFaces::far, or far_said to count first; Far::HouseOnly for a house \
                  product)",
             ),
+            PlaneRefusal::NotForAgent => Some(
+                "this method is for its product's owner or for other products, never an agent: an agent is never \
+                 shown it, and calls the methods its Describe shows it",
+            ),
+            PlaneRefusal::NotForOwner => Some(
+                "only products call this method, each named on its allow-list: call it from such a product, never from \
+                 the owner's own CLI",
+            ),
+            PlaneRefusal::NotForProduct => Some(
+                "only the product's owner calls this method, from their own CLI: a product never does, nor an agent",
+            ),
+            PlaneRefusal::NotListed => Some(
+                "this method's presence is hidden, so no agent face offers or admits it: its owner calls it from their \
+                 own CLI",
+            ),
+            PlaneRefusal::DeniedByDefault => Some(
+                "this method's own default is DENY and nothing loosens it yet: its product changes the method's \
+                 permission to offer it",
+            ),
+            PlaneRefusal::DeniedByGrant => {
+                Some("the product's grants deny this caller this method: its owner changes the grant to admit it")
+            }
         }
     }
 
@@ -245,7 +294,13 @@ impl PlaneRefusal {
             | PlaneRefusal::BoundDecidedNotAMethod
             | PlaneRefusal::HouseReadsFacesOnly
             | PlaneRefusal::FarCallerNotHouse
-            | PlaneRefusal::ProductCallerConfined => Whose::Caller,
+            | PlaneRefusal::ProductCallerConfined
+            | PlaneRefusal::NotForAgent
+            | PlaneRefusal::NotForOwner
+            | PlaneRefusal::NotForProduct
+            | PlaneRefusal::NotListed
+            | PlaneRefusal::DeniedByDefault
+            | PlaneRefusal::DeniedByGrant => Whose::Caller,
         }
     }
 
@@ -273,7 +328,13 @@ impl PlaneRefusal {
             | PlaneRefusal::HouseReadsFacesOnly
             | PlaneRefusal::FarCallerNotHouse
             | PlaneRefusal::ProductCallerConfined
-            | PlaneRefusal::RemotePlaneNoFarRule => self.name(),
+            | PlaneRefusal::RemotePlaneNoFarRule
+            | PlaneRefusal::NotForAgent
+            | PlaneRefusal::NotForOwner
+            | PlaneRefusal::NotForProduct
+            | PlaneRefusal::NotListed
+            | PlaneRefusal::DeniedByDefault
+            | PlaneRefusal::DeniedByGrant => self.name(),
         }
     }
 
@@ -985,8 +1046,8 @@ pub fn said_on(name: &'static str, path: &str) -> String {
 
 /// Every name the API plane refuses with, at a call or when the plane is built: the one list [`said`] and [`taught`]
 /// answer for, held by a row that reads this file's own refusals, so a new name can't go untaught (D m/30986).
-pub const PLANE_REFUSALS: [&str; 21] = {
-    let mut names = [""; 21];
+pub const PLANE_REFUSALS: [&str; 27] = {
+    let mut names = [""; 27];
     let mut i = 0;
     while i < PlaneRefusal::ALL.len() {
         names[i] = PlaneRefusal::ALL[i].name();
@@ -1040,6 +1101,7 @@ pub struct ApiPlaneLayer {
     bound: BoundDecided,
     far: Option<FarRule>,
     unruled: Unruled,
+    visible: Option<Visible>,
 }
 
 impl ApiPlaneLayer {
@@ -1054,7 +1116,21 @@ impl ApiPlaneLayer {
             bound: BoundDecided::default(),
             far: None,
             unruled: Unruled::default(),
+            visible: None,
         }
+    }
+
+    /// The same, admitting each call to an offered method by `visible`, the judgment the product's per-caller Describe
+    /// shows by ([`Describe::visible`](crate::Describe::visible)): a method it hides from the caller is refused with
+    /// that why, and an admitted call carries [`HeldTo`] (`shown-is-the-admission`).
+    #[must_use]
+    pub fn visible(self, visible: Visible) -> ApiPlaneLayer {
+        ApiPlaneLayer { visible: Some(visible), ..self }
+    }
+
+    /// The same, judged by `visible` when there is one: what [`crate::serve`] hands from the faces' Describe.
+    pub(crate) fn visible_of(self, visible: Option<Visible>) -> ApiPlaneLayer {
+        ApiPlaneLayer { visible, ..self }
     }
 
     /// The same, reading a carried `Events/Call`'s body within [`crate::digest::BODY_WITHIN`] on `clock`, past it refused
@@ -1137,6 +1213,7 @@ impl<S> tower_layer::Layer<S> for ApiPlaneLayer {
             bound: self.bound.clone(),
             far: self.far.clone(),
             unruled: self.unruled.clone(),
+            visible: self.visible.clone(),
         }
     }
 }
@@ -1158,6 +1235,7 @@ pub struct ApiPlaneService<S> {
     bound: BoundDecided,
     far: Option<FarRule>,
     unruled: Unruled,
+    visible: Option<Visible>,
 }
 
 type BoxFuture<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'static>>;
@@ -1240,6 +1318,12 @@ where
                     .map(|claimed| claimed.map(Admitted::Claimed)),
             }
         };
+        // Admitted so far, a call to an offered method of a per-caller product is admitted by the one judgment its
+        // Describe shows by, or refused with the why it is hidden with (shown-is-the-admission).
+        let admitted = admitted.and_then(|admitted| {
+            let product = matches!(admitted, Some(Admitted::Product(_)));
+            held(self.visible.as_ref(), &request, product).map(|held| (admitted, held))
+        });
         // A carried caller's or a house reader's Events/Call, refused only for its path, is admitted by its request's
         // kind: the refusal it would hear otherwise is its role's own.
         let by_kind = match request.extensions().get::<Judged>().map(|j| j.role) {
@@ -1278,7 +1362,10 @@ where
                 })))
             }
             Err(name) => Either::Left(std::future::ready(Ok(forbidden(request.headers(), name, request.uri().path())))),
-            Ok(admitted) => {
+            Ok((admitted, held)) => {
+                if let Some(held) = held {
+                    request.extensions_mut().insert(held);
+                }
                 match admitted {
                     Some(Admitted::Claimed(claimed)) => {
                         request.extensions_mut().insert(claimed);
@@ -1292,6 +1379,32 @@ where
             }
         }
     }
+}
+
+/// What `visible` holds a call admitted by every other rule to: `None` for a product that doesn't answer per caller,
+/// a path it doesn't offer, or a caller of no party (fabricd, a house reader); else the permission and why
+/// `visible::judge` answers. `product` says the plane admitted it by its method's allow-list.
+///
+/// # Errors
+/// The why the method is hidden from this caller with, one of `visible::HIDDEN_WHYS`, each a [`PlaneRefusal`].
+fn held(
+    visible: Option<&Visible>,
+    request: &http::Request<BoxBody>,
+    product: bool,
+) -> Result<Option<HeldTo>, &'static str> {
+    let Some(visible) = visible else { return Ok(None) };
+    let role = request.extensions().get::<Judged>().map(|j| j.role);
+    let Some(party) = party(role, request.headers().contains_key(STAMP_METADATA_KEY), product) else { return Ok(None) };
+    let Some(seen) = visible.judge(party, principal_of(request.extensions()), request.uri().path()) else {
+        return Ok(None);
+    };
+    // The kernel's own admission, so the refusal is the why Describe hides it with, word for word.
+    let permission = seen.admits()?;
+    let why = match seen {
+        visible::Judged::Shown { why, .. } => why,
+        _ => "",
+    };
+    Ok(Some(HeldTo { party, permission, why }))
 }
 
 /// A plane refusal of a call to `path` as its caller reads it: [`refused`], PERMISSION_DENIED or HTTP 403.

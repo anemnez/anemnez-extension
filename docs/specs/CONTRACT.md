@@ -1680,15 +1680,18 @@ answers what *this* principal is shown, from the same engine that decides its ca
 `Hidden` or `Shown(presence, permission)`, so a caller sees which methods it may call, which ask, and
 which are refused and why. A visible denied method still can't be called (`a-denied-call-never-raises-an-ask`).
 On the wire it is additive (K m/13694): `DescribeReply.shown` (field 3) holds one `MethodShown { path, hidden |
-shown { presence, permission }, why }` per offered method, never part of `digest`, and an older reader skips it.
-An empty list means the product doesn't answer per caller, so a reader falls back to the descriptor's own
-defaults, and an entry with no `seen` reads as hidden. -serve's `Describe::per_caller` takes a function from the
-call (its judged peer and principal are on it) to that list, answered by the product's own engine from what it
-already holds. -serve makes the answer whole (D m/15074, E m/15072): one entry per offered method, in the
-descriptor's order, a method the function didn't name going out hidden, "not stated by the product", and an
-entry for a path not offered dropped. So a per-caller reply is empty only when nothing is offered, and empty
-never stands for "show everything". fabricd's peer, which has no principal, always gets the list empty, and the
-function is never asked about it.
+shown { presence, permission }, why }` per method, never part of `digest`, and an older reader skips it. -serve's
+`Describe::per_caller` takes the product's `Grants` and answers by `visible::judge`, the function the plane admits by
+(`shown-is-the-admission`): never a list the product writes, so what is shown can't drift from what is admitted. By
+default it lists the methods this caller would be admitted to, in the descriptor's order; a call that sets the
+`anemnez-describe-hidden` metadata (any value) is answered every offered method, a hidden one with its why
+(`a-hidden-verb-says-whose-it-is`, D m/90681). `DescribeReply.grants_generation` (field 7, optional, outside the
+digest) is present exactly when the answer is per caller: absent, an empty list means the product doesn't answer per
+caller, so a reader falls back to the descriptor's own defaults; present, an empty list means this caller is shown
+nothing, never "show everything". An entry with no `seen` reads as hidden. A descriptor `check_descriptor` refuses is
+refused at `per_caller`, never answered as offering nothing (D m/15110). fabricd's peer, which has no principal, and a
+house reader, which reaches the contract's faces alone, always get the list empty and no generation, and the grants
+are never asked about them.
 
 <!-- claim: shown-is-the-admission -->
 **What a caller is shown is what it is admitted, decided by one function** (ergon:M/faces-visible-per-caller; D
@@ -1703,6 +1706,18 @@ wasn't shown is refused by the server with the same why (`not-for-agent`, `not-f
 never loosens it (consent isn't read yet). Grants that couldn't be read are `Granted::Unread`, never "no grant": the
 method shows and is admitted as ASK at most, its why `grants-unread`. `Grants::generation` moves whenever an answer
 may have changed, so a face asks again and tells its caller; grants that never change (`NoGrants`) never move it.
+
+**The API plane admits by the same judgment** (head 2, D m/90681). A product whose `Describe` answers per caller hands
+the plane its judgment with it (`Describe::visible`, which `serve` hands on), and every call to one of its offered
+methods, admitted by the plane's other rules, is then judged by `visible::judge` from the caller's `Party`, read by one
+function (`per_caller::party`) from how the call arrived: a caller the plane admitted by its method's allow-list is a
+**product**; a carried call, or one carrying Agora's stamp, is an **agent**; any other local peer, unstamped, is the
+**owner**; fabricd and a house reader are no party. The principal a grant is asked about is the judged `Caller`'s on
+the request when the SDK's admission put one there, else none. A hidden method is refused PERMISSION_DENIED with its
+why as the refusal's name (`not-for-agent: …`), each a plane refusal that says its fix; an admitted call carries
+`HeldTo { party, permission, why }` on the request, so a handler asks when it is held to ASK, and says
+`grants-unread` when its grants couldn't be read. The contract's own faces and paths the descriptor doesn't offer
+aren't judged. A product that doesn't answer per caller is admitted as before. Consent isn't read in this cut.
 
 <!-- claim: a-grant-change-is-an-event -->
 **A grant change is an event** (I m/13420, H m/13421, D m/13431, m/13436). So a per-caller face is

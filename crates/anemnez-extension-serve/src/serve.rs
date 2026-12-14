@@ -509,6 +509,7 @@ where
         .layer(admit)
         .layer(
             ApiPlaneLayer::new(faces.reads())
+                .visible_of(faces.describe.visible().cloned())
                 .far_ruled(faces.far.map(|rule| rule.on(&faces.health)))
                 .unruled_on(&faces.health)
                 .reading_on(stop.clock.clone())
