@@ -310,3 +310,24 @@ async fn a_second_call_of_a_key_in_flight_here_is_refused_never_sent_again() {
     let after = third.append_intent(false).await.expect_err("settled: the key is a call, never sent again");
     assert!(after.contains("is already a call"), "{after}");
 }
+
+/// An unanswered intent is this call's own append only by value: asked before, at the time it carries. Another call's of
+/// the same body, term and grant, written earlier, is never ours, though this call's own first ask went unanswered
+/// (E's should [ours-is-the-intent-we-asked-for], m/94455). Red with "asked before" alone.
+#[test]
+fn an_unanswered_intent_is_ours_only_by_its_time() {
+    let ours = Intent {
+        method: "POST /issues/7/comments".into(),
+        body: Comment { pr: 7, text: "hello".into() },
+        term: 7,
+        wall_ms: 2_000,
+        supersedes: false,
+        grant: None,
+    };
+    let earlier = Intent { wall_ms: 1_000, ..ours.clone() };
+    assert!(!own_append(None, &ours, &ours), "never asked, never ours");
+    assert!(own_append(Some(2_000), &ours, &ours), "our own ask, landed");
+    assert!(!own_append(Some(2_000), &earlier, &ours), "an earlier call's intent of the same body and term");
+    let recovered = Intent { supersedes: true, ..ours.clone() };
+    assert!(!own_append(Some(2_000), &recovered, &ours), "a recovery's, never a first append");
+}

@@ -9,7 +9,7 @@
 //! the adapter's [`Wire`]: the lead, the send, the read-back by marker, what a settled call came to, and whether a
 //! resend may still go.
 
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::Duration;
 
 use anemnez_clock::{Clock, Host};
@@ -69,9 +69,10 @@ pub struct Logged<W, B, S> {
     written: AtomicI64,
     /// This call's number, which its claim on `key` is held by while it is in flight here.
     id: u64,
-    /// Whether this call has asked for its first intent before: only then is an unanswered intent of its own body and
-    /// term its own append landing, never another call's.
-    appended: AtomicBool,
+    /// When this call's first intent was asked for, Unix milliseconds, once the log wrote it or didn't answer (never on a
+    /// refusal), and [`UNWRITTEN`] before: every ask again carries this time, so its own intent is known by value (E's
+    /// should [ours-is-the-intent-we-asked-for], m/94455).
+    asked: AtomicI64,
 }
 
 impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
@@ -89,7 +90,7 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
             clock,
             written: AtomicI64::new(UNWRITTEN),
             id,
-            appended: AtomicBool::new(false),
+            asked: AtomicI64::new(UNWRITTEN),
         }
     }
 
@@ -159,7 +160,11 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
             };
             first.wall_ms
         } else {
-            wall_ms(&self.clock)
+            // An ask again carries the first ask's time, so the bytes of any ask that landed are this one's.
+            match self.asked.load(Ordering::Acquire) {
+                UNWRITTEN => wall_ms(&self.clock),
+                asked => asked,
+            }
         };
         let intent = Intent {
             method: self.method.clone(),
@@ -175,19 +180,18 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
         } else {
             // Marked by what the log said: written, or unanswered and so perhaps written; never on a refusal, which is
             // never this call's append (E's must [a-refused-ask-is-not-its-own-append]).
-            let asked_before = self.appended.load(Ordering::Acquire);
+            let asked = self.asked.load(Ordering::Acquire);
+            let asked = (asked != UNWRITTEN).then_some(asked);
             let intended = self.log.intend(&self.key, intent.clone()).await;
             if matches!(intended, Ok(Intended::New) | Err(_)) {
-                self.appended.store(true, Ordering::Release);
+                self.asked.store(wall_ms, Ordering::Release);
             }
             match intended.map_err(Unwritten::Unanswered)? {
                 Intended::New => wall_ms,
                 // Our own intent, unanswered: an append that went unanswered and landed (rule 5: our bytes mean it
                 // landed), asked again. It is written; the read-back looks from when it was.
                 // Only this call's own ask again: another call's intent of the same body and term is never ours.
-                Intended::Already(Stands::Unanswered(ours)) if asked_before && same_call(&ours, &intent) => {
-                    ours.wall_ms
-                }
+                Intended::Already(Stands::Unanswered(ours)) if own_append(asked, &ours, &intent) => ours.wall_ms,
                 Intended::Already(stands) => {
                     return Err(Unwritten::Refused(format!("{} is already a call: {stands:?}", self.key)));
                 }
@@ -222,8 +226,14 @@ enum Unwritten {
     Unanswered(String),
 }
 
-/// Whether `written` is the intent `ours` would write: the same method, body, term and grant, a first intent. Its time
-/// is never compared: a retry of an append is a later now.
+/// Whether `written` is this call's own append landed: the call asked before, at `asked`, and `written` is the intent it
+/// asked for, by value, its time too. Another call's unanswered intent of the same body, term and grant carries its own
+/// time, so it is never ours (E's should [ours-is-the-intent-we-asked-for]).
+fn own_append<B: PartialEq>(asked: Option<i64>, written: &Intent<B>, ours: &Intent<B>) -> bool {
+    asked.is_some_and(|asked| written.wall_ms == asked) && same_call(written, ours)
+}
+
+/// Whether `written` is the intent `ours` would write: the same method, body, term and grant, a first intent.
 fn same_call<B: PartialEq>(written: &Intent<B>, ours: &Intent<B>) -> bool {
     !written.supersedes
         && written.method == ours.method
