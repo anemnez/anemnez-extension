@@ -129,21 +129,39 @@ async fn the_intent_is_written_under_the_terms_lead_once_per_key() {
 /// bytes: it is written (rule 5), from the time it was, never refused as another call.
 #[tokio::test]
 async fn our_own_intent_asked_again_is_written() {
-    let (_dir, clock, log, _first, at) = written_then(SEC * 5).await;
-    let retried = logged(Scripted::new(&clock), &log, &clock);
-    retried.append_intent(false).await.expect("our own bytes: it landed");
-    assert_eq!(retried.written_ms(), Some(at), "from when it was written");
+    let (_dir, _clock, _log, first, at) = written_then(SEC * 5).await;
+    first.append_intent(false).await.expect("our own bytes: it landed");
+    assert_eq!(first.written_ms(), Some(at), "from when it was written");
+}
+
+/// A later call of a key whose first call is gone unanswered is never that call's own append, though its body and
+/// term are the same: it is refused, and what the first left unanswered is recovery's (T, direct m/1, 12-14). Red
+/// with `same_call` alone.
+#[tokio::test]
+async fn a_later_call_of_an_unanswered_key_is_refused_recovery_settles_it() {
+    let (_dir, clock, log, first, _at) = written_then(SEC * 5).await;
+    drop(first);
+    let later = logged(Scripted::new(&clock), &log, &clock);
+    let refused = later.append_intent(false).await.expect_err("never ours");
+    assert!(refused.contains("is already a call"), "{refused}");
+    assert_eq!(later.written_ms(), None, "nothing written, so it never sends");
 }
 
 #[tokio::test]
 async fn a_recovery_keeps_the_first_intents_time_and_asks_the_adapter_first() {
     let (_dir, clock, log, first, at) = written_then(SEC * 90).await;
+    let in_flight = logged(Scripted::new(&clock), &log, &clock);
+    let refused =
+        in_flight.append_intent(true).await.expect_err("the first is in flight here: never recovered under it");
+    assert!(refused.contains("in flight here"), "{refused}");
+    let key = first.key().to_owned();
+    drop(first);
     let withdrawn = logged(Scripted { regate: Err("consent withdrawn".into()), ..Scripted::new(&clock) }, &log, &clock);
     assert_eq!(withdrawn.append_intent(true).await, Err("consent withdrawn".into()));
-    assert!(matches!(log.stands(first.key()).await.expect("read"), Stands::Unanswered(i) if !i.supersedes));
+    assert!(matches!(log.stands(&key).await.expect("read"), Stands::Unanswered(i) if !i.supersedes));
     let recovered = logged(Scripted::new(&clock), &log, &clock);
     recovered.append_intent(true).await.expect("superseded");
-    let Stands::Unanswered(intent) = log.stands(first.key()).await.expect("read") else { panic!("unanswered") };
+    let Stands::Unanswered(intent) = log.stands(&key).await.expect("read") else { panic!("unanswered") };
     assert!(intent.supersedes);
     assert_eq!(intent.wall_ms, at, "the read-back looks from before the send that may have landed");
     assert_eq!(recovered.written_ms(), Some(at));
@@ -246,4 +264,26 @@ async fn written_then(after: Duration) -> (tempfile::TempDir, ManualClock, Log, 
     let at = first.written_ms().expect("written");
     clock.advance(after).await;
     (dir, clock, log, first, at)
+}
+
+/// A second call of one key while the first is in flight here is refused, never written as ours: with the same body
+/// and term it would read as our own append landed and send again (T, direct m/1, 12-14). The first, asked again, is
+/// still its own; once it settles and goes, the key is free. Red with `same_call` alone.
+#[tokio::test]
+async fn a_second_call_of_a_key_in_flight_here_is_refused_never_sent_again() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let clock = ManualClock::new();
+    let log = log(dir.path(), &clock);
+    let first = logged(Scripted::new(&clock), &log, &clock);
+    first.append_intent(false).await.expect("the first is written");
+    let second = logged(Scripted::new(&clock), &log, &clock);
+    let refused = second.append_intent(false).await.expect_err("the same key, in flight here");
+    assert!(refused.contains("in flight here"), "{refused}");
+    assert_eq!(second.written_ms(), None, "nothing written for the second, so it never sends");
+    first.append_intent(false).await.expect("the first, asked again, is its own append");
+    first.append_outcome(&Settled::Done(Landed::Answered)).await.expect("settled");
+    drop(first);
+    let third = logged(Scripted::new(&clock), &log, &clock);
+    let after = third.append_intent(false).await.expect_err("settled: the key is a call, never sent again");
+    assert!(after.contains("is already a call"), "{after}");
 }

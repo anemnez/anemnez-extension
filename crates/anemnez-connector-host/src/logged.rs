@@ -3,12 +3,13 @@
 //! intent and outcome kept by the one log, never a product's own (rule 2).
 //!
 //! The chain half is here, once: the intent is written under the holder's term, before anything leaves; a second call
-//! of the same key is refused as the first call; a recovery's intent supersedes the unanswered one, keeping its time
+//! of the same key is refused as the first call, whether it is in flight here or gone unanswered (recovery's), and only a
+//! call's own ask again reads its intent as landed; a recovery's intent supersedes the unanswered one, keeping its time
 //! so the read-back looks from before the send that may have landed; and the outcome is written once. The wire half is
 //! the adapter's [`Wire`]: the lead, the send, the read-back by marker, what a settled call came to, and whether a
 //! resend may still go.
 
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::time::Duration;
 
 use anemnez_clock::{Clock, Host};
@@ -52,6 +53,9 @@ pub trait Wire<S>: Send + Sync {
 /// The written time before any intent is: no wall clock says it.
 const UNWRITTEN: i64 = i64::MIN;
 
+/// Each call's own number in this process: what its claim on its key is held by.
+static CALLS: AtomicU64 = AtomicU64::new(1);
+
 /// One call: `wire`'s I/O, its intent and outcome on `log` at `key` (`<binding>/<intent>`).
 pub struct Logged<W, B, S> {
     wire: W,
@@ -63,19 +67,37 @@ pub struct Logged<W, B, S> {
     clock: Clock,
     /// When the call's first intent was written, Unix milliseconds: where a read-back looks from. [`UNWRITTEN`] before.
     written: AtomicI64,
+    /// This call's number, which its claim on `key` is held by while it is in flight here.
+    id: u64,
+    /// Whether this call has asked for its first intent before: only then is an unanswered intent of its own body and
+    /// term its own append landing, never another call's.
+    appended: AtomicBool,
 }
 
 impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
     /// The call `key`, sending `method` with `body` through `wire`, kept on `log`, each time on `clock`.
     #[must_use]
     pub fn new(wire: W, log: CallsLog<B, S>, key: String, method: String, body: B, clock: Clock) -> Self {
-        Logged { wire, log, key, method, body, grant: None, clock, written: AtomicI64::new(UNWRITTEN) }
+        let id = CALLS.fetch_add(1, Ordering::Relaxed);
+        Logged {
+            wire,
+            log,
+            key,
+            method,
+            body,
+            grant: None,
+            clock,
+            written: AtomicI64::new(UNWRITTEN),
+            id,
+            appended: AtomicBool::new(false),
+        }
     }
 
     /// The consent grant it goes out under, kept in its intent (`decide_host`'s Allow).
     #[must_use]
-    pub fn granted(self, grant: String) -> Self {
-        Logged { grant: Some(grant), ..self }
+    pub fn granted(mut self, grant: String) -> Self {
+        self.grant = Some(grant);
+        self
     }
 
     /// The adapter's wire.
@@ -103,6 +125,25 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
         let Some(lead) = self.wire.lead() else {
             return Err(format!("{}: this process doesn't lead, so nothing is written or sent", self.key));
         };
+        // Another call of this key in flight here is the first call: under one term, its intent would read as this
+        // one's own append landed, so this one is never written or sent (T, direct m/1, 12-14).
+        if self.log.claim(&self.key, self.id).is_err() {
+            return Err(format!(
+                "{} is already a call, in flight here: it is the first call, so this one writes and sends nothing, \
+                 and answers as that one does",
+                self.key
+            ));
+        }
+        let written = self.write_intent(lead, supersedes).await;
+        if written.is_err() {
+            // Refused before it was written: the key isn't this call's to hold.
+            self.log.release(&self.key, self.id);
+        }
+        written
+    }
+
+    /// [`Self::append_intent`] once the key is this call's: write it, or say why not.
+    async fn write_intent(&self, lead: Lead, supersedes: bool) -> Result<(), String> {
         let wall_ms = if supersedes {
             self.wire.regate().await?;
             let stands = self.log.stands(&self.key).await?;
@@ -125,11 +166,15 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
             self.log.supersede(&self.key, intent).await?;
             wall_ms
         } else {
+            let asked_before = self.appended.swap(true, Ordering::AcqRel);
             match self.log.intend(&self.key, intent.clone()).await? {
                 Intended::New => wall_ms,
                 // Our own intent, unanswered: an append that went unanswered and landed (rule 5: our bytes mean it
                 // landed), asked again. It is written; the read-back looks from when it was.
-                Intended::Already(Stands::Unanswered(ours)) if same_call(&ours, &intent) => ours.wall_ms,
+                // Only this call's own ask again: another call's intent of the same body and term is never ours.
+                Intended::Already(Stands::Unanswered(ours)) if asked_before && same_call(&ours, &intent) => {
+                    ours.wall_ms
+                }
                 Intended::Already(stands) => return Err(format!("{} is already a call: {stands:?}", self.key)),
             }
         };
@@ -142,7 +187,16 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
     /// # Errors
     /// The call isn't unanswered (unknown, or settled already), or the log refused.
     pub async fn append_outcome(&self, settled: &Settled) -> Result<(), String> {
-        self.log.settle(&self.key, self.wire.outcome_of(settled)).await
+        let said = self.log.settle(&self.key, self.wire.outcome_of(settled)).await;
+        self.log.release(&self.key, self.id);
+        said
+    }
+}
+
+/// A call dropped in flight lets its key go: recovery, never another call here, settles what it left unanswered.
+impl<W, B, S> Drop for Logged<W, B, S> {
+    fn drop(&mut self) {
+        self.log.release(&self.key, self.id);
     }
 }
 
