@@ -24,6 +24,7 @@
 //! Which principal a call runs as and whether a grant covers it stay the product's decision
 //! (`one-decision-per-call-at-the-product`). It reads the caller with anemnez-service `product::peer::caller`.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
@@ -70,6 +71,10 @@ pub(crate) fn replica_scope(describe: &Describe, events: &EventsFace) -> Result<
     }
 }
 
+/// The refusal of faces whose methods' `resource_from` reads a `{=name}` the product didn't hand
+/// ([`ApiFaces::resources_given`]), each named.
+pub const RESOURCE_GIVEN_UNHANDED: &str = "resource-given-unhanded";
+
 /// The packages the contract reserves: the API plane serves their faces itself, and never Lifecycle.
 pub const RESERVED_PACKAGES: [&str; 2] = ["anemnez.extension.", "anemnez.fabric."];
 
@@ -89,6 +94,9 @@ pub struct ApiFaces {
     products: crate::plane::ProductCallers,
     pub(crate) bound: crate::plane::BoundDecided,
     far: Option<crate::plane::FarRule>,
+    /// Each method's `resource_from`, filled at each call (CONTRACT.md §1): built with nothing handed, until
+    /// [`ApiFaces::resources_given`] hands the product's givens.
+    resources: crate::resource::Resources,
 }
 
 impl ApiFaces {
@@ -152,6 +160,16 @@ impl ApiFaces {
         // The descriptor's callers = PRODUCT methods, none allowed: a carried call to one is product-callers-unnamed
         // until the product names who may call it (D m/32983).
         let products = crate::plane::ProductCallers::of(describe.descriptor(), &[]).unwrap_or_default();
+        // Nothing handed yet: a template reading a given is said here, and each call to it refused by the given's name,
+        // until ApiFaces::resources_given hands it.
+        let (resources, unhanded) = crate::resource::Resources::unhanded(describe.descriptor());
+        if !unhanded.is_empty() {
+            tracing::error!(
+                refusal = RESOURCE_GIVEN_UNHANDED,
+                unhanded = %unhanded.join(", "),
+                "a resource_from reads a value the product hasn't handed: each call to it is refused until ApiFaces::resources_given"
+            );
+        }
         ApiFaces {
             describe,
             health,
@@ -161,6 +179,7 @@ impl ApiFaces {
             products,
             bound: crate::plane::BoundDecided::default(),
             far: None,
+            resources,
         }
     }
 
@@ -228,6 +247,18 @@ impl ApiFaces {
         // The faces' seal is kept, so a binder taken before this still binds (D m/45019).
         let bound = crate::plane::BoundDecided::of(self.describe.descriptor(), methods)?.sealed_as(&self.bound);
         Ok(ApiFaces { bound, ..self })
+    }
+
+    /// The same, each `{=name}` a method's `resource_from` reads filled from `given`: the product's own values (its
+    /// config, e.g. `host`), never a request's (M m/93708). Hand them at the product's start.
+    ///
+    /// # Errors
+    /// `resource-given-unhanded` and each `{=name}` a template reads that `given` doesn't hold, or holds empty, as
+    /// `<path>: {=name}`, so the product never serves a resource with a hole in it.
+    pub fn resources_given(self, given: BTreeMap<String, String>) -> Result<ApiFaces, (&'static str, String)> {
+        let resources = crate::resource::Resources::of(self.describe.descriptor(), given)
+            .map_err(|unhanded| (RESOURCE_GIVEN_UNHANDED, unhanded.join(", ")))?;
+        Ok(ApiFaces { resources, ..self })
     }
 
     /// The same, with the API plane answering callers from another host by `far`, before any service or other rule
@@ -417,7 +448,9 @@ where
 }
 
 /// The service an admission layer wraps: the plane's own layers around every route.
-pub type Planed = ApiPlaneService<DigestService<crate::reply_cap::ReplyCapService<tonic::service::Routes>>>;
+pub type Planed = ApiPlaneService<
+    DigestService<crate::resource::ResourceService<crate::reply_cap::ReplyCapService<tonic::service::Routes>>>,
+>;
 
 /// As [`serve`], with `admit` outermost: every request, Describe and Health's twin included, passes it before
 /// [`ApiPlaneLayer`] judges it (D m/5). Products don't call this themselves: anemnez-service's
@@ -497,6 +530,9 @@ where
     // Innermost: a reply is held to the caps the descriptor the faces serve states, below every product handler
     // (ergon:M/forge-open-reply-said; J m/88829: a cap nothing checks is no bound).
     let capped = crate::reply_cap::ReplyCapLayer::of(faces.describe.descriptor()).reading_on(stop.clock.clone());
+    // Under the digest, so a token-checked call's resource is read from the bytes its token binds, and above every
+    // handler: each call's resource, filled from its own bytes (CONTRACT.md §1, resource_from; M m/93708).
+    let resourced = crate::resource::ResourceLayer::new(faces.resources.clone()).reading_on(stop.clock.clone());
     // A product's HTTP routes are the fallback past every gRPC route, the faces' included, so the layers below judge
     // them as they judge a call (D m/30486).
     let accept_http1 = product.http.is_some();
@@ -524,6 +560,7 @@ where
                 }),
         )
         .layer(digested)
+        .layer(resourced)
         .layer(capped)
         .add_routes(routes)
         .add_service(pb::describe_server::DescribeServer::new(faces.describe))

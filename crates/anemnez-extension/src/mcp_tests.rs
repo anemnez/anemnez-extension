@@ -37,6 +37,7 @@ fn method(path: &str, options: MethodOptions, input: Vec<Field>) -> Method {
         path: path.into(),
         options,
         route_key: None,
+        resource_from: None,
         client_streaming: false,
         server_streaming: false,
         input,

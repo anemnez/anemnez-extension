@@ -25,6 +25,7 @@ pub mod mcp;
 pub mod media;
 pub mod options;
 pub mod peer;
+pub mod resource_from;
 pub mod signed;
 pub mod teaching;
 pub mod visible;
@@ -262,6 +263,10 @@ pub mod refusal {
     /// that isn't the caller's own, as its verified principal says (D m/83881 caller-never-trusted): refused on every
     /// face, the field's name following, never its value.
     pub const CALLER_FIELD_NOT_YOURS: &str = "caller-field-not-yours";
+    /// A call to a method that names its resource (`resource_from`, CONTRACT.md §1) whose request doesn't fill it: a
+    /// field empty, or holding `/`, `:`, a brace or a control character, or bytes that don't read (M m/93708). Refused
+    /// before anything judges the call, the field's name following, never its value.
+    pub const RESOURCE_UNREAD: &str = "resource-unread";
     /// `Cursor/Commit` through a position past the log's end (CONTRACT.md §2a): no client was handed it, and committing
     /// it would skip the items between for good. The end follows the name.
     pub const COMMIT_PAST_END: &str = "commit-past-end";

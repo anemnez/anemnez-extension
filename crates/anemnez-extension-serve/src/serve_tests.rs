@@ -418,6 +418,7 @@ pub(crate) fn land_options(effect: pb::Effect, callers: pb::Callers) -> pb::Meth
         bound_secs: Some(120),
         causes: vec!["train.landed".into()],
         repeat: Some(pb::Repeat { how: Some(pb::repeat::How::SameBy(pb::repeat::SameBy { field: "train".into() })) }),
+        resource_from: None,
     }
 }
 
