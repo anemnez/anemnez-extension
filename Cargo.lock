@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-chat"
-version = "0.13.32"
+version = "0.14.0"
 dependencies = [
  "anemnez-chat",
  "anemnez-extension",
@@ -47,14 +47,14 @@ dependencies = [
 
 [[package]]
 name = "anemnez-connector"
-version = "0.13.32"
+version = "0.14.0"
 dependencies = [
  "anemnez-clock",
 ]
 
 [[package]]
 name = "anemnez-connector-host"
-version = "0.13.32"
+version = "0.14.0"
 dependencies = [
  "anemnez-clock",
  "anemnez-config",
@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-extension"
-version = "0.13.32"
+version = "0.14.0"
 dependencies = [
  "anemnez-trust",
  "base64",
@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-extension-client"
-version = "0.13.32"
+version = "0.14.0"
 dependencies = [
  "anemnez-clock",
  "anemnez-extension",
@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-extension-fixture"
-version = "0.13.32"
+version = "0.14.0"
 dependencies = [
  "anemnez-clock",
  "anemnez-extension",
@@ -147,7 +147,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-extension-serve"
-version = "0.13.32"
+version = "0.14.0"
 dependencies = [
  "anemnez-clock",
  "anemnez-extension",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-forge"
-version = "0.13.32"
+version = "0.14.0"
 dependencies = [
  "anemnez-extension",
  "prost",
@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-tracker"
-version = "0.13.32"
+version = "0.14.0"
 dependencies = [
  "anemnez-extension",
  "prost",
@@ -240,7 +240,7 @@ dependencies = [
 
 [[package]]
 name = "anemnez-trust"
-version = "0.13.32"
+version = "0.14.0"
 
 [[package]]
 name = "anyhow"
