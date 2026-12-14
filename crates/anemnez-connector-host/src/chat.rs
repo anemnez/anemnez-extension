@@ -222,11 +222,36 @@ impl<B: Body + Sync, S: Body + Sync> Chat<B, S> {
                 };
             }
         };
-        // What it came to, from the log by value, judged again under the claim; the run's own end only when nothing
-        // was written.
-        match self.judge(&call).await {
-            Some(came) => came,
-            None => run_came(&settled),
+        self.ran(&call, &settled).await
+    }
+
+    /// What a part this call just ran came to, read from the log by value under its claim (E's musts
+    /// [a-known-end-is-not-a-crash] and [unread-after-a-run-may-have-sent]). The run knows its end, so nothing here is a
+    /// crash, and nothing is said unsent that may have left: an intent this call wrote that stands unanswered (its
+    /// outcome's append refused, or late) is settled with what the run came to, once more, and answered from that; a log
+    /// that doesn't answer is said as the run came to; nothing written is the run's own end.
+    async fn ran<W: Wire<S>>(&self, call: &Logged<W, B, S>, settled: &Settled) -> PartCame<S> {
+        let key = call.key();
+        let Ok(stands) = call.stand().await else {
+            // Unread, or (never, the claim being this call's) another's: what the run came to, as its wire says it.
+            return came_of(call.wire().outcome_of(settled));
+        };
+        match stands {
+            Stands::Unknown => run_came(settled),
+            Stands::Settled(intent, _) | Stands::Unanswered(intent) if intent.body != *call.body() => differs(key),
+            Stands::Settled(_, outcome) | Stands::AgedSettled(outcome) => came_of(outcome),
+            Stands::Unanswered(_) if call.written_ms().is_some() => {
+                if let Err(why) = call.append_outcome(settled).await {
+                    tracing::warn!(%why, %key, "a part's outcome wasn't written again: it is said as the run came to");
+                }
+                match self.log.stands(key).await {
+                    Ok(Stands::Settled(_, outcome)) => came_of(outcome),
+                    Ok(_) | Err(_) => came_of(call.wire().outcome_of(settled)),
+                }
+            }
+            // An intent this call didn't write: another's, crashed, as before the run.
+            Stands::Unanswered(_) => self.crashed(call).await,
+            Stands::Dropped => dropped::<B, S>(key),
         }
     }
 
@@ -257,11 +282,7 @@ impl<B: Body + Sync, S: Body + Sync> Chat<B, S> {
             Stands::Settled(intent, _) | Stands::Unanswered(intent) if intent.body != *ours => differs(key),
             Stands::Settled(_, outcome) | Stands::AgedSettled(outcome) => came_of(outcome),
             Stands::Unanswered(_) => self.crashed(call).await,
-            Stands::Dropped => PartCame::Refused {
-                name: CALL_DROPPED.into(),
-                why: format!("{key}'s records aged out of the calls log: it may have landed"),
-                fix: Stands::<B, S>::DROPPED_FIX.into(),
-            },
+            Stands::Dropped => dropped::<B, S>(key),
         })
     }
 
@@ -327,6 +348,14 @@ fn reads_back(kind: &Kind) -> bool {
 fn refused<M: Message, S>(message: &M, name: &str, why: String, fix: String, landed: Vec<S>) -> Came<S> {
     let unmet = Unmet { name: name.to_owned(), why, fix, whose: message.whose(name), card: None };
     Came::Refused { unmet: vec![unmet], landed }
+}
+
+fn dropped<B, S>(key: &str) -> PartCame<S> {
+    PartCame::Refused {
+        name: CALL_DROPPED.into(),
+        why: format!("{key}'s records aged out of the calls log: it may have landed"),
+        fix: Stands::<B, S>::DROPPED_FIX.into(),
+    }
 }
 
 fn differs<S>(key: &str) -> PartCame<S> {

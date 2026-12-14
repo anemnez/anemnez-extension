@@ -145,6 +145,10 @@ pub struct CallsLog<B, S> {
     /// Each key a call is in flight for in this process, and which call: a term is one holder's, so two calls of a key
     /// under one term are two in this process, and only the first is ever written (T, direct m/1, 12-14).
     flights: Arc<Mutex<BTreeMap<String, u64>>>, // lock: in-flight claims, served to no reader; held only to claim or let go
+    /// For the rows: the jobs the log refuses, by name and how many of that name pass first, each once, so a row sees
+    /// the log fail where it chose.
+    #[cfg(test)]
+    refusing: Arc<Mutex<Vec<(&'static str, usize)>>>, // lock: the rows' refusals, held only to add or take one
     of: std::marker::PhantomData<fn() -> (B, S)>,
 }
 
@@ -155,12 +159,34 @@ impl<B, S> Clone for CallsLog<B, S> {
             kind: self.kind,
             clock: self.clock.clone(),
             flights: Arc::clone(&self.flights),
+            #[cfg(test)]
+            refusing: Arc::clone(&self.refusing),
             of: std::marker::PhantomData,
         }
     }
 }
 
 impl<B, S> CallsLog<B, S> {
+    /// For the rows: the log's `what` job (`intend`, `stands` or `write`) is refused once, after `passing` more of that
+    /// name have been served.
+    #[cfg(test)]
+    pub(crate) fn refuse(&self, what: &'static str, passing: usize) {
+        self.refusing.lock().unwrap_or_else(PoisonError::into_inner).push((what, passing));
+    }
+
+    /// Whether the row asked that this `what` be refused now: its first ask of that name, once its passing are served.
+    #[cfg(test)]
+    fn refused(&self, what: &str) -> bool {
+        let mut refusing = self.refusing.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(at) = refusing.iter().position(|(asked, _)| *asked == what) else { return false };
+        if refusing[at].1 > 0 {
+            refusing[at].1 -= 1;
+            return false;
+        }
+        refusing.remove(at);
+        true
+    }
+
     /// Claim `key` for the call `by`: refused with the call that holds it, when another call of the key is in flight in
     /// this process. The same call claiming again is its own.
     pub(crate) fn claim(&self, key: &str, by: u64) -> Result<(), u64> {
@@ -206,7 +232,16 @@ impl<B: Body, S: Body> CallsLog<B, S> {
         settings: Settings,
     ) -> Result<(Self, Vec<String>), String> {
         let (log, cuts) = Owned::open(data, CALLS_DIR, settings)?;
-        Ok((CallsLog { log, kind, clock, flights: Arc::default(), of: std::marker::PhantomData }, cuts))
+        let log = CallsLog {
+            log,
+            kind,
+            clock,
+            flights: Arc::default(),
+            #[cfg(test)]
+            refusing: Arc::default(),
+            of: std::marker::PhantomData,
+        };
+        Ok((log, cuts))
     }
 
     /// Write `intent` as call `key`'s first record: [`Intended::New`] when written now, else where the call with that
@@ -235,6 +270,10 @@ impl<B: Body, S: Body> CallsLog<B, S> {
         what: &str,
         job: impl FnOnce(&mut Partition) -> T + Send + 'static,
     ) -> Result<T, String> {
+        #[cfg(test)]
+        if self.refused(what) {
+            return Err(format!("calls: {what}: refused, as the row asked"));
+        }
         let deadline = self.clock.now_mono() + LOG_WITHIN;
         match self.clock.timeout_at(deadline, self.log.with(job)).await {
             Ok(answered) => answered,

@@ -635,3 +635,5 @@ spoken_for("a-send-is-its-parts-in-order-each-once (landed first)", "chat::tests
 spoken_for("a-send-is-its-parts-in-order-each-once (lead first)", "chat::tests::a_bot_not_led_here_sends_nothing_and_asks_no_one")
 spoken_for("a-send-is-its-parts-in-order-each-once (gate refused)", "chat::tests::a_refused_gate_sends_and_writes_nothing")
 spoken_for("a-send-is-its-parts-in-order-each-once (stops)", "chat::tests::a_part_that_doesnt_land_stops_the_send")
+spoken_for("a-send-is-its-parts-in-order-each-once (a known end)", "chat::tests::a_part_whose_outcome_append_failed_once_is_settled_by_what_the_run_came_to")
+spoken_for("a-send-is-its-parts-in-order-each-once (never unsent after a run)", "chat::tests::a_log_silent_after_a_landed_run_never_says_nothing_was_sent")
