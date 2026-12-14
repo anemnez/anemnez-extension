@@ -96,7 +96,12 @@ pub enum FieldKind {
     Message(String),
 }
 
-fn fields_of(message: Option<&DescriptorProto>) -> Vec<Field> {
+/// The top-level fields of `message`, each as the descriptor reader names it: its kind, whether repeated, optional or a
+/// map, and its marks (`filled`, `said`, `foreign`). The one reader of a field's shape (rule 2): a face that takes a
+/// message from a descriptor set (the SDK's generated CLI, its served Resources) reads its fields here, never its own
+/// copy of the type table (ergon:M/descriptor-fields-public). `None` has no fields.
+#[must_use]
+pub fn fields_of(message: Option<&DescriptorProto>) -> Vec<Field> {
     use prost_types::field_descriptor_proto::{Label, Type};
     let Some(message) = message else {
         return Vec::new();
