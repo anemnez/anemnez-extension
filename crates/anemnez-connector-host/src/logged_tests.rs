@@ -374,3 +374,22 @@ async fn a_recovery_of_a_key_in_flight_here_is_refused_and_settles_nothing() {
     );
     first.append_outcome(&Settled::Done(Landed::Answered)).await.expect("the first settles its own");
 }
+
+/// A recovery's key is its own from its claim: refused by its own gate after its read-back finds nothing, it keeps the
+/// key and settles the intent it recovers, refused, so no lead recovers it again (E's must
+/// [a-refused-recovery-settles-its-key], m/94731). Red with a refusal letting a recovery's key go.
+#[tokio::test]
+async fn a_recovery_refused_its_resend_settles_the_intent_it_recovers() {
+    let (_dir, clock, log, crashed, _at) = written_then(SEC * 600).await;
+    drop(crashed);
+    let wire = Scripted { regate: Err("consent withdrawn".into()), found: Found::Absent, ..Scripted::new(&clock) };
+    let recovering = logged(wire, &log, &clock).recovering();
+    let request = Request { total_until: clock.clock().now_host() + SEC * 30, ..write_request(&clock) };
+    let call = Call::recover(request, SEC * 120, clock.clock().now_host(), anemnez_connector::call::Stamped::Elsewhere)
+        .expect("a write");
+    let handed = clock.clock();
+    let run = crate::call_host::run(call, &recovering, &handed);
+    let settled = clock.run_until(run, SEC * 600).await.expect("ended inside its bounds").0;
+    assert!(matches!(settled, Settled::Refused(_)), "{settled:?}");
+    assert!(matches!(log.stands(recovering.key()).await.expect("read"), Stands::Settled(..)), "settled, refused");
+}

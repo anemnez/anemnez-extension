@@ -148,9 +148,13 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
             ));
         }
         self.write_intent(lead, supersedes).await.map_err(|unwritten| match unwritten {
-            // Refused, so nothing of this call's was written: the key isn't its to hold.
+            // Refused, so nothing of this call's was written now. A call that claimed here and wrote nothing lets the
+            // key go; a recovery, or a call whose intent is written, keeps it until it settles or goes, since the
+            // intent it would settle is its own (E's must [a-refused-recovery-settles-its-key], m/94731).
             Unwritten::Refused(why) => {
-                self.log.release(&self.key, self.id);
+                if !self.recovering && self.written_ms().is_none() {
+                    self.log.release(&self.key, self.id);
+                }
                 why
             }
             // The log didn't answer, so the intent may yet land: the call keeps the key until it goes (E's should
