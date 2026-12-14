@@ -351,3 +351,26 @@ async fn a_call_refused_its_key_never_settles_anothers_intent() {
     );
     first.append_outcome(&Settled::Done(Landed::Answered)).await.expect("the first settles its own");
 }
+
+/// A recovery claims its key as any call does: while a call of the key is in flight in this process, a recovery of it
+/// is refused and settles nothing, and the intent is settled only by the call that wrote it (M's should
+/// [a-recovery-claims-its-key], m/94657). Red with a recovery that never claims.
+#[tokio::test]
+async fn a_recovery_of_a_key_in_flight_here_is_refused_and_settles_nothing() {
+    let (_dir, clock, log, first, _at) = written_then(SEC * 600).await;
+    let recovering = logged(Scripted::new(&clock), &log, &clock).recovering();
+    let request = Request { total_until: clock.clock().now_host() + SEC * 30, ..write_request(&clock) };
+    let call = Call::recover(request, SEC * 120, clock.clock().now_host(), anemnez_connector::call::Stamped::Elsewhere)
+        .expect("a write");
+    // Its read-back is Unclear while the key is held here, so the machine backs off: the manual clock runs each timer.
+    let handed = clock.clock();
+    let run = crate::call_host::run(call, &recovering, &handed);
+    let settled = clock.run_until(run, SEC * 600).await.expect("ended inside its bounds").0;
+    assert!(!matches!(settled, Settled::Done(_)), "the first is in flight here: never the recovery's {settled:?}");
+    assert!(recovering.wire().looked_from.lock().expect("looked").is_empty(), "the vendor is never asked");
+    assert!(
+        matches!(log.stands(first.key()).await.expect("read"), Stands::Unanswered(_)),
+        "the first's intent stays unanswered: the recovery settled nothing"
+    );
+    first.append_outcome(&Settled::Done(Landed::Answered)).await.expect("the first settles its own");
+}

@@ -174,6 +174,11 @@ impl<B, S> CallsLog<B, S> {
         }
     }
 
+    /// Whether the call `by` holds `key` in this process: the one place that says who may settle it here.
+    pub(crate) fn holds(&self, key: &str, by: u64) -> bool {
+        self.flights.lock().unwrap_or_else(PoisonError::into_inner).get(key) == Some(&by)
+    }
+
     /// Let `key` go, when `by` holds it.
     pub(crate) fn release(&self, key: &str, by: u64) {
         let mut flights = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
