@@ -114,7 +114,16 @@ fn a_gc_outcome_says_freed_and_kept_by_value() {
     }
     let how = values("GcHow");
     assert_eq!(how[0], ("GC_HOW_UNREAD".to_owned(), 0), "zero is unread, never collected");
-    for way in ["GC_HOW_RETENTION", "GC_HOW_LOG_COMPACTION", "GC_HOW_SNAPSHOT", "GC_HOW_NOT_RUN"] {
+    // E's must a-budget-trim-has-a-name (m/94057): a store trimmed to its budget, or for the volume's floor, while every
+    // entry was inside its retention, is said as such, never as retention or unread.
+    for way in [
+        "GC_HOW_RETENTION",
+        "GC_HOW_BUDGET",
+        "GC_HOW_FLOOR",
+        "GC_HOW_LOG_COMPACTION",
+        "GC_HOW_SNAPSHOT",
+        "GC_HOW_NOT_RUN",
+    ] {
         assert!(how.iter().any(|(n, _)| n == way), "{way}: {how:?}");
     }
 }
