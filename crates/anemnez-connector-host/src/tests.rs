@@ -562,10 +562,16 @@ async fn a_refusal_names_the_host_never_the_path_query_or_credential() {
         refused(send(format!("http://{NAME}/hook/token-secret?sig=sig-secret")).await),
         refused(send("https://user:pass-secret@ bad host/x?sig=sig-secret".into()).await),
         refused(send("not a url/path-secret?sig=sig-secret".into()).await),
+        // E's must an-unparsed-url-says-nothing-of-itself (m/93681): a credential is often what stops a URL parsing.
+        refused(send("https://user-secret:pass-secret/rest@HOST/x".into()).await),
+        refused(send("https://user-secret:pass-secret#rest@HOST/x".into()).await),
+        refused(send("https://user-secret:pass-secret?rest@HOST/x".into()).await),
+        refused(send("https://ho st\\path-secret".into()).await),
+        refused(send("token-secret".into()).await),
     ];
     for refusal in &refusals {
         let said = format!("{refusal:?} {}", refusal.fix());
-        for secret in ["secret-path", "sig-secret", "token-secret", "pass-secret", "frag"] {
+        for secret in ["secret", "frag"] {
             assert!(!said.contains(secret), "{secret} said in {said}");
         }
     }
