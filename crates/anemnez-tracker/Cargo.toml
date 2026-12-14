@@ -1,0 +1,19 @@
+[package]
+name = "anemnez-tracker"
+description = "The tracker-neutral contract (anemnez.tracker.v1): its protos as text, for each issue-tracker extension to serve and each consumer to call, every method under extension.v1's options"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# No dependencies: the protos are text, as forge's are (TRACKER.md §1). A consumer writes them beside
+# anemnez-extension's own options.proto, which every method here imports and this crate never copies, and generates its
+# own stubs. Stubs ship here, as a `stubs` feature as chat's do, only once two consumers want the same ones (rule 2):
+# jira-extension is the one consumer today.
+
+[dev-dependencies]
+anemnez-extension.workspace = true
+prost.workspace = true
+prost-types.workspace = true
+tempfile.workspace = true

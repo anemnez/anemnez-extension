@@ -535,6 +535,19 @@ spoken_for("every-chat-method-passes-the-descriptor-check", "tests::every_chat_m
 spoken_for("chats-stubs-are-chat-v1-whole", "tests::the_stubs_are_chat_v1_whole")
 spoken_for("a-refusal-names-what-stood", "tests::a_refusal_names_what_stood")
 
+-- The tracker-neutral contract (TRACKER.md): tracker.v1 passes extension.v1's descriptor check beside a product's own,
+-- with the options §3 gives each method. The rows prove the contract's shape; the readings themselves (§4) are the
+-- serving product's rows, jira-extension's first.
+spoken_for("every-tracker-method-passes-the-descriptor-check", "tests::every_tracker_method_passes_the_extension_contracts_descriptor_check")
+spoken_for("every-tracker-method-passes-the-descriptor-check (alone)", "tests::tracker_alone_is_refused_as_no_products_own")
+spoken_for("every-tracker-method-passes-the-descriptor-check (options)", "tests::every_tracker_method_carries_the_options_its_contract_gives_it")
+spoken_for("every-tracker-method-passes-the-descriptor-check (capped)", "tests::every_list_a_tracker_answer_carries_is_capped")
+spoken_for("every-answer-carries-the-current-key (shape)", "tests::every_tracker_answer_carries_the_current_key")
+spoken_for("a-status-with-no-category-is-refused-by-name (shape)", "tests::every_tracker_refusal_names_its_cause_and_a_status_its_category")
+spoken_for("every-refusal-names-its-cause-and-fix (shape)", "tests::every_tracker_refusal_names_its_cause_and_a_status_its_category")
+spoken_for("an-unanswered-apply-settles-by-its-marker (shape)", "tests::a_tracker_write_says_each_reading_apart")
+spoken_for("an-unanswered-add-settles-by-its-marker (shape)", "tests::a_tracker_write_says_each_reading_apart")
+
 -- The stream machine (CONNECTOR.md §5a): anemnez_connector::stream, its rows and its walk.
 spoken_for("one-stream-open-and-bounded-by-progress", "stream::tests::a_stream_asks_then_opens_then_is_steady_until_its_silence")
 spoken_for("one-stream-open-and-bounded-by-progress", "stream::tests::only_the_ask_in_flight_opens_a_socket")

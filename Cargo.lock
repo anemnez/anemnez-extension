@@ -228,6 +228,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "anemnez-tracker"
+version = "0.13.32"
+dependencies = [
+ "anemnez-extension",
+ "prost",
+ "prost-types",
+ "tempfile",
+]
+
+[[package]]
 name = "anemnez-trust"
 version = "0.13.32"
 

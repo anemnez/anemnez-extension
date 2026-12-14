@@ -23,3 +23,9 @@ reviewers = ["E", "J", "M"]
 [[paths]]
 glob = "crates/anemnez-chat/**"
 reviewers = ["E", "J", "M"]
+
+# The tracker-neutral contract (anemnez.tracker.v1, docs/specs/TRACKER.md; D m/79215 ruling 2, m/79437): M stewards it,
+# and E and J sit its seats as forge's and chat's. jira-extension serves it first.
+[[paths]]
+glob = "crates/anemnez-tracker/**"
+reviewers = ["E", "J", "M"]

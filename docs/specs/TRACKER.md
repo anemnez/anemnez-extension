@@ -51,6 +51,12 @@ key, so a caller holding an old one learns the new one.
 Every method is `callers: AGENT`: an agent's own call on the host, under its own identity. A product caller is a
 change to this contract, as FORGE.md §2 says for forge.
 
+Each service is a shared contract of its own (CONTRACT.md one-describe-serves-several-contracts), so a product serves
+the three beside its own with no `contract-twice`: `Issues` is `tracker`, `Comments` is `tracker_comments` and
+`Transitions` is `tracker_transitions`, and their tools flatten to `tracker_<op>`, `tracker_comments_<op>` and
+`tracker_transitions_<op>`, as forge's `PullRequests` is `forge_prs`. All three are in one proto,
+`anemnez/tracker/v1/tracker.proto`.
+
 **Issues (phase 1, jira-extension J1).**
 - `Get { binding, key }`: one issue, as `Issue { key, title, body, status { name, category }, labels, updated, url }`.
   `body` is bounded: a body past the bound is cut, and the reply says where (`body_cut_at`). Comments are read with

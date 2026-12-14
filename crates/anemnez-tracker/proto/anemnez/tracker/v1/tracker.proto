@@ -1,0 +1,309 @@
+// anemnez.tracker.v1: what any issue tracker answers, so its readers (agents on the host, through Agora, and
+// jira-extension's own intake and mirror) never learn which tracker did (docs/specs/TRACKER.md, ruled D m/79437).
+// Served by jira-extension first.
+//
+// An issue is named by `{ binding, key }`, the key the tracker's own (PROJ-123), and nothing of it leaves the host
+// (TRACKER.md §2). The key a caller types is a request, never the resource: every method resolves it first, and every
+// answer carries the issue's key as the tracker answers it now, so a caller holding an old one learns the new one.
+//
+// What only one tracker has stays in that tracker's own contract (jira.v1: JQL, custom fields, resolutions, workflow
+// and transition ids). There is no Intake service and no people in v1 (TRACKER.md §6, rulings 1 and 2).
+//
+// A write settles by value (TRACKER.md §4; rule 5). Add and Apply carry the caller's intent id, which the server sets
+// as a property the tracker keeps on what it writes; the same intent again is the same write, answered with its
+// outcome and never sent twice. An unanswered write is read back by its intent, never resent blind, and until the
+// call's whole bound (CONNECTOR.md §1's total bound) has passed, a read-back that finds no marker is Unclear, never a
+// retry.
+syntax = "proto3";
+
+package anemnez.tracker.v1;
+
+import "anemnez/extension/v1/options.proto";
+
+// Issues (phase 1, jira-extension J1). Permission `tracker.read`, under I's `tracker` consent kind (issue, then
+// project, then site).
+service Issues {
+  // Shared beside each serving product's own (CONTRACT.md one-describe-serves-several-contracts); guidance and cursor
+  // scope are the serving product's own.
+  option (anemnez.extension.v1.anemnez_service) = {
+    contract: "tracker"
+    version: "1.0.0"
+    shared: true
+  };
+
+  rpc Get(GetRequest) returns (GetReply) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "One issue by its key on a binding: its current key, title, body (cut past its bound, and the reply says where), status with its category (NEW, IN_PROGRESS or DONE), labels, when it was updated and its url. A status with no category is refused uncategorized, never read as NEW. Comments are read with Comments.List."
+      result: { one: {} } effect: READ presence: FULL permission: ALLOW callers: AGENT
+      examples: { args_json: '{"binding": "work", "key": "PROJ-123"}' caption: "One issue" }
+    };
+  }
+}
+
+// Comments (phase 2, J3's mirror). Add's permission is `tracker.comment`; List's `tracker.read`.
+service Comments {
+  // A contract of its own, so it never meets Issues' as contract-twice; its tools flatten to tracker_comments_<op>.
+  option (anemnez.extension.v1.anemnez_service) = {
+    contract: "tracker_comments"
+    version: "1.0.0"
+    shared: true
+  };
+
+  rpc List(ListCommentsRequest) returns (ListCommentsReply) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "An issue's comments, newest first, a page at a time: pass the reply's next as cursor until it is empty. Each says the intent it was added under, when one was."
+      result: { cursor: {} } effect: READ presence: FULL permission: ALLOW callers: AGENT
+      examples: { args_json: '{"binding": "work", "key": "PROJ-123", "cursor": ""}' caption: "The newest page" }
+    };
+  }
+  rpc Add(AddCommentRequest) returns (AddCommentReply) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "Comment on an issue. intent is your id for this comment, kept on it by the tracker: the same intent again is the same comment, answered with its outcome and never added twice. UNCLEAR means ask again with the same intent: it settles by reading the issue's comments for it."
+      result: { one: {} } effect: ACT presence: FULL permission: ASK callers: AGENT
+      repeat: { same_by: { field: "intent" } }
+      examples: { args_json: '{"binding": "work", "key": "PROJ-123", "body": "Built and green.", "intent": "m/42"}' caption: "Comment once" }
+    };
+  }
+}
+
+// Transitions (phase 2, J3's mirror). Apply's permission is `tracker.transition`; List's `tracker.read`.
+service Transitions {
+  // A contract of its own, so it never meets Issues' or Comments' as contract-twice; its tools flatten to
+  // tracker_transitions_<op>.
+  option (anemnez.extension.v1.anemnez_service) = {
+    contract: "tracker_transitions"
+    version: "1.0.0"
+    shared: true
+  };
+
+  rpc List(ListTransitionsRequest) returns (ListTransitionsReply) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "The moves open from an issue's current status, each by its binding's name for it (start, review, done, reopen) and the status it leads to."
+      result: { bound: 32 } effect: READ presence: FULL permission: ALLOW callers: AGENT
+      examples: { args_json: '{"binding": "work", "key": "PROJ-123"}' caption: "Where it can go" }
+    };
+  }
+  rpc Apply(ApplyRequest) returns (ApplyReply) {
+    option (anemnez.extension.v1.anemnez_method) = {
+      description: "Move an issue to the status its binding names to, filling the required fields given. The issue is read first: one already there answers landed and nothing is moved. intent is your id for this move, kept on the issue: the same intent again is the same move, never a second one. UNCLEAR means ask again with the same intent."
+      result: { one: {} } effect: ACT presence: FULL permission: ASK callers: AGENT
+      repeat: { same_by: { field: "intent" } }
+      examples: { args_json: '{"binding": "work", "key": "PROJ-123", "to": "review", "intent": "m/42-review"}' caption: "Move it once" }
+    };
+  }
+}
+
+// The neutral status category: Jira's three. A tracker with more (Linear's backlog, triage and canceled) maps onto
+// these, and its own name stays in Status.name (D m/79437, ruling 3).
+enum Category {
+  // No category: never read as NEW. An issue whose status has none is refused UNCATEGORIZED, by the status's name.
+  CATEGORY_UNSPECIFIED = 0;
+  NEW = 1;
+  IN_PROGRESS = 2;
+  DONE = 3;
+}
+
+message Status {
+  // The tracker's own name for it.
+  string name = 1;
+  Category category = 2;
+}
+
+message Issue {
+  // Its key as the tracker answers it now: a request's key may be an old one.
+  string key = 1;
+  string title = 2;
+  // Bounded: a body past the bound is cut, and body_cut_at says where.
+  string body = 3;
+  Status status = 4;
+  repeated string labels = 5 [(anemnez.extension.v1.anemnez_field) = { at_most: 64 }];
+  // RFC 3339, as the tracker said it.
+  string updated = 6;
+  string url = 7;
+  // Where the body was cut, in bytes of the tracker's own body; absent when the body is whole.
+  optional uint32 body_cut_at = 8;
+}
+
+message GetRequest {
+  // The binding's name on this host.
+  string binding = 1;
+  // The tracker's key: a request, resolved first.
+  string key = 2;
+}
+message GetReply {
+  oneof answer {
+    Issue issue = 1;
+    Refused refused = 2;
+  }
+}
+
+message Comment {
+  // The tracker's own id for it.
+  string id = 1;
+  // Bounded as an issue's body is: a body past the bound is cut, and body_cut_at says where.
+  string body = 2;
+  // The intent property it carries, empty when it carries none (one a person added).
+  string intent = 3;
+  // RFC 3339, as the tracker said it.
+  string created = 4;
+  optional uint32 body_cut_at = 5;
+}
+
+message ListCommentsRequest {
+  string binding = 1;
+  string key = 2;
+  // The reply's next from the last page; empty for the newest.
+  string cursor = 3;
+}
+message ListCommentsReply {
+  // The issue's current key.
+  string key = 1;
+  repeated Comment comments = 2;
+  // Everything that kept this page from being whole (empty: whole).
+  repeated string said = 3;
+  // The next page's cursor, empty when the listing is over.
+  string next = 4;
+  // Set, and nothing else, when the read was refused.
+  Refused refused = 5;
+}
+
+message AddCommentRequest {
+  string binding = 1;
+  string key = 2;
+  string body = 3;
+  // The caller's id for this comment: non-empty. The same intent again is the same comment.
+  string intent = 4;
+}
+message AddCommentReply {
+  // The issue's current key; empty when it was refused before it resolved.
+  string key = 1;
+  oneof outcome {
+    // The comment this intent added: ours, found by its intent property.
+    Comment landed = 2;
+    // Unanswered, and the read-back couldn't answer, or found no marker before the call's whole bound passed: ask
+    // again with the same intent, it settles, never adds twice.
+    Unclear unclear = 3;
+    Refused refused = 4;
+  }
+  // Landed, found by its intent property after an answer was lost, rather than answered.
+  bool read_back = 5;
+}
+
+message ListTransitionsRequest {
+  string binding = 1;
+  string key = 2;
+}
+message ListTransitionsReply {
+  // The issue's current key.
+  string key = 1;
+  // The status the moves leave from.
+  Status from = 2;
+  // At most 32: each move the binding names, open from `from`.
+  repeated Transition transitions = 3;
+  // Set, and nothing else, when the read was refused.
+  Refused refused = 4;
+}
+
+message Transition {
+  // The binding's name for the move (start, review, done, reopen), never the tracker's transition id.
+  string name = 1;
+  // The status it leads to. A status with no category says CATEGORY_UNSPECIFIED here, never NEW.
+  Status to = 2;
+}
+
+message ApplyRequest {
+  string binding = 1;
+  string key = 2;
+  // The binding's name for the target status, never a vendor's transition id.
+  string to = 3;
+  // The move's required fields, by name, each its value as text.
+  map<string, string> fields = 4;
+  // The caller's id for this move: non-empty, set as an issue property in the same move. The same intent again is the
+  // same move.
+  string intent = 5;
+}
+message ApplyReply {
+  // The issue's current key; empty when it was refused before it resolved.
+  string key = 1;
+  oneof outcome {
+    // In `to` by this intent, or already in `to` when read before the move, so no call was made.
+    Landed landed = 2;
+    // In `to` with another intent, or none: someone else moved it there. Never our landing; the outcome wanted holds,
+    // so nothing is retried.
+    Theirs theirs = 3;
+    // In a status that is neither `from` nor `to`: someone else moved it elsewhere. Said, never retried.
+    Lost lost = 4;
+    // Unanswered, and the read-back couldn't answer, or found it still in `from` before the call's whole bound passed:
+    // ask again with the same intent, it settles, never moves twice.
+    Unclear unclear = 5;
+    Refused refused = 6;
+  }
+}
+
+message Landed {
+  // The status it is in now: `to`.
+  Status status = 1;
+  // It was already in `to` when read before the move: no call was made.
+  bool already = 2;
+  // Found by its intent property after an answer was lost, rather than answered.
+  bool read_back = 3;
+}
+
+message Theirs {
+  Status status = 1;
+  // The intent property it carries, empty when none.
+  string intent = 2;
+}
+
+message Lost {
+  // The status someone else moved it to.
+  Status status = 1;
+  // The status it was in when read before the move.
+  Status from = 2;
+}
+
+// A write's outcome is unclear (CONNECTOR.md §1's state): said with its intent, and settled at the next read that
+// answers. Never lost.
+message Unclear {
+  string intent = 1;
+  // Why it is unclear, in a line: the read-back's own failure, or the call's bound not yet passed.
+  string why = 2;
+}
+
+// Why a call can't go (TRACKER.md §5): every unmet cause, each with its fix.
+message Refused {
+  // At most one of each kind.
+  repeated Unmet unmet = 1 [(anemnez.extension.v1.anemnez_field) = { at_most: 6 }];
+}
+
+enum UnmetKind {
+  UNMET_KIND_UNSPECIFIED = 0;
+  // No issue with that key on that binding, or the key moved and the old one no longer resolves.
+  NOT_FOUND = 1;
+  // The workflow has no move to `to` from the current status: `moves` names those it has.
+  NO_SUCH_TRANSITION = 2;
+  // The move needs fields: `fields` names each.
+  REQUIRED_FIELD_MISSING = 3;
+  // The caller holds no grant at this resource: `capability` names the one it needs.
+  NOT_GRANTED = 4;
+  // The issue's status has no category: `subject` is the status's name.
+  UNCATEGORIZED = 5;
+  // The tracker asked us to wait: nothing was written; ask again after retry_after_secs.
+  THROTTLED = 6;
+}
+
+message Unmet {
+  UnmetKind kind = 1;
+  // What it is about: an issue's key, a status's name. Empty when nothing is named.
+  string subject = 2;
+  // What makes it met.
+  string fix = 3;
+  // NO_SUCH_TRANSITION: the binding's names for the moves open from the current status.
+  repeated string moves = 4 [(anemnez.extension.v1.anemnez_field) = { at_most: 32 }];
+  // REQUIRED_FIELD_MISSING: each field the move needs.
+  repeated string fields = 5 [(anemnez.extension.v1.anemnez_field) = { at_most: 32 }];
+  // NOT_GRANTED: the capability the caller needs (tracker.read, tracker.comment or tracker.transition).
+  string capability = 6;
+  // THROTTLED: the tracker's retry-after, in seconds; 0 otherwise.
+  uint32 retry_after_secs = 7;
+}
