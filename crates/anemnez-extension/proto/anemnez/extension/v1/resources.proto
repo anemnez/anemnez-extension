@@ -114,10 +114,15 @@ enum StoreRoot {
 }
 
 enum Backup {
-  // Not asked, or the host couldn't say.
+  // Not asked, or the host couldn't say: ask again.
   BACKUP_UNREAD = 0;
+  // A copy exists, and its last backup finished within the store's bound.
   BACKUP_COVERED = 1;
+  // Someone chose to leave it out of the host's backup.
   BACKUP_EXCLUDED = 2;
+  // Read, and no copy covers it: the host has no backup destination, or its last backup is older than the store's
+  // bound. `said` says which, and its fix (D m/92660, E m/92638: what a person reads before deleting).
+  BACKUP_NOT_COVERED = 3;
 }
 
 // What a store keeps: everything, or what one limit allows. A store states one.

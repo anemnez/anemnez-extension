@@ -47,3 +47,18 @@ fn resources_usage_says_whose_each_volume_once_and_unread_as_absent() {
     let keeps: Vec<&str> = retention.field.iter().map(|f| f.name()).collect();
     assert_eq!(keeps, ["keep", "max_age_secs", "max_bytes", "max_count"]);
 }
+
+/// Backup says a read no copy covers, apart from one it couldn't read: NOT_COVERED is 3, and UNREAD stays 0, the
+/// one that means ask again (D m/92660, E m/92638). Red with NOT_COVERED dropped or renumbered.
+#[test]
+fn resources_backup_says_not_covered_apart_from_unread() {
+    let set = FileDescriptorSet::decode(FILE_DESCRIPTOR_SET).expect("the contract's descriptor");
+    let file = set.file.iter().find(|f| f.name() == FILE).expect("resources.proto");
+    let backup = file.enum_type.iter().find(|e| e.name() == "Backup").expect("enum Backup");
+    let values: Vec<(&str, i32)> = backup.value.iter().map(|v| (v.name(), v.number())).collect();
+    assert_eq!(
+        values,
+        [("BACKUP_UNREAD", 0), ("BACKUP_COVERED", 1), ("BACKUP_EXCLUDED", 2), ("BACKUP_NOT_COVERED", 3)]
+    );
+    assert_eq!(crate::pb::Backup::NotCovered as i32, 3);
+}
