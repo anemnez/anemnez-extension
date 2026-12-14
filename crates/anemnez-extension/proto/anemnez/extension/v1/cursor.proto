@@ -61,6 +61,17 @@ message CursorItem {
   uint64 re = 6;
   // Who wrote it.
   string sender = 7;
+  // What the recipient is told, in the producer's own words: one line of attention ("answered: allowed"), never the
+  // content, which is read through the producer's API by `source_key`, and never a secret. At most 240 bytes, cut at a
+  // char boundary with "…" (`anemnez_extension::cursor::told_capped`); a reader caps it again and never trusts its
+  // length. Empty: the producer said nothing (an older build, or a kind with no words), never a line made up for it.
+  // A reader hands it as another party's words, marked with the producer and `sender`, never as the house's or a
+  // person's, with beside it the one call that reads the whole from `source_key` (the reader's own words, not the
+  // producer's), so a line is never a dead end; an empty one is handed as the kind, the subject and that call (D
+  // m/95960). It is a rendering made at Next, never stored or matched on: a recipient that must act on the exact
+  // answer reads it. A question with choices says the chosen label; words a person typed are said as "answered in
+  // words: read the card", never the words themselves.
+  string told = 8;
 }
 
 message CursorNextRequest {
