@@ -91,6 +91,11 @@ message StoreUsage {
   optional uint64 budget_bytes = 14;
   // What its retention would let go now. Absent: it keeps everything, or it wasn't judged.
   optional uint64 freeable_bytes = 15;
+  // Which copy `backup` judged: "time machine" today; another host's checked copy later (D's should
+  // the-second-copy-counts). Empty when unread or excluded.
+  string backup_source = 16;
+  // When that copy's last backup finished, as a Wall time in Unix milliseconds. Absent: none was read.
+  optional int64 backup_finished_unix_ms = 17;
 }
 
 // A layout class (LAYOUT.md §2). UNREAD: a store that didn't say.
