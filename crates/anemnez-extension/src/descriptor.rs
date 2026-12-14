@@ -248,6 +248,9 @@ pub enum DescriptorRefusal {
     SaidTwice(String, String, String),
     /// A field that isn't a string or bytes says `foreign` (the field named): only words are another party's.
     ForeignNotText(String),
+    /// One field says both `said` and `foreign` (the field named): said is shown outside the frame and foreign inside
+    /// it, so the mark would let another party's words pass as the server's own (D m/92900 never-both).
+    SaidAndForeign(String),
     /// A method's reply reaches a foreign field and has no said field of its own (the reply, and the foreign field
     /// named): the must foreign-text-is-marked, so a face always has the server's own words beside the framed ones.
     SaidMissing(String, String),
@@ -343,6 +346,7 @@ impl DescriptorRefusal {
             Self::SaidNotString(_) => "said-not-string",
             Self::SaidTwice(..) => "said-twice",
             Self::ForeignNotText(_) => "foreign-not-text",
+            Self::SaidAndForeign(_) => "said-and-foreign",
             Self::SaidMissing(..) => "said-missing",
             Self::GuidanceTooLong(..) => "guidance-too-long",
             Self::GuidanceSummaryTooLong(..) => "guidance-summary-too-long",
@@ -418,6 +422,10 @@ impl DescriptorRefusal {
                 "{message}: said-twice: {first} and {second} both say said; a reply words its answer in one field, so \
                  mark one"
             ),
+            Self::SaidAndForeign(p) => format!(
+                "{p}: said-and-foreign: said is the server's own words and foreign another party's, shown inside a \
+                 frame; mark one: another party's words are foreign"
+            ),
             Self::ForeignNotText(p) => format!(
                 "{p}: foreign-not-text: foreign marks another party's words, a string or bytes; mark the field that \
                  holds the words"
@@ -456,6 +464,7 @@ impl std::fmt::Display for DescriptorRefusal {
             | Self::SaidNotString(_)
             | Self::SaidTwice(..)
             | Self::ForeignNotText(_)
+            | Self::SaidAndForeign(_)
             | Self::SaidMissing(..) => f.write_str(self.name()),
             Self::FilledUnknown(path, number) => {
                 write!(f, "{path}: filled-unknown: {number} is not CALLER (1) or FACE (2)")

@@ -21,6 +21,10 @@ fn foreign() -> Option<FieldOptions> {
     Some(FieldOptions { foreign: true, ..FieldOptions::default() })
 }
 
+fn both() -> Option<FieldOptions> {
+    Some(FieldOptions { said: true, foreign: true, ..FieldOptions::default() })
+}
+
 fn string(name: &str, number: i32, options: Option<FieldOptions>) -> Vec<u8> {
     tagged_field(name, number, (Type::String, Label::Optional), options)
 }
@@ -189,7 +193,8 @@ fn the_marks_are_read_where_they_are_written() {
 }
 
 /// Every misplaced mark is refused by name, all at once: said on a field that isn't a string or is repeated, said
-/// twice in one message, foreign on a field that isn't words. The connect check refuses the same. Each says its fix.
+/// twice in one message, foreign on a field that isn't words, and one field marked both said and foreign (D m/92900
+/// never-both). The connect check refuses the same. Each says its fix.
 /// SEEN RED with each check left out.
 #[test]
 fn a_misplaced_mark_is_refused_by_name() {
@@ -201,6 +206,7 @@ fn a_misplaced_mark_is_refused_by_name() {
             string("a", 3, said()),
             string("b", 4, said()),
             tagged_field("c", 5, (Type::Uint64, Label::Optional), foreign()),
+            string("d", 6, both()),
         ],
         vec![],
     );
@@ -213,10 +219,11 @@ fn a_misplaced_mark_is_refused_by_name() {
             DescriptorRefusal::SaidNotString("board.v1.Bad.many".into()),
             DescriptorRefusal::SaidTwice("board.v1.Bad".into(), "a".into(), "b".into()),
             DescriptorRefusal::ForeignNotText("board.v1.Bad.c".into()),
+            DescriptorRefusal::SaidAndForeign("board.v1.Bad.d".into()),
         ]
     );
     let names: Vec<&str> = refused.iter().map(DescriptorRefusal::name).collect();
-    assert_eq!(names, ["said-not-string", "said-not-string", "said-twice", "foreign-not-text"]);
+    assert_eq!(names, ["said-not-string", "said-not-string", "said-twice", "foreign-not-text", "said-and-foreign"]);
     assert_eq!(
         refused[0].to_string(),
         "board.v1.Bad.n: said-not-string: a server words its answer in one string; mark a string field that isn't \
@@ -230,6 +237,11 @@ fn a_misplaced_mark_is_refused_by_name() {
         refused[3].to_string(),
         "board.v1.Bad.c: foreign-not-text: foreign marks another party's words, a string or bytes; mark the field \
          that holds the words"
+    );
+    assert_eq!(
+        refused[4].to_string(),
+        "board.v1.Bad.d: said-and-foreign: said is the server's own words and foreign another party's, shown inside a \
+         frame; mark one: another party's words are foreign"
     );
     assert_eq!(check_descriptor(&fds).expect_err("at connect too"), refused, "each once, as the reader said it");
 }

@@ -255,13 +255,17 @@ message FieldOptions {
   optional uint32 at_most = 3;
   // The server's own words for its answer (CONTRACT.md #a-reply-says-its-answer-in-its-own-words; D m/90688): every
   // face shows the reply's said field whole, never trimmed or cut, and `--json` and Lua still get every field by value.
-  // Only on a string field that isn't repeated (said-not-string), and at most one per message (said-twice). Absent
-  // reads as false: a reply that marks nothing answers on every face exactly as before.
+  // Only on a string field that isn't repeated (said-not-string), at most one per message (said-twice), and never
+  // with foreign (said-and-foreign). It counts only on the reply's own top level: below it, or on a request, it does
+  // nothing. Words built from another party's (a title, a file name) aren't the server's own: say them in a foreign
+  // field, never inside said (D's should said-quotes-nothing-foreign). Absent reads as false: a reply that marks
+  // nothing answers on every face exactly as before.
   bool said = 4;
   // Another party's words (a post's text, a comment, a page body; CONTRACT.md #another-partys-words-are-framed): a
   // face shows them only inside the SDK's one frame (`frame::foreign`), whose end carries a nonce fresh for each
-  // answer, so the words can't close it. Only on a string or bytes field (foreign-not-text). A reply that reaches a
-  // foreign field must have a said field of its own (said-missing). Absent reads as false.
+  // answer, so the words can't close it. Only on a string or bytes field (foreign-not-text), never with said
+  // (said-and-foreign). On a request it does nothing. A reply that reaches a foreign field must have a said field of
+  // its own (said-missing). Absent reads as false.
   bool foreign = 5;
 }
 
