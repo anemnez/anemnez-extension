@@ -67,11 +67,12 @@ fn resources_backup_says_not_covered_apart_from_unread() {
 /// [resources/gc-limits] (PRODUCT_ARCHITECTURE §5.5; ergon:M/resources-face head 5a): the descriptor says Gc is long work
 /// (`runs_to_completion`, with its own bound), so a face starts it through `Jobs.Start` and holds no job itself, and a
 /// write, so a carried read never reaches it; its one reply is the outcome `Jobs.Get` answers, its stores capped at 64.
-/// Red with the long mark dropped or its effect made a read.
+/// Read as a product stating `resources_served` and `jobs_served` describes it, the one that lists it. Red with the long
+/// mark dropped or its effect made a read.
 #[test]
 fn gc_is_described_as_long_work_and_a_write() {
     use anemnez_extension::options::{Effect, ResultShape};
-    let methods = anemnez_extension::descriptor::check_descriptor(FILE_DESCRIPTOR_SET).expect("the contract admitted");
+    let methods = anemnez_extension::descriptor::check_descriptor(&product(true, true)).expect("the product admitted");
     let gc = methods.iter().find(|m| m.path == "/anemnez.extension.v1.Resources/Gc").expect("Gc is described");
     assert!(gc.options.runs_to_completion, "long work, held as a job: {:?}", gc.options);
     assert!(gc.options.bound_secs.is_some(), "a long method states its own bound");
@@ -125,5 +126,109 @@ fn a_gc_outcome_says_freed_and_kept_by_value() {
         "GC_HOW_NOT_RUN",
     ] {
         assert!(how.iter().any(|(n, _)| n == way), "{way}: {how:?}");
+    }
+}
+
+const GC: &str = "/anemnez.extension.v1.Resources/Gc";
+
+/// `field`'s key and `bytes`, length-delimited: how a descriptor's raw parts are written.
+fn ld(field: u32, bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + 8);
+    prost::encoding::encode_key(field, prost::encoding::WireType::LengthDelimited, &mut out);
+    prost::encoding::encode_varint(bytes.len() as u64, &mut out);
+    out.extend_from_slice(bytes);
+    out
+}
+
+/// A product taking the contract's protos as they compile, its own service `herald.v2.Herald` beside `Resources`
+/// stating `resources_served` and `jobs_served` as asked, and its own method named `Gc` too: what the product's
+/// `Describe` would serve.
+fn product(resources_served: bool, jobs_served: bool) -> Vec<u8> {
+    let own = crate::pb::ServiceOptions {
+        contract: "herald".into(),
+        version: "2.0.0".into(),
+        cursor_scope: crate::pb::CursorScope::Instance as i32,
+        resources_served,
+        jobs_served,
+        ..Default::default()
+    };
+    let own_gc = crate::pb::MethodOptions {
+        description: "Collect the trains this product holds.".into(),
+        result: Some(crate::pb::Result { shape: Some(crate::pb::result::Shape::One(crate::pb::result::One {})) }),
+        effect: crate::pb::Effect::Read as i32,
+        presence: crate::pb::Presence::Full as i32,
+        permission: crate::pb::Permission::Allow as i32,
+        callers: crate::pb::Callers::Agent as i32,
+        ..Default::default()
+    };
+    let method = [
+        ld(1, b"Gc"),
+        ld(2, b".anemnez.extension.v1.ResourcesGcRequest"),
+        ld(3, b".anemnez.extension.v1.ResourcesGcOutcome"),
+        ld(4, &ld(anemnez_extension::descriptor::METHOD_OPTIONS_FIELD, &own_gc.encode_to_vec())),
+    ]
+    .concat();
+    let service = [
+        ld(1, b"Herald"),
+        ld(2, &method),
+        ld(3, &ld(anemnez_extension::descriptor::SERVICE_OPTIONS_FIELD, &own.encode_to_vec())),
+    ]
+    .concat();
+    let file = [ld(1, b"herald/v2/herald.proto"), ld(2, b"herald.v2"), ld(6, &service)].concat();
+    [FILE_DESCRIPTOR_SET, &ld(1, &file)].concat()
+}
+
+/// What `product`'s agents are offered: every tool's name, flattened as Agora and every bridge flatten it.
+fn tools(fds: &[u8]) -> Vec<String> {
+    let served = anemnez_extension::descriptor::services_of(fds).expect("its contracts read");
+    let methods = anemnez_extension::descriptor::check_descriptor(fds).expect("the product admitted");
+    let registry = anemnez_extension::describe::Registry::Undeclared;
+    let tools = anemnez_extension::mcp::flatten_served(&served, &methods, &registry).expect("its face flattens");
+    tools.into_iter().map(|tool| tool.name).collect()
+}
+
+/// D's must [a-shared-method-says-its-contract] (m/94616): `Resources` is a shared contract, `resources`, so its `Gc`
+/// is the tool `resources_gc`, as `config_set` reads `config set`, by the one `mcp::tool_name`; never `gc`, which says
+/// nothing of what is collected, and the product's own method may still be `Gc`, its tool `gc`. Red with `Resources`
+/// unmarked: both flatten to `gc` and the product is refused `flattened-name-twice`.
+#[test]
+fn a_shared_method_says_its_contract() {
+    let fds = product(true, true);
+    let served = anemnez_extension::descriptor::services_of(&fds).expect("its contracts read");
+    let resources = served.iter().find(|s| s.service == "anemnez.extension.v1.Resources").expect("Resources declares");
+    assert!(resources.options.shared, "a contract served by many products: {:?}", resources.options);
+    assert_eq!(resources.options.contract, "resources");
+    assert_eq!(anemnez_extension::mcp::tool_name(GC, &served), "resources_gc");
+    assert_eq!(anemnez_extension::mcp::tool_name("/herald.v2.Herald/Gc", &served), "gc", "the product's own");
+    let own = anemnez_extension::descriptor::own_of(&fds).expect("the product's own");
+    assert_eq!(own.service, "herald.v2.Herald", "a shared contract never names the namespace");
+}
+
+/// D's must [listed-only-where-it-runs] (m/94616): a product whose own service states both `resources_served` and
+/// `jobs_served` lists `resources_gc`, long work a write, and describes Gc as the contract says it: long, its own bound,
+/// a write, its one reply the outcome `Jobs.Get` answers. Red with `Resources` unmarked (no `resources_gc`).
+#[test]
+fn a_product_stating_both_lists_resources_gc() {
+    let fds = product(true, true);
+    let listed = tools(&fds);
+    assert!(listed.contains(&"resources_gc".to_owned()), "{listed:?}");
+    assert!(listed.contains(&"gc".to_owned()), "the product's own: {listed:?}");
+    let methods = anemnez_extension::descriptor::check_descriptor(&fds).expect("the product admitted");
+    assert!(methods.iter().any(|m| m.path == GC), "Gc is described");
+}
+
+/// D's must [listed-only-where-it-runs] (m/94616): a product stating only one of `resources_served` and `jobs_served`,
+/// or neither, neither lists nor describes Gc, since its agents would meet a write that answers Unimplemented; its own
+/// `gc` stays. Red with check_descriptor admitting every annotated method in the set.
+#[test]
+fn a_product_stating_one_or_neither_lists_no_resources_gc() {
+    for (resources_served, jobs_served) in [(true, false), (false, true), (false, false)] {
+        let fds = product(resources_served, jobs_served);
+        let listed = tools(&fds);
+        let stated = format!("resources_served {resources_served}, jobs_served {jobs_served}");
+        assert!(!listed.iter().any(|t| t.contains("gc") && t != "gc"), "{stated}: {listed:?}");
+        assert!(listed.contains(&"gc".to_owned()), "{stated}: the product's own stays: {listed:?}");
+        let methods = anemnez_extension::descriptor::check_descriptor(&fds).expect("the product admitted");
+        assert!(!methods.iter().any(|m| m.path == GC), "{stated}: Gc isn't described");
     }
 }
