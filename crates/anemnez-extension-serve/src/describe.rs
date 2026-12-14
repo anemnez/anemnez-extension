@@ -95,6 +95,21 @@ impl Describe {
     pub fn digest(&self) -> &str {
         &self.reply.digest
     }
+
+    /// The same service, saying `run` as this serve's run (field 6, D m/87690): the run the SDK minted for this process,
+    /// which a park on a per-run kind (STARTED) compares with the run its fact carries. It is outside the digest, so a
+    /// caller holding the descriptor by digest still reads it fresh. Empty says no run, never this run.
+    #[must_use]
+    pub fn with_run(mut self, run: impl Into<String>) -> Describe {
+        self.reply.run = run.into();
+        self
+    }
+
+    /// The run this service says ([`Describe::with_run`]); empty when none was handed.
+    #[must_use]
+    pub fn run(&self) -> &str {
+        &self.reply.run
+    }
 }
 
 /// One entry per `offered` method, in its order: the product's own where it named the method (its first, if it

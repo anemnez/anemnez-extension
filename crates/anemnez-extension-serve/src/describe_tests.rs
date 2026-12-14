@@ -168,3 +168,18 @@ fn a_route_states_closed_sets_are_enums_and_its_lag_is_typed() {
         .collect();
     assert_eq!(enums, [("RouteRole", 0), ("RouteLayer", 0), ("RouteStanding", 0)], "each opens with UNSPECIFIED = 0");
 }
+
+/// D m/87690 (ergon:M/describe-reply-run): Describe says the run it was handed, outside the digest, so the same
+/// descriptor answers one digest whatever the run; one handed none says empty, no run. Red with with_run not setting it.
+#[tokio::test]
+async fn describe_says_its_run_outside_the_digest() {
+    let none = Describe::new(land_descriptor());
+    let ran = Describe::new(land_descriptor()).with_run("0f1e2d3c4b5a69788796a5b4c3d2e1f0");
+    assert_eq!(ran.run(), "0f1e2d3c4b5a69788796a5b4c3d2e1f0");
+    let (digest_none, digest_ran) = (none.digest().to_owned(), ran.digest().to_owned());
+    let said = described(ran, Role::Other).await;
+    assert_eq!(said.run, "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "the run handed");
+    assert_eq!(digest_ran, digest_none, "outside the digest");
+    assert_eq!(said.digest, digest_none);
+    assert_eq!(described(none, Role::Other).await.run, "", "none handed, no run");
+}

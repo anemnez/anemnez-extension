@@ -100,6 +100,14 @@ impl ApiFaces {
         crate::plane::Reads::of(self.describe.descriptor())
     }
 
+    /// The same faces, their Describe saying `run` as this serve's run ([`Describe::with_run`]): how the SDK that serves
+    /// them says the run it minted, so no product wires it.
+    #[must_use]
+    pub fn with_run(mut self, run: impl Into<String>) -> ApiFaces {
+        self.describe = self.describe.with_run(run);
+        self
+    }
+
     /// Whether these faces' Events is the product's own hydramq-events log ([`EventsFace::Log`](crate::log_events::EventsFace)),
     /// which serves `Events/Call` and `Events/Watch`, rather than a retiring Journal, which refuses both by name: what the
     /// SDK's drain layer checks its log reads against before it serves (D m/71230).
