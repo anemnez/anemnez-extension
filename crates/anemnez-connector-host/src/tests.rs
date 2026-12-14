@@ -5,12 +5,8 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize;
 
 use anemnez_clock::ManualClock;
-use anemnez_sim::net::{SimHost, SimNet};
-use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+use anemnez_sim::net::SimNet;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio_rustls::TlsAcceptor;
-use tokio_rustls::rustls::ServerConfig;
-use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
 use super::*;
 
@@ -34,63 +30,7 @@ pub(crate) async fn within<T>(clock: &ManualClock, what: &str, wait: impl Future
 /// The vendor's name on the simulated network.
 pub(crate) const NAME: &str = "api.vendor.test";
 
-/// A CA, and a leaf it signed for `names`.
-pub(crate) struct Pki {
-    pub(crate) root: CertificateDer<'static>,
-    pub(crate) leaf: CertificateDer<'static>,
-    pub(crate) key: PrivateKeyDer<'static>,
-}
-
-pub(crate) fn pki(names: &[&str]) -> Pki {
-    let ca_key = KeyPair::generate().expect("a CA key");
-    let mut ca_params = CertificateParams::new(Vec::<String>::new()).expect("CA params");
-    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    let ca = ca_params.self_signed(&ca_key).expect("a CA");
-    let leaf_key = KeyPair::generate().expect("a leaf key");
-    let leaf_params =
-        CertificateParams::new(names.iter().map(|n| (*n).to_string()).collect::<Vec<_>>()).expect("leaf params");
-    let leaf = leaf_params.signed_by(&leaf_key, &ca, &ca_key).expect("a leaf");
-    Pki {
-        root: ca.der().clone(),
-        leaf: leaf.der().clone(),
-        key: PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der())),
-    }
-}
-
-pub(crate) fn roots(of: &Pki) -> RootCertStore {
-    let mut store = RootCertStore::empty();
-    store.add(of.root.clone()).expect("the CA as a root");
-    store
-}
-
-/// A dial onto SimNet that records every `host:port` it was asked for.
-pub(crate) struct SimDial {
-    host: SimHost,
-    dialled: Mutex<Vec<String>>,
-}
-
-impl SimDial {
-    /// The connector's dial on `net`, nothing dialled yet.
-    pub(crate) fn on(net: &SimNet) -> SimDial {
-        SimDial { host: net.host("connector", "connector"), dialled: Mutex::new(Vec::new()) }
-    }
-
-    pub(crate) fn dialled(&self) -> Vec<String> {
-        self.dialled.lock().map(|d| d.clone()).unwrap_or_default()
-    }
-}
-
-impl Dial for SimDial {
-    fn dial<'a>(&'a self, host: &'a str, port: u16) -> Dialled<'a> {
-        Box::pin(async move {
-            let addr = format!("{host}:{port}");
-            if let Ok(mut d) = self.dialled.lock() {
-                d.push(addr.clone());
-            }
-            Ok(Box::new(self.host.connect(&addr).await?) as Box<dyn Io>)
-        })
-    }
-}
+pub(crate) use crate::testing::{Pki, SimDial, pki, roots};
 
 /// What a row's server says to each request, given its path: the whole response, or empty to never answer.
 type Answerer = fn(&str) -> String;
@@ -169,17 +109,7 @@ pub(crate) async fn read_head(tls: &mut (impl tokio::io::AsyncRead + Unpin)) -> 
     Some(buf)
 }
 
-/// A TLS acceptor presenting `pki`'s leaf.
-pub(crate) fn acceptor(pki: &Pki) -> TlsAcceptor {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = ServerConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .expect("protocol versions")
-        .with_no_client_auth()
-        .with_single_cert(vec![pki.leaf.clone()], pki.key.clone_key())
-        .expect("a server config");
-    TlsAcceptor::from(Arc::new(config))
-}
+pub(crate) use crate::testing::acceptor;
 
 pub(crate) fn ok(body: &str) -> String {
     format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
