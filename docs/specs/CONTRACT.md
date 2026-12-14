@@ -967,8 +967,12 @@ tool and the API answer from one specification (AX4c).
   its remote (`GC_KEPT_NOT_ON_REMOTE`), and "last used" is read from the tool's own record, never file times: an entry
   the record doesn't say is kept (`GC_KEPT_LAST_USE_UNREAD`). A row an event made ends only by a transition, never a
   sweep (`GC_KEPT_IN_USE`). A log store compacts through its own kernel (hydramq-log-kernel's Retention,
-  `GC_HOW_LOG_COMPACTION`) and a consensus group by snapshot (`GC_HOW_SNAPSHOT`). Bytes no declared store owns are a
-  finding on Health, never deleted: the outcome says them in `said`.
+  `GC_HOW_LOG_COMPACTION`) and a consensus group by snapshot (`GC_HOW_SNAPSHOT`). Past its retention an entry goes
+  (`GC_HOW_RETENTION`); inside it, a store is trimmed to its budget (`GC_HOW_BUDGET`) or for the volume's floor
+  (`GC_HOW_FLOOR`), oldest by its record first, since age ranks and never gates (resources/gc-kinds). A store its
+  policy keeps whole says `GC_KEPT_WITHIN_POLICY`: inside retention, within budget, and the volume at its floor or
+  above. A run that reaches its bound says what it freed so far. Bytes no declared store owns are a finding on Health,
+  never deleted: the outcome says them in `said`.
 - **The outcome is read by value:** each store says the bytes and files it freed (on a dry run, would free) and the
   bytes it kept, each optional, so unread is absent and never 0; why it kept them (`GcKept`, by the rule that kept the
   most, the rest in `kept_said`) and how it was collected (`GcHow`) are enums whose zero is `UNREAD`, never read as safe
