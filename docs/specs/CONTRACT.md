@@ -868,7 +868,14 @@ mark logic of its own: it maps the two calls onto `Marks::decide` and the store 
 - its **log** (the `Log` it already serves Events from), which `Next` reads;
 - its **cursors** (`Cursors<S>` over its replicated store);
 - **`Whose`**, the predicate `(event, recipient) -> bool` that says whose an item is. For a routed product it is
-  Nomos's decision through the Decide port, never route logic copied into the face;
+  Nomos's decision through the Decide port, never route logic copied into the face. A producer whose events already
+  carry their route in the envelope (`Tell` at publish) takes `cursor_routed::RoutedItems` and maps nothing of its own
+  (I, 2026-12-14; D m/95925, Iris the first producer):
+  <!-- claim: a-routed-event-is-the-item-of-whom-its-route-names -->
+  **A routed event is the item of whom its route names**, in `to` or `cc`, and of no one else. A route naming no one
+  is no one's item, never everyone's (`tell-broadcasts`). It carries the route's urgency (empty is UNSPECIFIED, read
+  as LATER), and an urgency the route can't hold is unreadable by name (`route-urgency-unknown`), never guessed. Its key
+  is `<producer>/<subject>@<seq>`, stable across reads, so a duplicate is recognisable (DELIVERY §1b);
 - **callers**: a product caller on the face's `callers = PRODUCT` list (Agora's and Substrate's identifiers, as
   `ApiFaces::product_callers` keeps), proven by `product_admits` near or carried alike, so another host's Agora reaches
   a producer here. A presenter's stamped call is whoever's it relays, never its own, and is refused. Anyone else is
