@@ -281,9 +281,12 @@ message DescribeReply {
   bytes file_descriptor_set = 1;
   // Its SHA-256, so a caller re-fetches only when it changes. Caller-independent: `shown` is not in it.
   string digest = 2;
-  // What THIS caller is shown of each offered method, from the product's own engine (CONTRACT.md
-  // describe-answers-per-caller). Empty means the product doesn't answer per caller: read the descriptor's
-  // own defaults. fabricd, which has no principal, always gets it empty.
+  // What THIS caller is shown of each offered method, judged by `visible::judge` (CONTRACT.md
+  // describe-answers-per-caller, shown-is-the-admission): the methods it would be admitted to, and only those unless
+  // the call sets the `anemnez-describe-hidden` metadata, when every offered method is listed, a hidden one with its
+  // why. With `grants_generation` absent, empty means the product doesn't answer per caller: read the descriptor's own
+  // defaults. With it present, empty means this caller is shown nothing. fabricd, which has no principal, always gets
+  // it empty.
   repeated MethodShown shown = 3;
   // The product's event registry (CONTRACT.md §1a, a-product-says-what-it-tells): absent reads as events undeclared,
   // never as no events; present and empty, a product that declares it tells nothing. In the digest when present.
@@ -301,6 +304,11 @@ message DescribeReply {
   // restart: read it from a fresh Describe, never one cached by digest. Empty is no run, never this run: a reader
   // waits and says so. Empty from a product built before the SDK mints it.
   string run = 6;
+  // The generation of the product's grants this answer read (CONTRACT.md shown-is-the-admission, a-change-is-told):
+  // present exactly when `shown` is answered per caller, read before any method is judged. A face that showed a caller
+  // its methods asks again when it moves, and tells the caller. Grants that never change say 0 for good. Not in the
+  // digest. Absent from a product that doesn't answer per caller, and from one built before it was said.
+  optional uint64 grants_generation = 7;
 }
 
 // What a product tells: one hydramq.registry.entry per kind it publishes, each in hydramq-message's binary framing,

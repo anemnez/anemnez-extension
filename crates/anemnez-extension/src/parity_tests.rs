@@ -133,10 +133,12 @@ fn the_describe_reply_is_the_protos() {
             "repeated MethodShown shown",
             "optional EventRegistry registry",
             "string instance",
-            "string run"
+            "string run",
+            "optional uint64 grants_generation"
         ],
         "DescribeReply holds 1 to 3; DescribeEvents holds 4 over the same bytes (CONTRACT.md §1a); 5 is the answering \
-         instance and 6 this serve's run, both outside the digest (§7, §1a)"
+         instance, 6 this serve's run and 7 the grants' generation a per-caller answer read, all outside the digest \
+         (§7, §1a, shown-is-the-admission)"
     );
     let events: Vec<String> = assignments(protos::OPTIONS, "message", "EventRegistry")
         .into_iter()
