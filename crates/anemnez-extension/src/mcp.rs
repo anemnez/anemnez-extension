@@ -87,6 +87,10 @@ pub struct Tool {
     pub orient: bool,
     /// How long the method's work may take (`bound_secs`), as stated: a host bounds a long tool's job by it.
     pub bound_secs: Option<u32>,
+    /// The reply's said field and the way to its foreign fields ([`crate::said`]): what [`tool_result`] shows whole
+    /// and what it frames. Empty for a reply that marks neither, and for the face's own tools. Never listed, so no
+    /// tool's listing moves.
+    pub reply: crate::said::ReplyMarks,
 }
 
 impl Tool {
@@ -263,6 +267,7 @@ fn flatten_named(
             session: method.options.session,
             orient: method.options.orient,
             bound_secs: method.options.bound_secs,
+            reply: method.output_marks.clone(),
         });
     }
     if !refusals.is_empty() {
@@ -320,6 +325,7 @@ fn events_tool() -> Tool {
         session: None,
         orient: false,
         bound_secs: None,
+        reply: crate::said::ReplyMarks::default(),
     }
 }
 
@@ -348,6 +354,7 @@ fn routes_tool() -> Tool {
         session: None,
         orient: false,
         bound_secs: None,
+        reply: crate::said::ReplyMarks::default(),
     }
 }
 
@@ -381,6 +388,7 @@ fn config_set_tool() -> Tool {
         session: None,
         orient: false,
         bound_secs: Some(CONFIG_SET_BOUND_SECS),
+        reply: crate::said::ReplyMarks::default(),
     }
 }
 
@@ -409,7 +417,49 @@ fn log_tool() -> Tool {
         session: None,
         orient: false,
         bound_secs: None,
+        reply: crate::said::ReplyMarks::default(),
     }
+}
+
+/// One call's answer as an MCP tool result, `{content, structuredContent}`: `answer` is the reply in the proto3 JSON
+/// mapping, by its proto field names, as a face decodes it. Pure: the answer's `nonce` and time are handed in.
+///
+/// - **foreign** (the must no-unframed-foreign-text-on-mcp): each foreign value the reply reaches is shown only inside
+///   [`crate::frame::foreign`]'s frame, in the text content and in `structuredContent` alike, named by its field and
+///   the tool's path, `claimed, unverified` (a face knows no proof of the words' author), at the answer's time.
+/// - **said** (the must no-face-trims-a-said-field): a non-empty said field opens the text content whole, never
+///   trimmed or cut, with the rest of the answer as JSON below it; `structuredContent` keeps it by value.
+/// - **neither** (the should numbers-need-no-words): a reply that marks nothing answers exactly as before, its JSON
+///   pretty as the text content and the answer itself as `structuredContent`.
+///
+/// A host adds its own content after the text (Agora's images) as before.
+///
+/// # Errors
+/// [`crate::frame::FRAME_NONCE_UNFIT`] or [`crate::frame::FRAME_NONCE_IN_TEXT`], as the frame said it: the host draws
+/// a fresh nonce ([`crate::frame::fresh_nonce`]) and asks again.
+pub fn tool_result(tool: &Tool, answer: Value, nonce: &str, at_ms: u64) -> Result<Value, String> {
+    let pretty = |value: &Value| serde_json::to_string_pretty(value).unwrap_or_default();
+    if tool.reply.is_empty() {
+        return Ok(json!({ "content": [{ "type": "text", "text": pretty(&answer) }], "structuredContent": answer }));
+    }
+    let frame = |field: &str, words: &str| {
+        let who = format!("the {field} field of {}'s answer", tool.path);
+        crate::frame::foreign(&who, crate::frame::Proof::Claimed, at_ms, words, nonce)
+    };
+    let answer = crate::said::framed(answer, &tool.reply, &frame)?;
+    let said =
+        tool.reply.said.as_deref().and_then(|f| answer.get(f)?.as_str().filter(|s| !s.is_empty()).map(|s| (f, s)));
+    let text = match said {
+        Some((field, said)) => {
+            let mut rest = answer.clone();
+            if let Some(fields) = rest.as_object_mut() {
+                fields.remove(field);
+            }
+            format!("{said}\n\n{}", pretty(&rest))
+        }
+        None => pretty(&answer),
+    };
+    Ok(json!({ "content": [{ "type": "text", "text": text }], "structuredContent": answer }))
 }
 
 /// What an MCP server's `instructions` carry for this product: its guidance, whole (ORIENTATION.md §4). `None`

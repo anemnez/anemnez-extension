@@ -209,7 +209,7 @@ pub fn uncapped_nested(file_descriptor_set: &[u8]) -> Result<Vec<String>, Vec<De
 }
 
 /// Every message in the set by its full name (`.pkg.Outer.Inner`).
-fn messages_by_name(set: &FileDescriptorSet) -> HashMap<String, &DescriptorProto> {
+pub(crate) fn messages_by_name(set: &FileDescriptorSet) -> HashMap<String, &DescriptorProto> {
     fn add<'a>(parent: &str, message: &'a DescriptorProto, into: &mut HashMap<String, &'a DescriptorProto>) {
         let name = format!("{parent}.{}", message.name());
         for nested in &message.nested_type {
@@ -233,7 +233,10 @@ fn nested_types(message: &DescriptorProto) -> Vec<String> {
 }
 
 /// Whether `field` is a `map<K, V>`: a list of an entry the descriptor marks `map_entry`.
-fn field_is_map(messages: &HashMap<String, &DescriptorProto>, field: &prost_types::FieldDescriptorProto) -> bool {
+pub(crate) fn field_is_map(
+    messages: &HashMap<String, &DescriptorProto>,
+    field: &prost_types::FieldDescriptorProto,
+) -> bool {
     messages.get(field.type_name()).and_then(|m| m.options.as_ref()).is_some_and(|o| o.map_entry())
 }
 

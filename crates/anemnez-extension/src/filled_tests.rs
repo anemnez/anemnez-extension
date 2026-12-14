@@ -6,7 +6,7 @@ use crate::media::tests::{message, set, tagged_field};
 use crate::media::wire::FieldOptions;
 
 fn filled(number: i32) -> Option<FieldOptions> {
-    Some(FieldOptions { media: String::new(), filled: number, at_most: None })
+    Some(FieldOptions { media: String::new(), filled: number, at_most: None, ..FieldOptions::default() })
 }
 
 /// The option round-trips: CALLER on a string, FACE on a scalar, nested messages too; an untagged field and one tagged
@@ -23,7 +23,7 @@ fn a_field_says_who_fills_it() {
                 "png",
                 4,
                 (Type::Bytes, Label::Optional),
-                Some(FieldOptions { media: "image/png".into(), filled: 0, at_most: None }),
+                Some(FieldOptions { media: "image/png".into(), filled: 0, at_most: None, ..FieldOptions::default() }),
             ),
         ],
         vec![message("Lease", vec![tagged_field("lease", 1, (Type::Uint64, Label::Optional), filled(2))], vec![])],
@@ -136,6 +136,8 @@ fn caller_fields_are_the_inputs_the_caller_fills() {
         optional: false,
         map: false,
         filled,
+        said: false,
+        foreign: false,
     };
     let input =
         [field("member", 1, Some(Filled::Caller)), field("now_ms", 2, Some(Filled::Face)), field("text", 3, None)];
