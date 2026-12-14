@@ -586,7 +586,9 @@ fn field_options(file_descriptor_set: &[u8], refused: &mut Vec<DescriptorRefusal
     }
 }
 
-/// Check an encoded `FileDescriptorSet`: every offered method, with every refusal.
+/// Check an encoded `FileDescriptorSet`: every offered method, with every refusal. A shared contract's method the
+/// product's own service doesn't state it serves is checked but not offered (CONTRACT.md §7
+/// `a-shared-method-is-listed-only-where-it-runs`).
 ///
 /// # Errors
 /// Every [`DescriptorRefusal`] found, in descriptor order.
@@ -671,19 +673,38 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
         }
     }
     refused.extend(several_contracts_refused(file_descriptor_set));
-    refused.extend(flattened_twice(file_descriptor_set, &methods));
+    let served = services_of(file_descriptor_set).unwrap_or_default();
+    methods.retain(|method| stated_for(method, &served));
+    refused.extend(flattened_twice(&served, &methods));
     if refused.is_empty() { Ok(methods) } else { Err(refused) }
+}
+
+/// D's must [listed-only-where-it-runs] (m/94616): a shared contract's method is offered, so listed and described on
+/// every face, only where the product's own service states what serves it, never a tool that answers Unimplemented.
+/// `Resources` is served where the product states `resources_served`, and its long method (`Gc`), which a face starts
+/// through `Jobs.Start`, only where it states `jobs_served` too. A product's own method, and a shared contract that
+/// needs nothing stated (forge), is offered wherever it is declared.
+fn stated_for(method: &Method, served: &[Served]) -> bool {
+    let service = method.path.trim_start_matches('/').split('/').next().unwrap_or_default();
+    if !served.iter().any(|s| s.options.shared && s.service == service) {
+        return true;
+    }
+    let Some(own) = served.iter().find(|s| !s.options.shared).map(|s| &s.options) else { return false };
+    let long = method.options.blocks || method.options.runs_to_completion;
+    match service {
+        "anemnez.extension.v1.Resources" => own.resources_served && (!long || own.jobs_served),
+        _ => true,
+    }
 }
 
 /// D's must [a-flattened-name-is-checked]: no two agent methods take one tool name, named by the one
 /// [`crate::mcp::tool_name`] a bridge flattens by, so a build refuses what would shadow a tool, never a bridge.
-fn flattened_twice(file_descriptor_set: &[u8], methods: &[Method]) -> Vec<DescriptorRefusal> {
-    let served = services_of(file_descriptor_set).unwrap_or_default();
+fn flattened_twice(served: &[Served], methods: &[Method]) -> Vec<DescriptorRefusal> {
     let mut named: Vec<(String, &str)> = Vec::new();
     let mut refused = Vec::new();
     for method in methods.iter().filter(|m| crate::exposure::exposure(&m.options).face == crate::exposure::Face::Agent)
     {
-        let name = crate::mcp::tool_name(&method.path, &served);
+        let name = crate::mcp::tool_name(&method.path, served);
         match named.iter().find(|(n, _)| *n == name) {
             Some((_, first)) => {
                 refused.push(DescriptorRefusal::FlattenedNameTwice(name, (*first).to_owned(), method.path.clone()));

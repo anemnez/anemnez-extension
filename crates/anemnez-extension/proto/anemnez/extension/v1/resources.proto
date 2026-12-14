@@ -10,6 +10,15 @@ package anemnez.extension.v1;
 import "anemnez/extension/v1/options.proto";
 
 service Resources {
+  // A contract many products serve, beside each one's own (CONTRACT.md one-describe-serves-several-contracts): shared,
+  // so its methods are named `resources_<op>` on every face (`resources_gc`, as `config_set` reads `config set`), and a
+  // product's own method may still be called Gc (D's must a-shared-method-says-its-contract, m/94616).
+  option (anemnez_service) = {
+    contract: "resources"
+    version: "1.0.0"
+    shared: true
+  };
+
   // Every declared store, or the one `store` names, with the volumes they sit on, each volume said once. Read from
   // the last walk of each store, never a walk started by the call, so the answer is bounded and says when each count
   // was made and whether its walk was cut. A store name the product doesn't declare is refused `store-unknown`, naming
