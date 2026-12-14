@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use anemnez_clock::ManualClock;
 use anemnez_extension::refusal::{
     COMMIT_PAST_END, CURSOR_FACE_UNSERVED, CURSOR_ITEM_UNREADABLE, CURSOR_MARK_UNSPECIFIED, CURSOR_MARKS_UNREAD,
-    CURSOR_NOT_YOURS, CURSOR_RANGE_UNREAD, CURSOR_SKIP_NOT_UNREADABLE, CURSOR_SKIP_UNNAMED,
+    CURSOR_NOT_YOURS, CURSOR_RANGE_UNREAD, CURSOR_SKIP_NOT_UNREADABLE, CURSOR_SKIP_UNNAMED, LOG_MOVED,
 };
 use hydramq_cursor::Marks;
 use hydramq_events::{Event, Events, Face};
@@ -199,6 +199,7 @@ fn commit(recipient: &str, through: u64, skip: Option<(u64, &str)>) -> pb::Curso
         through,
         session: String::new(),
         skip: skip.map(|(position, why)| pb::CursorSkip { position, why: why.into() }),
+        log: String::new(),
     }
 }
 
@@ -714,10 +715,12 @@ fn the_cursor_wire_is_cursor_protos_field_for_field() {
         marks: Some(pb::CursorMarks { acked: 2, handed: 5 }),
         read_at_ms: 1_767_225_600_123,
         answer: Some(pb::cursor_next_reply::Answer::Items(pb::CursorItems { items: vec![item], scanned_to: 9 })),
+        log: "log-a".into(),
     };
     let read: wire::CursorNextReply = through(&reply);
     let marks = read.marks.expect("marks");
     assert_eq!((marks.acked, marks.handed, read.read_at_ms), (2, 5, 1_767_225_600_123));
+    assert_eq!(read.log, "log-a", "the log's id rides the wire twin");
     let Some(wire::Answer::Items(items)) = read.answer else { panic!("items") };
     assert_eq!(items.scanned_to, 9);
     let one = &items.items[0];
@@ -739,6 +742,7 @@ fn the_cursor_wire_is_cursor_protos_field_for_field() {
         through: 6,
         session: "s-1".into(),
         skip: Some(pb::CursorSkip { position: 4, why: "unreadable".into() }),
+        log: "log-a".into(),
     };
     let _: wire::CursorCommitRequest = through(&commit);
     let _: wire::CursorNextRequest = through(&pb::CursorNextRequest { recipient: "h".into(), after: 2, max: 10 });
@@ -754,5 +758,40 @@ fn the_cursor_wire_is_cursor_protos_field_for_field() {
     skip.position = 4;
     skip.why = "unreadable".into();
     asked.skip = Some(skip);
+    asked.log = "log-a".into();
     assert_eq!(pb::CursorCommitRequest::decode(asked.encode_to_vec().as_slice()).expect("decodes"), commit);
+}
+
+/// ergon:H/cursor-log-id (I m/96140, D's must a-source-is-its-data m/95927): a face given its log's id says it on every
+/// Next, and a commit naming another log is refused `log-moved`, naming this one, with nothing moved, so marks read
+/// from a wiped or restored log never move against the new one. A commit naming this log, or none (an older client),
+/// moves the mark. Red with the id unsaid, or the check left out.
+#[tokio::test]
+async fn a_face_says_its_log_and_a_commit_from_another_log_moves_nothing() {
+    let mut f = fixture(&[("h/1", "posted"), ("h/2", "posted"), ("h/3", "posted")]);
+    f.face = f.face.with_log("log-b");
+    let reply = f.face.next_for(&carried("H", ()), &next("h", 0, 10)).await.expect("answered");
+    assert_eq!(reply.log, "log-b", "every Next says the log its positions are in");
+    let old = pb::CursorCommitRequest { log: "log-a".into(), ..commit("h", 2, None) };
+    let said = refused(f.face.commit_for(&carried("H", ()), &old).await, LOG_MOVED);
+    assert!(said.contains("log-b") && said.contains("log-a"), "names both: {said}");
+    let after = f.face.next_for(&carried("H", ()), &next("h", 0, 10)).await.expect("answered");
+    assert_eq!(after.marks, Some(pb::CursorMarks { acked: 0, handed: 0 }), "nothing moved");
+    let same = pb::CursorCommitRequest { log: "log-b".into(), ..commit("h", 1, None) };
+    let moved = f.face.commit_for(&carried("H", ()), &same).await.expect("this log's commit");
+    assert_eq!(moved.marks, Some(pb::CursorMarks { acked: 1, handed: 1 }));
+    let unsaid = f.face.commit_for(&carried("H", ()), &commit("h", 2, None)).await.expect("an older client's");
+    assert_eq!(unsaid.marks, Some(pb::CursorMarks { acked: 2, handed: 2 }), "no log named: unchecked");
+}
+
+/// A face given no log id says none (unknown: the client keys by instance) and checks nothing a commit names, so a
+/// producer that keeps no id is served as before. Red with an empty id compared as a log.
+#[tokio::test]
+async fn a_face_with_no_log_id_says_none_and_checks_nothing() {
+    let f = fixture(&[("h/1", "posted")]);
+    let reply = f.face.next_for(&carried("H", ()), &next("h", 0, 10)).await.expect("answered");
+    assert_eq!(reply.log, "", "unknown");
+    let named = pb::CursorCommitRequest { log: "log-a".into(), ..commit("h", 1, None) };
+    let moved = f.face.commit_for(&carried("H", ()), &named).await.expect("unchecked");
+    assert_eq!(moved.marks, Some(pb::CursorMarks { acked: 1, handed: 1 }));
 }
