@@ -1013,7 +1013,9 @@ tool and the API answer from one specification (AX4c).
   sweep (`GC_KEPT_IN_USE`). A log store compacts through its own kernel (hydramq-log-kernel's Retention,
   `GC_HOW_LOG_COMPACTION`) and a consensus group by snapshot (`GC_HOW_SNAPSHOT`). Past its retention an entry goes
   (`GC_HOW_RETENTION`); inside it, a store is trimmed to its budget (`GC_HOW_BUDGET`) or for the volume's floor
-  (`GC_HOW_FLOOR`), oldest by its record first, since age ranks and never gates (resources/gc-kinds). A store its
+  (`GC_HOW_FLOOR`), oldest by its record first, since age ranks and never gates (resources/gc-kinds). A run that took more than one
+  of these steps says the furthest it reached, `GC_HOW_FLOOR` over `GC_HOW_BUDGET` over `GC_HOW_RETENTION`, since each
+  begins only where the one before it was not enough. A store its
   policy keeps whole says `GC_KEPT_WITHIN_POLICY`: inside retention, within budget, and the volume at its floor or
   above. A run that reaches its bound says what it freed so far. Bytes no declared store owns are a finding on Health,
   never deleted: the outcome says them in `said`.
