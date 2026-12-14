@@ -228,6 +228,14 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
                 self.key
             ));
         }
+        // The claim says who may settle the key here: a recovery refused it, while another call of the key is in
+        // flight, settles nothing (M's should [a-recovery-claims-its-key]).
+        if !self.log.holds(&self.key, self.id) {
+            return Err(format!(
+                "{} is already a call, in flight here: that call settles it, never this one",
+                self.key
+            ));
+        }
         let said = self.log.settle(&self.key, self.wire.outcome_of(settled)).await;
         self.log.release(&self.key, self.id);
         said
@@ -283,6 +291,11 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Calls for Logged<W, B, S> {
             // A recovered call reads back before any intent is written here (`Call::recover`): it looks from the
             // unanswered intent the log keeps, so a send that landed before the crash is found (E's
             // [recovery-reads-back-from-the-first-intent]). Never from now: with no intent written, nothing can say.
+            // A recovery claims its key at its start, as any call does: while another call of the key is in flight
+            // here, it reads nothing and settles nothing (M's should [a-recovery-claims-its-key], m/94657).
+            if self.recovering && self.log.claim(&self.key, self.id).is_err() {
+                return Found::Unclear;
+            }
             let since = match self.written_ms() {
                 Some(written) => written,
                 None => match self.log.stands(&self.key).await {
