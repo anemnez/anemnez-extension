@@ -18,6 +18,7 @@
 pub mod accepted;
 pub mod cursor_face;
 pub mod cursor_host;
+pub mod cursor_routed;
 pub mod describe;
 pub mod digest;
 pub mod edge;
