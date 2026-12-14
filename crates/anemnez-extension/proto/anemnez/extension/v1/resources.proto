@@ -2,7 +2,7 @@
 // E m/90620): served only by a product whose own service states `resources_served`, by anemnez-service over its
 // declared stores (Families' last counts) and the one reading of each volume (anemnez-service `volume::read`), so the
 // CLI's `resources usage`, the MCP tool and the API answer from one specification (AX4c). Collecting what a store's
-// retention lets go is `gc`, its own named job, in a later head.
+// retention lets go is `Gc`, a long method its product holds as a named job (CONTRACT.md §7; house rule 14).
 syntax = "proto3";
 
 package anemnez.extension.v1;
@@ -15,6 +15,26 @@ service Resources {
   // was made and whether its walk was cut. A store name the product doesn't declare is refused `store-unknown`, naming
   // the declared ones.
   rpc Usage(ResourcesUsageRequest) returns (ResourcesUsage);
+  // Collect what each store's retention lets go (PRODUCT_ARCHITECTURE §5.5; claim resources/gc-limits), or, with
+  // `dry_run`, say what a real run would collect and collect nothing. Long work, held by the product as a named job
+  // (house rule 14): a face starts it through `Jobs.Start` and reads its outcome by `Jobs.Get`, whose reply is this
+  // method's `ResourcesGcOutcome`; a dry run is a job too, so a caller never branches on the flag. A GC never touches a
+  // `state` or `data` store, nor work not yet on its remote; a log store compacts through its own kernel and a consensus
+  // group by snapshot. A store name the product doesn't declare is refused `store-unknown`, naming the declared ones.
+  rpc Gc(ResourcesGcRequest) returns (ResourcesGcOutcome) {
+    option (anemnez_method) = {
+      description: "Collect what each store's retention lets go, or with dry_run say what a real run would, and free nothing. Never a state or data store, nor work not yet on its remote. Long: a named job, its outcome each store's bytes freed and what it kept and why."
+      result: { one: {} }
+      effect: WRITE
+      presence: INDEX
+      permission: ASK
+      callers: AGENT
+      runs_to_completion: true
+      bound_secs: 600
+      examples: { args_json: '{"dry_run": true}' caption: "What a GC of every store would free now, freeing nothing" }
+      examples: { args_json: '{"store": "cache"}' caption: "Collect one store by its declared name" }
+    };
+  }
 }
 
 // The fields are the CLI's own flags (`resources usage --store`), one for one (house rule 15; AX4c).
@@ -37,6 +57,83 @@ message ResourcesUsage {
   optional uint64 undeclared_bytes = 5;
   // Each empty or unread state, said (AX5): no store declared, a store never walked yet, a volume unread.
   string said = 6;
+}
+
+// The fields are the CLI's own flags (`resources gc --store --dry-run`), one for one (house rule 15; AX4c).
+message ResourcesGcRequest {
+  // Only this store, by its declared name. Empty: every declared store, each collected by its retention; a `state` or
+  // `data` store is listed and never touched.
+  string store = 1;
+  // Say what a real run would free, and free nothing. The same job and the same outcome, `dry_run` said in it.
+  bool dry_run = 2;
+}
+
+// A GC's outcome: what each store freed, or on a dry run would free, and what it kept and why. The reply a job of `Gc`
+// answers through `Jobs.Get` (CONTRACT.md §7).
+message ResourcesGcOutcome {
+  // Whose outcome this is: the host and the instance that ran it, as Usage says them.
+  string host = 1;
+  string instance = 2;
+  // The declared stores (or the one asked), in declared order, each said whether it was collected or not. A product
+  // declares at most 64, so this list is whole, never a page.
+  repeated StoreGc stores = 3 [(anemnez_field).at_most = 64];
+  // This was a dry run: nothing was freed, and each store's `freed_*` is what a real run would free now.
+  bool dry_run = 4;
+  // Each empty, unread or kept state, said (AX5): no store declared, a store whose count its kernel didn't say, bytes
+  // no declared store owns (a finding on Health, never deleted here).
+  string said = 5;
+}
+
+// One store's part of a GC. Read by value: an absent count is unread, never 0, and a count of 0 is nothing, read.
+message StoreGc {
+  // Its declared name.
+  string name = 1;
+  // Its layout class, as Usage says it: a `state` or `data` store is never collected.
+  StoreClass class = 2;
+  // Bytes and files freed; on a dry run, what a real run would free now, nothing freed. 0 for a store not collected,
+  // since nothing was. Absent: the GC couldn't say (its kernel didn't count what it let go), said in `kept_said`.
+  optional uint64 freed_bytes = 3;
+  optional uint64 freed_files = 4;
+  // The bytes it holds after the GC; on a dry run, what it would hold after a real one. Absent: unread.
+  optional uint64 kept_bytes = 5;
+  // Why it keeps what it keeps, by the rule that kept the most of it; another rule that kept some is said in
+  // `kept_said`. UNREAD: the GC didn't say, never read as within policy.
+  GcKept kept_why = 6;
+  // The same in words, for a person: the policy's limit, the entries kept unpushed, what the record didn't say.
+  string kept_said = 7;
+  // How it was collected, or that it wasn't. A dry run says how a real run would collect it.
+  GcHow how = 8;
+}
+
+// The rule that kept a store's bytes (claim resources/gc-limits). UNREAD: not said, never read as safe to free.
+enum GcKept {
+  GC_KEPT_UNREAD = 0;
+  // A `state` store: never touched by a GC.
+  GC_KEPT_STATE_NEVER = 1;
+  // A `data` store: never touched by a GC.
+  GC_KEPT_DATA_NEVER = 2;
+  // Its retention keeps it: younger than its age, or within its bytes or count.
+  GC_KEPT_WITHIN_POLICY = 3;
+  // Work not yet on its remote: only the remote is sacred, so what isn't there yet is kept.
+  GC_KEPT_NOT_ON_REMOTE = 4;
+  // Held now: a row an event made (a home, a job, a reservation), which ends only by a transition, never a sweep.
+  GC_KEPT_IN_USE = 5;
+  // Its last use isn't in the tool's own record, which is read for it, never file times: kept until the record says.
+  GC_KEPT_LAST_USE_UNREAD = 6;
+}
+
+// How a store is collected.
+enum GcHow {
+  // Not said: never read as collected.
+  GC_HOW_UNREAD = 0;
+  // By its retention policy: the entries past it, judged by the tool's own record, removed.
+  GC_HOW_RETENTION = 1;
+  // A log store, compacted through its own kernel (hydramq-log-kernel's Retention).
+  GC_HOW_LOG_COMPACTION = 2;
+  // A consensus group, compacted by snapshot.
+  GC_HOW_SNAPSHOT = 3;
+  // Not collected: a `state` or `data` store, never touched; `kept_why` says which.
+  GC_HOW_NOT_RUN = 4;
 }
 
 // One volume, as one reading of it said it.
