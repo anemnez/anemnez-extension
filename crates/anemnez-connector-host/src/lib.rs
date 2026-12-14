@@ -106,7 +106,8 @@ pub enum BuildError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Refused {
-    /// Not a URL at all: what it said, up to its host, never past it ([`unparsed`]).
+    /// Not a URL at all: never any of what it said, only its scheme when it is http, https, ws or wss, and why it
+    /// didn't parse in the parser's own words ([`unparsed`]).
     Malformed {
         url: String,
     },
@@ -146,7 +147,7 @@ impl Refused {
     /// The fix, said with the refusal (rule 15).
     pub fn fix(&self) -> String {
         match self {
-            Refused::Malformed { url } => format!("{url:?} doesn't parse as a URL: build it from the binding's base"),
+            Refused::Malformed { url } => format!("the URL doesn't parse ({url}): build it from the binding's base"),
             // The parsed host, never a prefix: `http://localhost.example.com` isn't the loopback host, and no entry
             // admits it (E's nit prefix-names-another-host).
             Refused::NotHttps { url }
@@ -446,7 +447,7 @@ impl Client {
     pub async fn send(&self, request: Request) -> Outcome {
         let url = match Url::parse(&request.url) {
             Ok(url) => url,
-            Err(_) => return Outcome::Refused(Refused::Malformed { url: unparsed(&request.url) }),
+            Err(why) => return Outcome::Refused(Refused::Malformed { url: unparsed(&request.url, why) }),
         };
         if let Err(refused) = self.admit_request(&url) {
             return Outcome::Refused(refused);
@@ -762,24 +763,16 @@ fn said_origin(url: &Url) -> String {
     }
 }
 
-/// What a refusal may say of a string that didn't parse as a URL: up to its host, with any userinfo cut out, so no
-/// path, query or credential in it is said. At most [`UNPARSED_SAID`] characters.
-fn unparsed(said: &str) -> String {
-    let said = said.split(['?', '#']).next().unwrap_or_default();
-    let said = match said.find("://") {
-        Some(at) => {
-            let (scheme, rest) = said.split_at(at + 3);
-            let authority = rest.split('/').next().unwrap_or_default();
-            let host = authority.rsplit('@').next().unwrap_or_default();
-            format!("{scheme}{host}")
-        }
-        None => said.split('/').next().unwrap_or_default().rsplit('@').next().unwrap_or_default().to_owned(),
-    };
-    said.chars().take(UNPARSED_SAID).collect()
+/// What a refusal may say of a string that didn't parse as a URL: nothing of the string itself, since a credential is
+/// often what stopped it parsing (a `/`, `#` or `?` in a password ends what any cut would take for the authority), and no
+/// cut is safe on a string with no known grammar (E's must an-unparsed-url-says-nothing-of-itself, m/93681). Only its
+/// scheme, when it is exactly one this client dials or a stream's, and the parser's own words for why, which carry no input.
+fn unparsed(said: &str, why: url::ParseError) -> String {
+    match said.split_once("://").map(|(scheme, _)| scheme) {
+        Some(scheme @ ("http" | "https" | "ws" | "wss")) => format!("{scheme}: {why}"),
+        _ => why.to_string(),
+    }
 }
-
-/// How much of an unparsed URL a refusal says.
-const UNPARSED_SAID: usize = 120;
 
 /// Whether `url` may be dialled: `scheme` (https for a request, wss for a stream), a name (never an IP literal), on
 /// the list, no userinfo.
