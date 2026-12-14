@@ -1474,11 +1474,24 @@ call, as themisd's on Import, is its own and unread here.
 what the accept judged, the stamp, the token as its host verified it, Agora's placement of the peer's own process and the
 seat, and answers one `Caller`: `via`, the code that presented the call, or why it couldn't be read; and `on_behalf`, a
 lane's name and a principal, (iss, sub), kept apart until a seat proves them one, each with its own proof (`Token` over
-`Placed` over `Claimed`), never lent. A stamp names a caller only as `product::peer::caller` believed it, from
+`Vouched` over `Placed` over `Claimed`), never lent. A stamp names a caller only as `product::peer::caller` believed it, from
 Agora's judged peer (`stamp-not-from-a-presenter` otherwise); a carried one is a claim, whatever it says. A placement names the peer's own process alone, over what it
 claims. A fact not read raises nothing and refuses nothing; one read and bad refuses: `caller-token-refused`, or
 `caller-disagrees` when the seat is one name and the call presents another. What is set aside is noted, never dropped in
 silence. The old readers (`peer::caller`, `ProductCaller`) stand until their adopters move.
+
+<!-- claim: a-near-agoras-vouch-is-a-principal -->
+**A near Agora's vouch is a principal, at `Vouched`** (D m/91867, m/91901; ergon:M/stamp-token-is-a-principal). Agora
+stamps a token it verified as `token: {iss, sub, proof, exp}` (agora AGORA.md, near.rs `Near::stamp`). `caller::judge_at`,
+`judge` on the host's clock (unix seconds), reads it from the stamp `product::peer::caller` believed, of a peer judged
+`Role::Agora` alone: the caller's principal at `Proof::Vouched` while the clock is before `exp`, its seat's name at the
+same proof, so a floor of `Placed` or `Vouched` admits it and a floor of `Token` refuses it (`Caller::name_at_least`,
+`Caller::principal_at_least`). With no `exp` it is `Placed` (`stamp-token-without-end`); a `proof` other than
+`token verified, cnf held` is set aside (`stamp-token-not-verified`); past `exp`, or with words `Principal::new` refuses
+or a shape that isn't Agora's, the call is refused `caller-stamp-token-refused`. A token the serving host verified itself
+stands over it, and a different vouched principal is noted (`vouch-beside-a-token`). `judge` with no clock reads no stamp
+token (`stamp-token-unread`); a carried stamp's token is never read (`stamp-token-not-believed`); a hop carries no
+principal and a route stamp no proof above `Placed`, so a vouch ends at the first product that receives it.
 
 <!-- claim: a-routes-call-is-the-routes -->
 **A route's call is the route's, never its publisher's** (D m/61800, m/62242; ergon:M/route-caller-kind; hydramq

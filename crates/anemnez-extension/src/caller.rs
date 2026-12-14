@@ -12,12 +12,17 @@
 //!   stamp, a placement or a claim; a principal, (iss, sub), from a verified token alone. Each carries its own proof,
 //!   and neither lends it to the other.
 //! - **Proof is named, never inferred**: [`Proof::Token`] over [`Proof::Vouched`] over [`Proof::Placed`] over [`Proof::Claimed`].
+//! - **A vouch is the near Agora's alone** (D m/91867, m/91901): a token Agora verified and stamped is the caller's
+//!   principal at [`Proof::Vouched`], read by [`judge_at`] only from the stamp the peer judged [`Role::Agora`] carried,
+//!   only while the token's own `exp` is ahead of the clock, and never above a token the serving host verified itself.
+//!   Nothing else raises one: a carried stamp's token, a hop's and a route's never carry a principal.
 //! - **A fact not read never raises and never refuses.** A fact read and found bad refuses: a token judged bad
-//!   ([`TOKEN_REFUSED`]), or a seat that names another ([`CALLER_DISAGREES`]).
+//!   ([`TOKEN_REFUSED`]), a stamp's token malformed or past its end ([`STAMP_TOKEN_REFUSED`]), or a seat that names
+//!   another ([`CALLER_DISAGREES`]).
 
 use crate::carried::Preface;
 use crate::label;
-use crate::mcp::Stamp;
+use crate::mcp::{NEAR_VERIFIED, Stamp, StampToken};
 use crate::peer::{Code, NOT_JUDGED, Role};
 
 /// The token presented was judged bad: its own refusal follows the name.
@@ -36,6 +41,20 @@ pub const CLAIM_NOT_PLACED: &str = "claim-not-placed";
 pub const NAME_NOT_SEATED: &str = "name-not-seated";
 /// The peer's own claim and the lane its tree's lease names differ: the lease's name stands, at Claimed, noted.
 pub const CLAIM_NOT_LEASED: &str = "claim-not-leased";
+/// The near Agora's stamp carries a token that isn't its shape, or one past its own end: refused, its why following,
+/// with the fix (Agora's, for a misshapen one; the caller's fresh token, for an ended one).
+pub const STAMP_TOKEN_REFUSED: &str = "caller-stamp-token-refused";
+/// A stamp's token whose `proof` isn't [`NEAR_VERIFIED`]: Agora didn't say it verified it, so set aside, noted.
+pub const STAMP_TOKEN_NOT_VERIFIED: &str = "stamp-token-not-verified";
+/// A stamp's token with no `exp` (an Agora before 4452ab3): its principal at Placed, never Vouched, noted (M m/91890).
+pub const STAMP_TOKEN_WITHOUT_END: &str = "stamp-token-without-end";
+/// A stamp's token judged with no clock ([`judge`], not [`judge_at`]): its end can't be read, so set aside, noted.
+pub const STAMP_TOKEN_UNREAD: &str = "stamp-token-unread";
+/// A token in a stamp no near Agora vouched for (a carried call's): never read, noted.
+pub const STAMP_TOKEN_NOT_BELIEVED: &str = "stamp-token-not-believed";
+/// The near Agora vouched for one principal and the call's own verified token proves another: the token stands, and
+/// the vouched one is noted, `iss sub`.
+pub const VOUCH_BESIDE_A_TOKEN: &str = "vouch-beside-a-token";
 /// An agent harness in the peer's ancestry with no live lease (D m/64029, agent-tree-is-never-the-person): never a
 /// person's terminal, so unplaced; its claim stays a claim, noted with the fix.
 pub const AGENT_UNLEASED: &str = "agent-unleased";
@@ -100,6 +119,9 @@ pub struct Principal {
     sub: String,
     owner: Option<String>,
     workload: bool,
+    /// How it is known: [`Proof::Token`] when the serving host verified it, [`Proof::Vouched`] (or [`Proof::Placed`]
+    /// for a stamp that names no end) when the near Agora did. Not part of who it is.
+    proof: Proof,
 }
 
 impl PartialEq for Principal {
@@ -147,7 +169,7 @@ impl Principal {
     pub fn new(iss: impl Into<String>, sub: impl Into<String>) -> Result<Principal, Malformed> {
         let iss = iss.into();
         label::plain_label(&iss).map_err(|why| Malformed { what: "iss", why: why.to_string() })?;
-        Ok(Principal { iss, sub: bounded("sub", sub.into())?, owner: None, workload: false })
+        Ok(Principal { iss, sub: bounded("sub", sub.into())?, owner: None, workload: false, proof: Proof::Token })
     }
 
     /// The same, a workload, of `owner` when the person who answers for it is proven.
@@ -180,6 +202,14 @@ impl Principal {
     pub fn is_workload(&self) -> bool {
         self.workload
     }
+
+    /// How it is known: [`Proof::Token`] for one made by [`Principal::new`] from the host's own verification, below
+    /// it only for one [`judge_at`] read from the near Agora's stamp. What needs a token asks
+    /// [`Caller::principal_at_least`], never whether a principal is there.
+    #[must_use]
+    pub fn proof(&self) -> Proof {
+        self.proof
+    }
 }
 
 /// Where the peer that presented the call is.
@@ -206,7 +236,8 @@ pub struct Via {
 pub struct Subject {
     /// The lane's name, and how it is known.
     pub name: Option<(Name, Proof)>,
-    /// The principal a token proved.
+    /// The principal a token proved, the serving host's own ([`Proof::Token`]) or the near Agora's word for one
+    /// ([`Proof::Vouched`]): its [`Principal::proof`] says which.
     pub principal: Option<Principal>,
     /// The route the call acts as, when a route stamp was believed ([`route::read_route`]): never a name.
     pub route: Option<route::Acting>,
@@ -238,6 +269,14 @@ impl Caller {
     #[must_use]
     pub fn name_at_least(&self, least: Proof) -> Option<&Name> {
         self.on_behalf.name.as_ref().filter(|(_, proof)| *proof >= least).map(|(name, _)| name)
+    }
+
+    /// The principal this call is made for, when it is proven at least `least`: a method that needs the serving host's
+    /// own verification asks [`Proof::Token`], and a vouched principal is refused there (D m/91867
+    /// a-grant-may-ask-for-token).
+    #[must_use]
+    pub fn principal_at_least(&self, least: Proof) -> Option<&Principal> {
+        self.on_behalf.principal.as_ref().filter(|principal| principal.proof >= least)
     }
 }
 
@@ -310,13 +349,13 @@ pub struct Presented<'a> {
     /// The call's stamp ([`crate::mcp::STAMP_METADATA_KEY`]), as it came: believed here for nothing.
     pub stamp: Option<&'a [u8]>,
     /// The stamp as the one place that believes one answered it (the SDK's `product::peer::caller`, from Agora's judged
-    /// peer alone). Read only where the peer is judged Agora.
+    /// peer alone). Read only where the peer is judged Agora, its token by [`judge_at`] alone.
     pub vouched: Option<Stamp>,
     /// The name the peer itself says it acts as (a CLI's or a hook's environment, in the call).
     pub claim: Option<Name>,
     pub token: Token,
     pub placement: Placement,
-    /// The seat of a verified token's principal.
+    /// The seat of the principal that stands: the verified token's, else the one the near Agora's stamp vouches for.
     pub seat: Seat,
 }
 
@@ -330,6 +369,8 @@ pub enum Refusal {
     Token(String),
     /// [`CALLER_DISAGREES`]: the token's seat, and the name presented.
     Disagrees { seat: Name, presented: Name },
+    /// [`STAMP_TOKEN_REFUSED`]: why the near Agora's stamped token was refused, and its fix.
+    StampToken(String),
 }
 
 impl Refusal {
@@ -339,6 +380,7 @@ impl Refusal {
             Refusal::NotJudged => NOT_JUDGED,
             Refusal::Token(_) => TOKEN_REFUSED,
             Refusal::Disagrees { .. } => CALLER_DISAGREES,
+            Refusal::StampToken(_) => STAMP_TOKEN_REFUSED,
         }
     }
 }
@@ -348,7 +390,7 @@ impl std::fmt::Display for Refusal {
         let name = self.name();
         match self {
             Refusal::NotJudged => f.write_str(name),
-            Refusal::Token(why) => write!(f, "{name}: {why}"),
+            Refusal::Token(why) | Refusal::StampToken(why) => write!(f, "{name}: {why}"),
             Refusal::Disagrees { seat, presented } => write!(
                 f,
                 "{name}: the token's principal is seated as {}, and the call says it is {}: call as the one your token is",
@@ -361,11 +403,28 @@ impl std::fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-/// Who made this call, for whom, and how each is known. `accept` is `None` for a connection no accept judged.
+/// Who made this call, for whom, and how each is known. `accept` is `None` for a connection no accept judged. With no
+/// clock, a stamp's token is never read ([`STAMP_TOKEN_UNREAD`]): its end can't be judged, so it vouches for nothing;
+/// [`judge_at`] reads it.
 ///
 /// # Errors
 /// [`Refusal`], by name.
 pub fn judge(accept: Option<Accept<'_>>, presented: Presented<'_>) -> Result<Caller, Refusal> {
+    judged(accept, presented, None)
+}
+
+/// [`judge`], on the host's clock: `now` is unix seconds, as a token's `exp` says them. The near Agora's stamped token
+/// is read here: the caller's principal at [`Proof::Vouched`] while `now` is before its `exp`, at [`Proof::Placed`]
+/// when it names no end, refused [`STAMP_TOKEN_REFUSED`] past it or misshapen, and set aside when Agora doesn't say it
+/// verified it. A token the serving host verified itself stands over it.
+///
+/// # Errors
+/// [`Refusal`], by name.
+pub fn judge_at(accept: Option<Accept<'_>>, presented: Presented<'_>, now: i64) -> Result<Caller, Refusal> {
+    judged(accept, presented, Some(now))
+}
+
+fn judged(accept: Option<Accept<'_>>, presented: Presented<'_>, now: Option<i64>) -> Result<Caller, Refusal> {
     let Some(accept) = accept else { return Err(Refusal::NotJudged) };
     let Presented { stamp, vouched, claim, token, placement, seat } = presented;
     let mut noted = Vec::new();
@@ -384,20 +443,43 @@ pub fn judge(accept: Option<Accept<'_>>, presented: Presented<'_>) -> Result<Cal
             own(claim, placement, &mut noted)
         }
     };
+    // The near Agora's word for a token it verified, from its stamp alone: refused only once the call's own token isn't.
+    let vouch = match accept.role {
+        Role::Agora => match vouched.as_ref().and_then(|stamp| stamp.token.as_ref()) {
+            Some(said) => vouch(said, now, &mut noted),
+            None => Ok(None),
+        },
+        Role::Carried => {
+            if stamp.is_some_and(|bytes| Stamp::from_metadata(bytes).carries_token()) {
+                let why = "a carried stamp is a claim, and its token is never read".to_owned();
+                noted.push((STAMP_TOKEN_NOT_BELIEVED, why));
+            }
+            Ok(None)
+        }
+        // Set aside whole above (STAMP_NOT_FROM_A_PRESENTER).
+        Role::Fabricd | Role::Other | Role::HouseReader => Ok(None),
+    };
+    // The serving host's own verification stands over Agora's word; a different vouched principal is noted.
     let (principal, seat) = match token {
         Token::Refused(why) => return Err(Refusal::Token(why)),
-        Token::Verified(principal) => (Some(principal), seat),
+        Token::Verified(principal) => {
+            if let Some(vouched) = vouch?.filter(|vouched| *vouched != principal) {
+                noted.push((VOUCH_BESIDE_A_TOKEN, format!("{} {}", vouched.iss, vouched.sub)));
+            }
+            (Some(principal), seat)
+        }
         Token::Unread(why) => {
             noted.push(("caller-token-unread", why));
-            (None, Seat::Unread)
+            stands(vouch?, seat)
         }
-        Token::Absent => (None, Seat::Unread),
+        Token::Absent => stands(vouch?, seat),
     };
+    let proven = principal.as_ref().map_or(Proof::Token, Principal::proof);
     let name = match (seat, name) {
         (Seat::Is(seat), Some((presented, _))) if seat != presented => {
             return Err(Refusal::Disagrees { seat, presented });
         }
-        (Seat::Is(seat), _) => Some((seat, Proof::Token)),
+        (Seat::Is(seat), _) => Some((seat, proven)),
         (Seat::None, Some((presented, _))) => {
             noted.push((NAME_NOT_SEATED, presented.0));
             None
@@ -406,6 +488,52 @@ pub fn judge(accept: Option<Accept<'_>>, presented: Presented<'_>) -> Result<Cal
         (Seat::Unread, name) => name,
     };
     Ok(Caller { via, on_behalf: Subject { name, principal, route: None }, noted, hops: Vec::new() })
+}
+
+/// The vouched principal alone, with its seat; with none, no seat is read.
+fn stands(vouch: Option<Principal>, seat: Seat) -> (Option<Principal>, Seat) {
+    match vouch {
+        Some(principal) => (Some(principal), seat),
+        None => (None, Seat::Unread),
+    }
+}
+
+/// The principal the near Agora's stamp vouches for, as `now` reads its end: `Ok(None)` when it is set aside (noted),
+/// [`Refusal::StampToken`] when it is misshapen or ended. Its words are judged by [`Principal::new`] alone.
+fn vouch(
+    said: &Result<StampToken, String>,
+    now: Option<i64>,
+    noted: &mut Vec<(&'static str, String)>,
+) -> Result<Option<Principal>, Refusal> {
+    let Some(now) = now else {
+        noted.push((
+            STAMP_TOKEN_UNREAD,
+            "judged with no clock, so its end can't be read: the host calls judge_at".into(),
+        ));
+        return Ok(None);
+    };
+    let fix = "the stamp is Agora's, so its fix is Agora's; meanwhile call without a token, at your claim";
+    let token = said.as_ref().map_err(|why| Refusal::StampToken(format!("malformed: the token {why}; {fix}")))?;
+    if token.proof != NEAR_VERIFIED {
+        noted.push((STAMP_TOKEN_NOT_VERIFIED, format!("its proof says {:?}, not {NEAR_VERIFIED:?}", token.proof)));
+        return Ok(None);
+    }
+    let principal = Principal::new(token.iss.clone(), token.sub.clone())
+        .map_err(|malformed| Refusal::StampToken(format!("{malformed}; {fix}")))?;
+    let proof = match token.exp {
+        Some(exp) if now >= exp => {
+            return Err(Refusal::StampToken(format!(
+                "the token ended at {exp}, and it is {now}: present a fresh token to Agora (relaunch the session from \
+                 its card), or call without one at your claim"
+            )));
+        }
+        Some(_) => Proof::Vouched,
+        None => {
+            noted.push((STAMP_TOKEN_WITHOUT_END, "it names no exp, so it is read at placed, never vouched".into()));
+            Proof::Placed
+        }
+    };
+    Ok(Some(Principal { proof, ..principal }))
 }
 
 fn via(accept: &Accept<'_>) -> Via {

@@ -193,3 +193,29 @@ fn a_hop_reads_back_as_written_and_a_misshapen_one_is_malformed() {
         assert!(noted(&caller, HOP_MALFORMED));
     }
 }
+
+/// D m/91901 hop cap (b): a caller the near Agora vouched for forwards its name at Placed at most and its principal only
+/// to be noted; the receiver names it at Placed, holds no principal, and notes the vouched one. A vouch ends at the
+/// first product that receives it.
+#[test]
+fn a_vouched_caller_hops_at_placed_and_its_principal_is_only_noted() {
+    let agora = Ok(code("ai.anemnez.agora"));
+    let token = crate::mcp::StampToken::new("swarm", "lane:G", crate::mcp::NEAR_VERIFIED, Some(1_000));
+    let stamp =
+        crate::mcp::Stamp::new(Some("G".into()), Some("/repo".into()), Some(crate::mcp::StampLease::new(7, false)))
+            .with_token(token);
+    let presented = Presented { vouched: Some(stamp), seat: Seat::Is(name("G")), ..Presented::default() };
+    let vouched =
+        judge_at(Some(Accept { role: Role::Agora, code: &agora, carried: None }), presented, 999).expect("a caller");
+    assert_eq!(vouched.on_behalf.name, Some((name("G"), Proof::Vouched)), "vouched where it was received");
+
+    let forwarded = Hop::of(&vouched).expect("it names G");
+    assert_eq!(forwarded.proof, Proof::Placed, "never above Placed");
+    assert_eq!(forwarded.principal.as_deref(), Some("swarm lane:G"), "said for noting only");
+    let mut caller = from("ai.anemnez.ergond");
+    read_hop(&mut caller, Some(&forwarded.to_metadata()), &Source::HouseProduct, None);
+    assert_eq!(caller.on_behalf.name, Some((name("G"), Proof::Placed)));
+    assert_eq!(caller.on_behalf.principal, None, "a hop carries no principal");
+    assert_eq!(caller.name_at_least(Proof::Vouched), None);
+    assert!(noted(&caller, HOP_PRINCIPAL_NOTED));
+}

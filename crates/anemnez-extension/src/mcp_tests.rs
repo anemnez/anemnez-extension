@@ -470,3 +470,42 @@ fn a_product_serving_jobs_lists_the_same_tools() {
     };
     assert_eq!(names(&serves), names(&service(64)), "no tool added for Jobs");
 }
+
+/// Agora's stamp token (agora near.rs `Near::stamp`, 4452ab3; D m/91867): `{iss, sub, proof, exp}` reads as itself and
+/// writes back as Agora writes it, `exp` optional; a token not in that shape is kept as why, never read as none, so the
+/// judge refuses it by name; a stamp nothing vouched for says only that it carries one.
+#[test]
+fn a_stamps_token_is_read_in_agoras_shape_and_kept_as_why_when_not() {
+    use super::{NEAR_VERIFIED, StampToken};
+    let agoras = json!({
+        "class": "external", "place": { "cwd": "/repo", "proven": true }, "lane": "I", "leased": true, "lease": 7,
+        "token": { "iss": "swarm", "sub": "lane:I", "proof": "token verified, cnf held", "exp": 1_797_000_600 },
+    });
+    let read = Stamp::from_json(&agoras);
+    assert!(read.carries_token());
+    let stamp = read.0;
+    let token = StampToken::new("swarm", "lane:I", NEAR_VERIFIED, Some(1_797_000_600));
+    let want = Stamp::new(Some("I".into()), Some("/repo".into()), Some(StampLease::new(7, false))).with_token(token);
+    assert_eq!(stamp, want);
+    assert_eq!(stamp.to_json(), agoras, "written back as Agora writes it");
+    let endless = json!({ "class": "external", "place": { "proven": false }, "token": { "iss": "swarm", "sub": "s", "proof": "p" } });
+    assert_eq!(Stamp::from_json(&endless).0.token, Some(Ok(StampToken::new("swarm", "s", "p", None))));
+    assert_eq!(Stamp::from_json(&endless).0.to_json(), endless);
+    for (token, why) in [
+        (json!(7), "not an object"),
+        (json!({ "sub": "s", "proof": "p" }), "iss: missing or not a string"),
+        (json!({ "iss": "swarm", "sub": 7, "proof": "p" }), "sub: missing or not a string"),
+        (json!({ "iss": "swarm", "sub": "s" }), "proof: missing or not a string"),
+        (json!({ "iss": "swarm", "sub": "s", "proof": "p", "exp": "soon" }), "exp: \"soon\" is not whole seconds"),
+        (json!({ "iss": "swarm", "sub": "s", "proof": "p", "exp": 1.5 }), "exp: 1.5 is not whole seconds"),
+    ] {
+        let wire = json!({ "class": "external", "token": token });
+        assert_eq!(Stamp::from_json(&wire).0.token, Some(Err(why.to_owned())), "{token}");
+    }
+    assert_eq!(
+        Stamp::from_json(&json!({ "class": "user", "token": { "iss": "swarm" } })).0.token,
+        None,
+        "not external"
+    );
+    assert_eq!(Stamp::unvouched().token, None);
+}
