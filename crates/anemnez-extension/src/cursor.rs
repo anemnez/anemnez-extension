@@ -11,6 +11,29 @@ pub const NEXT_PATH: &str = "/anemnez.extension.v1.Cursor/Next";
 /// `Cursor/Commit`'s path.
 pub const COMMIT_PATH: &str = "/anemnez.extension.v1.Cursor/Commit";
 
+/// The most bytes a [`wire::CursorItem`]'s `told` holds, its "…" included.
+pub const TOLD_MAX: usize = 240;
+
+/// `line` as an item's `told`: one line (each line break and tab a space), at most [`TOLD_MAX`] bytes, cut at a char
+/// boundary with "…" when it was longer. A producer sets `told` through this, and a reader caps what it was handed
+/// again, never trusting its length. Pure.
+#[must_use]
+pub fn told_capped(line: &str) -> String {
+    let one: String = line.trim().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if one.len() <= TOLD_MAX {
+        return one;
+    }
+    let mut end = TOLD_MAX - '…'.len_utf8();
+    while !one.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", one[..end].trim_end())
+}
+
+#[cfg(test)]
+#[path = "cursor_told_tests.rs"]
+mod told_tests;
+
 /// `cursor.proto`'s messages.
 pub mod wire {
     use prost::{Message, Oneof};
@@ -44,6 +67,10 @@ pub mod wire {
         pub re: u64,
         #[prost(string, tag = "7")]
         pub sender: String,
+        /// What the recipient is told, in the producer's own words: one line, never the content and never a secret, at
+        /// most [`super::TOLD_MAX`] bytes ([`super::told_capped`]). Empty: the producer said nothing.
+        #[prost(string, tag = "8")]
+        pub told: String,
     }
 
     /// `anemnez.extension.v1.CursorNextRequest`.
