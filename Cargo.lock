@@ -26,9 +26,9 @@ dependencies = [
 
 [[package]]
 name = "anemnez-clock"
-version = "0.1.54+f73543dd8ed3"
+version = "0.1.55+77199d2d2c9d"
 source = "sparse+http://127.0.0.1:7787/crates/index/"
-checksum = "0da2f67cc5478588af3177b0ca8d184df99e7b9b433b872469ee15357821416e"
+checksum = "436fe3d09f3ab6c3e02cdf3e4712a61adaa134de31dc938062ec81fcad08e6b3"
 dependencies = [
  "libc",
  "tokio",
