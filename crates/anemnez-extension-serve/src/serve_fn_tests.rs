@@ -405,7 +405,10 @@ async fn a_carried_connections_preface_rides_its_requests_and_http2_after_it_is_
         let manual = ManualClock::new();
         let journal = Journal::new("a1b2c3d4.boot1", 8, manual.clock());
         let events = EventsService::new(journal.clone(), crate::principal_tests::verifier(&manual, false));
-        let faces = ApiFaces::new(Describe::new(Vec::new()), Board::new(journal), events);
+        // A far rule naming Describe, as a plane reached from another host must take one: else the call is refused
+        // remote-plane-no-far-rule before the preface is read for anything this row is about.
+        let faces = ApiFaces::new(Describe::new(Vec::new()), Board::new(journal), events)
+            .far(crate::plane::Far::Named(&["/anemnez.extension.v1.Describe/Get"]));
         let (_dir, socket, incoming) =
             crate::serve_tests::listen_as(|io| Accepted::new(io, peer(Role::Carried), Role::Carried));
         let seen = SeesCarried::default();
@@ -503,15 +506,19 @@ fn far_preface(team: Option<&str>) -> anemnez_extension::carried::Preface {
 }
 
 /// K m/59068: a product sets its far rule on the faces it hands to `serve`, and it holds over the wire. A carried
-/// stranger to Describe is refused far-caller-not-house, a house product is answered, and without a rule the stranger is
-/// answered as before. Red with the faces' rule not handed to the plane, which is how it first shipped (0.10.105).
+/// stranger to Describe is refused far-caller-not-house, a house product is answered, and without a rule any far caller
+/// is refused remote-plane-no-far-rule (enforced, ergon:M/remote-plane-one-authorize step 2), the house's too. Red with
+/// the faces' rule not handed to the plane, which is how it first shipped (0.10.105).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_far_rule_on_the_faces_holds_on_the_served_plane() {
     use crate::plane::Far;
+    use anemnez_extension::peer::{FAR_CALLER_NOT_HOUSE, REMOTE_PLANE_NO_FAR_RULE};
 
-    let refused = Some(tonic::Code::PermissionDenied);
+    let refused = Some((tonic::Code::PermissionDenied, FAR_CALLER_NOT_HOUSE));
+    let unruled = Some((tonic::Code::PermissionDenied, REMOTE_PLANE_NO_FAR_RULE));
     let cases = [
-        (None, None, None),
+        (None, None, unruled),
+        (None, Some(anemnez_trust::ANEMNEZ_TEAM), unruled),
         (Some(Far::HouseOnly), None, refused),
         (Some(Far::HouseOnly), Some("OTHERTEAM1"), refused),
         (Some(Far::HouseOnly), Some(anemnez_trust::ANEMNEZ_TEAM), None),
@@ -526,9 +533,10 @@ async fn a_far_rule_on_the_faces_holds_on_the_served_plane() {
             faces
         };
         let answered = described_far(ruled, &far_preface(team), None).await;
-        assert_eq!(answered.as_ref().err().map(|status| status.code()), expect, "{far:?} {team:?}: {answered:?}");
-        if let Err(status) = answered {
-            assert!(status.message().starts_with("far-caller-not-house: "), "{status}");
+        let got = answered.as_ref().err().map(|status| status.code());
+        assert_eq!(got, expect.map(|(code, _)| code), "{far:?} {team:?}: {answered:?}");
+        if let (Err(status), Some((_, name))) = (answered, expect) {
+            assert!(status.message().starts_with(&format!("{name}: ")), "{far:?} {team:?}: {status}");
         }
     }
 }
@@ -574,7 +582,8 @@ async fn a_far_rule_at_say_admits_and_counts_what_it_would_refuse() {
 }
 
 /// E m/59373: a plane at say serves `far/would-refuse` on its Health, serving and named from the start, and moved by
-/// what it counts; one that enforces, or has no rule, serves no such part.
+/// what it counts; one that enforces, or has no rule, serves no such part. With no rule the far call is refused
+/// remote-plane-no-far-rule (enforced), and still reaches the plane's deciding path, which shows no such part.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_far_rule_at_say_is_one_health_part() {
     use crate::plane::{FAR_SAID_PART, Far, FarSaid};
@@ -591,7 +600,14 @@ async fn a_far_rule_at_say_is_one_health_part() {
             }
         };
         let team = (mode == "enforce").then_some(anemnez_trust::ANEMNEZ_TEAM);
-        described_far(ruled, &far_preface(team), Some("M")).await.expect("answered");
+        let answered = described_far(ruled, &far_preface(team), Some("M")).await;
+        if mode == "none" {
+            let refused = answered.expect_err("no far rule: refused");
+            let name = anemnez_extension::peer::REMOTE_PLANE_NO_FAR_RULE;
+            assert!(refused.message().starts_with(&format!("{name}: ")), "{refused}");
+        } else {
+            answered.expect("answered");
+        }
         let board = seen.lock().expect("seen").clone().expect("the faces' board");
         let parts = board.get().parts;
         let part = parts.iter().find(|p| p.name == FAR_SAID_PART);

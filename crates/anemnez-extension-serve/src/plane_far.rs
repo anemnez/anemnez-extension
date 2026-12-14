@@ -244,9 +244,10 @@ impl FarRule {
 }
 
 /// Whether a carried call to a plane with no far rule is refused ([`REMOTE_PLANE_NO_FAR_RULE`]) or counted and admitted:
-/// the one flag every path that decides reads (D m/83077 say-then-enforce-by-value). Said in this release; enforced in
-/// its own head, trained only once a read across every placed instance on every host shows no count, quoted there.
-pub const NO_FAR_RULE_ENFORCED: bool = false;
+/// the one flag every path that decides reads (D m/83077 say-then-enforce-by-value). Said first (2c5767d, 12-10);
+/// enforced here, once the reads showed no count: herald on all four hosts (R m/88518), artichoke on its three
+/// members (F m/88291), and every placed instance on MB14-M3 across its kept logs, 12-13 09Z to 12-14 08Z.
+pub const NO_FAR_RULE_ENFORCED: bool = true;
 
 /// The Health part a plane with no far rule serves: degraded once a carried call has reached it, so its owner sees it
 /// (D m/83077 said-reaches-owner), serving while none has.

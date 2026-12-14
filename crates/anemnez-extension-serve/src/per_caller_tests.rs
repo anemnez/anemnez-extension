@@ -15,7 +15,7 @@ use tonic::body::BoxBody;
 
 use super::{HIDDEN_METADATA_KEY, HeldTo, Visible, party};
 use crate::journal::{EventsService, Journal};
-use crate::plane::{ApiPlaneLayer, PLANE_REFUSALS, Reads};
+use crate::plane::{PLANE_REFUSALS, Reads};
 use crate::serve::{ApiFaces, ProductRoutes, Stop, serve};
 use crate::serve_tests::{descriptor_of, land_descriptor_as, land_options};
 use crate::{Accepted, Board, Describe, Judged, pb};
@@ -106,7 +106,7 @@ async fn called(
     use tower_layer::Layer as _;
     use tower_service::Service as _;
     let kept = Kept::default();
-    let mut service = ApiPlaneLayer::new(Reads::of(descriptor)).visible(visible).layer(kept.clone());
+    let mut service = crate::plane_tests::ruled(Reads::of(descriptor)).visible(visible).layer(kept.clone());
     let mut request = http::Request::builder()
         .uri(LAND)
         .header("content-type", "application/grpc")

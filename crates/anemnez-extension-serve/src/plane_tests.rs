@@ -58,6 +58,28 @@ impl<T: Clone + Send + Sync + 'static> tower_service::Service<http::Request<toni
     }
 }
 
+/// Every path these rows call from another host, the cursor's other method among them.
+const CALLED_FAR: &[&str] = &[
+    LAND,
+    FUNCTIONAL,
+    DESCRIBE,
+    EVENTS_METHOD,
+    CALL_METHOD,
+    WATCH_METHOD,
+    crate::plane::CURSOR_NEXT,
+    crate::plane::CURSOR_COMMIT,
+    CURSOR_RESET,
+];
+const CURSOR_RESET: &str = "/anemnez.extension.v1.Cursor/Reset";
+
+/// A plane reading `reads` whose far rule names every path these rows call far: a plane with no far rule refuses every
+/// carried call (remote-plane-no-far-rule, ergon:M/remote-plane-one-authorize step 2), so a row about the plane's other
+/// rules gives its plane one, as a real product must. Naming each path admits any far caller there and leaves the call
+/// to the rules the row is about, as no rule did before it was enforced.
+pub(crate) fn ruled(reads: Reads) -> ApiPlaneLayer {
+    ApiPlaneLayer::new(reads).far(Far::Named(CALLED_FAR))
+}
+
 /// A call to `path` from `judged`, carrying `stamp` when given, through a plane whose product callers are `products`:
 /// what it was refused with, if it was, and what a [`Seen`] service kept of the `T` the plane put on the request.
 pub(crate) async fn through<T: Clone + Send + Sync + 'static>(
@@ -69,7 +91,7 @@ pub(crate) async fn through<T: Clone + Send + Sync + 'static>(
     use tower_layer::Layer as _;
     use tower_service::Service as _;
     let seen = Seen::<T>::default();
-    let mut service = ApiPlaneLayer::new(Reads::default()).products(products).layer(seen.clone());
+    let mut service = ruled(Reads::default()).products(products).layer(seen.clone());
     let mut request = http::Request::builder()
         .uri(path)
         .header("content-type", "application/grpc")
@@ -410,7 +432,7 @@ async fn carried_land(
 /// End to end through the layer: an admitted claimed write reaches the service with its Claimed on the request.
 #[tokio::test]
 async fn the_layer_hands_the_service_the_claim() {
-    let layer = ApiPlaneLayer::new(Reads::default()).claiming(claiming_land());
+    let layer = ruled(Reads::default()).claiming(claiming_land());
     let claimed = Some(Some(Claimed { lane: "K".into(), via: "node-b".into() }));
     assert_eq!(carried_land(&layer, None).await, (http::StatusCode::OK, claimed), "served, not refused");
 }
@@ -478,14 +500,14 @@ fn a_bound_principal_opens_no_other_role() {
 async fn the_layer_serves_a_bound_carried_call_only_where_its_product_decides() {
     let call = carried_land;
     let reads = || Reads::of(&land_descriptor_as(pb::Effect::Act, pb::Callers::Agent));
-    let act = ApiPlaneLayer::new(reads()).bound_decided(deciding(pb::Effect::Act));
+    let act = ruled(reads()).bound_decided(deciding(pb::Effect::Act));
     assert_eq!(call(&act, Some(bound())).await, (http::StatusCode::OK, Some(None)), "an act it decides, served");
     assert_eq!(call(&act, None).await, (http::StatusCode::FORBIDDEN, None), "unbound: carried-write-unbound");
-    let undecided = ApiPlaneLayer::new(reads());
+    let undecided = ruled(reads());
     assert_eq!(call(&undecided, Some(bound())).await, (http::StatusCode::FORBIDDEN, None), "not opted in: refused");
     let claimed = ClaimedWrites::of(&land_descriptor_as(pb::Effect::Write, pb::Callers::Agent), &[LAND], ours)
         .expect("Land is a write");
-    let write = ApiPlaneLayer::new(Reads::default()).claiming(claimed).bound_decided(deciding(pb::Effect::Write));
+    let write = ruled(Reads::default()).claiming(claimed).bound_decided(deciding(pb::Effect::Write));
     assert_eq!(call(&write, Some(bound())).await, (http::StatusCode::OK, Some(None)), "bound wins over the claim");
     assert_eq!(call(&write, None).await.1, Some(Some(Claimed { lane: "K".into(), via: "node-b".into() })));
 }
@@ -528,7 +550,7 @@ async fn the_unsealed_mint_is_kept_on_a_bound_decided_method_alone() {
     let ours = decided.binder().bind("agent:K".into(), "node-b".into());
     let mut reads = Reads::of(&land_descriptor_as(pb::Effect::Read, pb::Callers::Agent));
     std::sync::Arc::make_mut(&mut reads.0).insert(FUNCTIONAL.to_owned());
-    let plane = ApiPlaneLayer::new(reads).bound_decided(decided);
+    let plane = ruled(reads).bound_decided(decided);
     assert_eq!(bound_call(&plane, FUNCTIONAL, Some(bound())).await, (http::StatusCode::OK, Some(None)), "stripped");
     assert_eq!(bound_call(&plane, LAND, Some(bound())).await.1, Some(Some(bound())), "kept where decided, until (b)");
     assert_eq!(bound_call(&plane, FUNCTIONAL, Some(ours.clone())).await.1, Some(Some(ours)), "its own seal: kept");
@@ -544,14 +566,14 @@ async fn a_plane_keeps_only_the_bounds_its_own_binder_sealed() {
     let decided = deciding(pb::Effect::Read);
     let ours = decided.binder().bind("agent:K".into(), "node-b".into());
     let theirs = deciding(pb::Effect::Read).binder().bind("agent:K".into(), "node-b".into());
-    let plane = ApiPlaneLayer::new(read()).bound_decided(decided);
+    let plane = ruled(read()).bound_decided(decided);
     assert_eq!(bound_land(&plane, Some(ours.clone())).await, (http::StatusCode::OK, Some(Some(ours))), "its own");
     assert_eq!(bound_land(&plane, Some(theirs.clone())).await, (http::StatusCode::OK, Some(None)), "another plane's");
-    let undecided = ApiPlaneLayer::new(read());
+    let undecided = ruled(read());
     assert_eq!(bound_land(&undecided, Some(bound())).await, (http::StatusCode::OK, Some(None)), "not opted in");
     assert_eq!(bound_land(&undecided, Some(theirs)).await, (http::StatusCode::OK, Some(None)), "sealed, not opted in");
     // Readers first: the unsealed mint is still kept where a method is bound-decided, until the SDK binds sealed.
-    let legacy = ApiPlaneLayer::new(read()).bound_decided(deciding(pb::Effect::Read));
+    let legacy = ruled(read()).bound_decided(deciding(pb::Effect::Read));
     assert_eq!(bound_land(&legacy, Some(bound())).await, (http::StatusCode::OK, Some(Some(bound()))), "retiring");
 }
 
@@ -562,7 +584,7 @@ async fn a_bound_from_another_plane_is_never_admitted_as_bound() {
     let decided = deciding(pb::Effect::Act);
     let ours = decided.binder().bind("agent:K".into(), "node-b".into());
     let theirs = deciding(pb::Effect::Act).binder().bind("agent:K".into(), "node-b".into());
-    let act = ApiPlaneLayer::new(reads()).bound_decided(decided);
+    let act = ruled(reads()).bound_decided(decided);
     assert_eq!(carried_land(&act, Some(ours)).await.0, http::StatusCode::OK, "its own binder's: served");
     assert_eq!(carried_land(&act, Some(theirs)).await, (http::StatusCode::FORBIDDEN, None), "another's: unbound");
 }
@@ -579,7 +601,7 @@ async fn the_cursors_paths_are_decided_by_its_face_on_every_plane() {
     let decided = BoundDecided::default();
     let ours = decided.binder().bind("agent:K".into(), "node-b".into());
     let theirs = BoundDecided::default().binder().bind("agent:K".into(), "node-c".into());
-    let plane = ApiPlaneLayer::new(Reads::default()).bound_decided(decided);
+    let plane = ruled(Reads::default()).bound_decided(decided);
     for kept in [ours, bound()] {
         for path in [CURSOR_NEXT, CURSOR_COMMIT] {
             assert_eq!(bound_call(&plane, path, Some(kept.clone())).await, (OK, Some(Some(kept.clone()))), "{path}");
@@ -590,8 +612,7 @@ async fn the_cursors_paths_are_decided_by_its_face_on_every_plane() {
     assert_eq!(bound_call(&plane, CURSOR_COMMIT, Some(theirs.clone())).await, refused, "another plane's is unbound");
     assert_eq!(bound_call(&plane, CURSOR_NEXT, None).await, (OK, Some(None)), "a read");
     assert_eq!(bound_call(&plane, CURSOR_NEXT, Some(theirs)).await, (OK, Some(None)), "a read, its bound stripped");
-    let other = "/anemnez.extension.v1.Cursor/Reset";
-    assert_eq!(bound_call(&plane, other, Some(bound())).await, refused, "no other method of it, by the prefix");
+    assert_eq!(bound_call(&plane, CURSOR_RESET, Some(bound())).await, refused, "no other method of it, by the prefix");
     assert_eq!(carried_admits(Role::HouseReader, CURSOR_NEXT, &Reads::default()), Err(HOUSE_READS_FACES_ONLY));
     assert!(BoundDecided::of(&land_descriptor_as(pb::Effect::Write, pb::Callers::Agent), &[CURSOR_COMMIT]).is_err());
 }
@@ -1038,7 +1059,7 @@ async fn through_the_plane(role: Role, path: &str, body: Vec<u8>) -> (http::Stat
     use tower_layer::Layer as _;
     use tower_service::Service as _;
     let seen = Body::default();
-    let layer = ApiPlaneLayer::new(Reads::default()).reading_on(anemnez_clock::Clock::system());
+    let layer = ruled(Reads::default()).reading_on(anemnez_clock::Clock::system());
     let mut service = layer.layer(seen.clone());
     let body = crate::digest::replay(bytes::Bytes::from(body));
     let mut request = http::Request::builder().uri(path).body(body).expect("a request");
@@ -1132,14 +1153,14 @@ async fn a_carried_calls_withheld_body_is_refused_at_its_bound() {
     use tower_service::Service as _;
     let manual = anemnez_clock::ManualClock::new();
     let seen = Body::default();
-    let service = ApiPlaneLayer::new(Reads::default()).reading_on(manual.clock()).layer(seen.clone());
+    let service = ruled(Reads::default()).reading_on(manual.clock()).layer(seen.clone());
     let status = withheld_at_the_bound(service, &manual, Some(carried(Some("node-b")))).await;
     assert_eq!(status.code(), tonic::Code::Unavailable);
     assert!(status.message().starts_with("request-unread: "), "{}", status.message());
     assert_eq!(seen.0.lock().expect("seen").clone(), None, "no service saw it");
 
     let seen = Body::default();
-    let mut clockless = ApiPlaneLayer::new(Reads::default()).layer(seen.clone());
+    let mut clockless = ruled(Reads::default()).layer(seen.clone());
     let mut request = http::Request::builder().uri(CALL_METHOD).body(withheld()).expect("a request");
     request.headers_mut().insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/grpc"));
     request.extensions_mut().insert(carried(Some("node-b")));
@@ -1232,16 +1253,20 @@ async fn reaches(layer: &ApiPlaneLayer, judged: Judged, path: &str) -> (http::St
 }
 
 /// E m/48132's shape: a service with no rule of its own, every method a read, on a plane with a far rule. A far caller
-/// with no house preface, or another team's, is refused before it; a house product is served. Without the far rule the
-/// same stranger reads it, which is the hole.
+/// with no house preface, or another team's, is refused before it; a house product is served. A far rule naming the
+/// method lets the same stranger read it, so the plane's other rules are no wall and the refusal is the far rule's own;
+/// and a plane with no far rule at all now refuses it too (remote-plane-no-far-rule, enforced), where it was the hole.
 #[tokio::test]
 async fn a_service_with_no_rule_of_its_own_is_closed_to_a_far_stranger() {
     const OWED: &str = LAND;
     let reads = || Reads::of(&land_descriptor_as(pb::Effect::Read, pb::Callers::Agent));
-    let open = ApiPlaneLayer::new(reads());
+    let open = ApiPlaneLayer::new(reads()).far(Far::Named(&[OWED]));
     let stranger = || carried(Some("node-b"));
     let house = || carried_signed(anemnez_trust::ANEMNEZ_TEAM, "ai.anemnez.ergond");
-    assert_eq!(reaches(&open, stranger(), OWED).await, (http::StatusCode::OK, true), "no far rule: the hole");
+    assert_eq!(reaches(&open, stranger(), OWED).await, (http::StatusCode::OK, true), "named: its own rules admit it");
+    let unruled = ApiPlaneLayer::new(reads());
+    let refused = (http::StatusCode::FORBIDDEN, false);
+    assert_eq!(reaches(&unruled, stranger(), OWED).await, refused, "no far rule: refused, no longer the hole");
     let closed = ApiPlaneLayer::new(reads()).far(Far::HouseOnly);
     assert_eq!(reaches(&closed, stranger(), OWED).await, (http::StatusCode::FORBIDDEN, false), "refused first");
     assert_eq!(reaches(&closed, carried(None), OWED).await, (http::StatusCode::FORBIDDEN, false), "no preface");
@@ -1249,7 +1274,7 @@ async fn a_service_with_no_rule_of_its_own_is_closed_to_a_far_stranger() {
     assert_eq!(reaches(&closed, other, OWED).await, (http::StatusCode::FORBIDDEN, false), "another team");
     assert_eq!(reaches(&closed, house(), OWED).await, (http::StatusCode::OK, true), "a house product reads it");
     assert_eq!(closed.far_rule(), Some(&Far::HouseOnly));
-    assert_eq!(open.far_rule(), None);
+    assert_eq!(unruled.far_rule(), None);
 }
 
 /// Each arm, by value: named methods answer a far stranger and no others do, by full path; this host's peers are never
@@ -1431,6 +1456,15 @@ async fn a_carried_call_to_a_plane_with_no_far_rule_is_refused_enforced_and_coun
     assert!(detail.contains("node-b"), "where it came from: {detail}");
 }
 
+/// Enforced by default (ergon:M/remote-plane-one-authorize step 2): a plane built with no far rule, and nothing set
+/// to say instead, refuses a carried call by name; a local call is untouched. SEEN RED with NO_FAR_RULE_ENFORCED false.
+#[tokio::test]
+async fn a_plane_with_no_far_rule_refuses_a_carried_call_by_default() {
+    let plane = ApiPlaneLayer::new(Reads::of(&land_descriptor_as(pb::Effect::Read, pb::Callers::Agent)));
+    assert_eq!(reaches(&plane, carried(Some("node-b")), LAND).await, (http::StatusCode::FORBIDDEN, false));
+    assert_eq!(reaches(&plane, judged(Role::Other), LAND).await, (http::StatusCode::OK, true), "local: untouched");
+}
+
 /// The refusal is the plane's one form: PERMISSION_DENIED, its name and its fix, the operator's to make.
 #[tokio::test]
 async fn no_far_rule_is_refused_by_name_with_its_fix() {
@@ -1441,12 +1475,6 @@ async fn no_far_rule_is_refused_by_name_with_its_fix() {
     assert!(refused.message().contains("ApiFaces::far"), "its fix: {}", refused.message());
     let taught = crate::plane::taught(REMOTE_PLANE_NO_FAR_RULE, LAND);
     assert_eq!(taught.whose, anemnez_extension::teaching::Whose::Operator);
-}
-
-/// This release says, and never refuses: the flag every deciding path reads is off until its own enforce head.
-#[test]
-fn this_release_only_says() {
-    const { assert!(!crate::plane::NO_FAR_RULE_ENFORCED) };
 }
 
 /// E's should show-only-when-said (m/83164): far/no-rule is set when a line is due, its first and each tenfold, never
