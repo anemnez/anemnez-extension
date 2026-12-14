@@ -119,8 +119,8 @@ pub struct Asked {
 
 /// A house principal (D m/39080, m/40623): a caller signed by the house's team, read by its code identity with no
 /// principal token. Either a local peer the SDK's API policy admitted as [`Role::HouseReader`] (the product's own
-/// policy refused it), or a carried caller whose preface proves the house's team ([`crate::plane::house_signed`]).
-/// Its team is always the house's.
+/// policy refused it), or a carried caller whose preface proves the house's team ([`crate::plane::house_signed`]), or
+/// a local caller the product names ([`LogEvents::with_local_house_readers`]). Its team is always the house's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct House {
@@ -128,6 +128,33 @@ pub struct House {
     pub identifier: String,
     /// The node aegisd said a carried house caller came from; `None` for a local one.
     pub via: Option<String>,
+    /// What proved it the house's.
+    pub by: HouseBy,
+}
+
+/// What proved a [`House`] principal the house's, each without a principal token. More may come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum HouseBy {
+    /// The accept judged it [`Role::HouseReader`]: house-signed, and the product's own policy refused it.
+    Reader,
+    /// Its preface, carried by aegisd from another host.
+    Preface,
+    /// A local caller the product's policy admitted as [`Role::Other`], house-signed and named by the product
+    /// ([`LogEvents::with_local_house_readers`]).
+    Identity,
+}
+
+impl HouseBy {
+    /// How its reads say it, under [`HOUSE_READS_TARGET`].
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            HouseBy::Reader => "house-reader",
+            HouseBy::Preface => "carried-preface",
+            HouseBy::Identity => "house-reader-by-identity",
+        }
+    }
 }
 
 /// The target a house reader's admitted reads are said under, naming the identifier (D m/40623 (4): who reads facts
@@ -140,18 +167,28 @@ pub const HOUSE_READS_TARGET: &str = "anemnez_extension_serve::house_reads";
 pub fn house_of(judged: Option<&Judged>) -> Option<House> {
     let judged = judged?;
     match judged.role {
-        Role::HouseReader => judged
-            .peer
-            .code
-            .as_ref()
-            .ok()
-            .filter(|code| code.team == anemnez_trust::ANEMNEZ_TEAM)
-            .map(|code| House { identifier: code.identifier.clone(), via: None }),
-        Role::Carried => crate::plane::house_signed(judged)
-            .ok()
-            .map(|caller| House { identifier: caller.identity.identifier, via: Some(caller.node) }),
+        Role::HouseReader => local_house(judged, HouseBy::Reader),
+        Role::Carried => crate::plane::house_signed(judged).ok().map(|caller| House {
+            identifier: caller.identity.identifier,
+            via: Some(caller.node),
+            by: HouseBy::Preface,
+        }),
         _ => None,
     }
+}
+
+/// A local peer whose code identity, as the accept verified it, is the house team's. Pure.
+fn local_house(judged: &Judged, by: HouseBy) -> Option<House> {
+    let code = judged.peer.code.as_ref().ok().filter(|code| code.team == anemnez_trust::ANEMNEZ_TEAM)?;
+    Some(House { identifier: code.identifier.clone(), via: None, by })
+}
+
+/// The house principal of a local caller the product's policy admitted as [`Role::Other`], when its code identity is
+/// the house team's and the product named its identifier in `readers`. Apart from [`house_of`], which a product asks
+/// of any call and never names such a caller. Pure.
+fn named_house(judged: Option<&Judged>, readers: &[String]) -> Option<House> {
+    let judged = judged.filter(|j| j.role == Role::Other)?;
+    local_house(judged, HouseBy::Identity).filter(|house| readers.contains(&house.identifier))
 }
 
 /// The product's hold on an authorization it gave a watch: [`Revoke::revoke`] ends every stream admitted under it,
@@ -440,6 +477,8 @@ pub struct LogEvents {
     open: Arc<AtomicUsize>,
     reading: Arc<AtomicUsize>,
     closed: Arc<Notify>,
+    /// The local house readers this log's product names ([`LogEvents::with_local_house_readers`]); none unless said.
+    local_house_readers: Vec<String>,
     /// Each house reader's reads, said at a bounded rate ([`crate::house_reads`]).
     house_reads: Arc<std::sync::Mutex<crate::house_reads::Tally>>,
     /// The node a replica's reads are said from ([`LogEvents::read_at`]).
@@ -526,6 +565,7 @@ impl LogEvents {
             open: Arc::new(AtomicUsize::new(0)),
             reading: Arc::new(AtomicUsize::new(0)),
             closed: Arc::new(Notify::new()),
+            local_house_readers: Vec::new(),
             house_reads: Arc::default(),
             node: None,
             misdeclared: None,
@@ -560,6 +600,17 @@ impl LogEvents {
     /// Where this face's reads are said from.
     fn said(&self) -> crate::replica::ReadAt {
         crate::replica::ReadAt { node: self.node.clone() }
+    }
+
+    /// Let each local caller signed by the house's team under one of `identifiers` read this log with no principal
+    /// token, as a [`House`] known by [`HouseBy::Identity`]: for a product whose policy must admit every local peer as
+    /// [`Role::Other`] (irisd, whose cards every product raises), so no peer of it is ever a [`Role::HouseReader`].
+    /// [`Authorize`] still decides. A call that carries a token is judged by it, never by its signature. Each reader
+    /// is named because the house's command lines carry the same team, and any agent on the host can run one.
+    #[must_use]
+    pub fn with_local_house_readers<I: Into<String>>(mut self, identifiers: impl IntoIterator<Item = I>) -> LogEvents {
+        self.local_house_readers = identifiers.into_iter().map(Into::into).collect();
+        self
     }
 
     /// At most `max` watches at once, instead of [`WATCHES_MAX`].
@@ -620,7 +671,7 @@ impl LogEvents {
         let judged = crate::accepted::judged(request);
         // A house caller with no token is its code identity, never the rollout's absent caller (D m/40623).
         let house = matches!(crate::principal::carried(request), crate::principal::Carried::Absent)
-            .then(|| house_of(judged))
+            .then(|| house_of(judged).or_else(|| named_house(judged, &self.local_house_readers)))
             .flatten();
         let admitted = match &house {
             Some(_) => None,
@@ -661,12 +712,14 @@ impl LogEvents {
             self.clock.now_mono(),
         );
         let via = house.via.as_deref().unwrap_or("local");
+        let by = house.by.name();
         match said {
             Said::First => tracing::info!(
                 target: HOUSE_READS_TARGET,
                 method = path,
                 identifier = %house.identifier,
                 via,
+                by,
                 "a house reader reads this product's log"
             ),
             Said::Counted { reads, over } => tracing::info!(
@@ -674,6 +727,7 @@ impl LogEvents {
                 method = path,
                 identifier = %house.identifier,
                 via,
+                by,
                 reads,
                 over_secs = over.as_secs(),
                 "a house reader read this product's log {reads} time(s) in {}s, and reads it again",

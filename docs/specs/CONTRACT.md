@@ -1362,6 +1362,13 @@ its Watch every token life stays visible without a line per read. A pair that st
 count unsaid until its next read. The line is visible, not durable: a product whose who-read-facts must be
 kept writes it to its own audit log (D m/41720).
 
+A product whose policy admits every local peer as `Role::Other` has no house reader to see (irisd: every product raises
+its cards there). It names the ones its log takes, `LogEvents::with_local_house_readers`, and each reads with no token
+as a `House` known by `HouseBy::Identity`: an `Other` the accept read as signed by the house's team, under a named
+identifier. Each is named because the house's command lines carry the same team, and any agent can run one. A caller it
+doesn't name, and a named one that carries a token, is judged by the token as any other, and `house_of` answers neither
+(ergon:E/local-house-reads, I m/92769).
+
 <!-- claim: a-bound-carried-call-reaches-a-method-its-product-decides -->
 **A carried call whose principal is bound reaches the methods its product decides bound callers on** (K m/29120; E
 m/36065; M m/36068). The SDK's carried verify (anemnez-service `product::carried::verify`) binds a carried caller when
