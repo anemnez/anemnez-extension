@@ -52,7 +52,7 @@ impl Marked {
 }
 
 /// Every said and foreign field in the set, with every refusal: said on a repeated field or one that isn't a string
-/// (`said-not-string`), a second said in one message (`said-twice`, naming both), foreign on a field that isn't a
+/// (`said-not-string`), a second said in one message (`said-twice`, naming both), said and foreign on one field (`said-and-foreign`), foreign on a field that isn't a
 /// string or bytes (`foreign-not-text`), and option bytes that don't read (`field-options-malformed`).
 ///
 /// # Errors
@@ -62,6 +62,12 @@ pub fn marked_fields(file_descriptor_set: &[u8]) -> Result<Marked, Vec<Descripto
     let mut refused = Vec::new();
     for tagged in crate::media::tagged(file_descriptor_set)? {
         let field = tagged.field.name().to_owned();
+        // Said is shown outside the frame and foreign inside it, so one field marked both is a door for another
+        // party's words into the server's own (D m/92900 never-both): neither mark is taken.
+        if tagged.options.said && tagged.options.foreign {
+            refused.push(DescriptorRefusal::SaidAndForeign(tagged.path));
+            continue;
+        }
         if tagged.options.said {
             if tagged.field.r#type() != Type::String || tagged.field.label() == Label::Repeated {
                 refused.push(DescriptorRefusal::SaidNotString(tagged.path.clone()));
