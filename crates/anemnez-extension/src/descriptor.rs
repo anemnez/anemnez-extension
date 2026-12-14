@@ -46,6 +46,9 @@ pub struct Method {
     /// The reply's top-level repeated fields that state their own most (`anemnez_field.at_most`), by name: what the
     /// server's encode holds each to. Empty when none does.
     pub output_at_most: Vec<(String, u32)>,
+    /// The reply's said field and the way to each foreign field it reaches (`anemnez_field.said`, `.foreign`): what a
+    /// face shows whole, and what it shows only framed. Empty when the reply marks neither.
+    pub output_marks: crate::said::ReplyMarks,
 }
 
 /// One top-level field of a request message.
@@ -64,6 +67,10 @@ pub struct Field {
     pub map: bool,
     /// Who fills it when not its user (`anemnez_field.filled`): every face hides it. `None`: the caller, as any field.
     pub filled: Option<crate::filled::Filled>,
+    /// The server's own words for its answer (`anemnez_field.said`): every face shows it whole.
+    pub said: bool,
+    /// Another party's words (`anemnez_field.foreign`): a face shows them only inside [`crate::frame::foreign`].
+    pub foreign: bool,
 }
 
 /// A field's type: a scalar, or the full name of an enum or message (`.pkg.Name`).
@@ -123,6 +130,8 @@ fn fields_of(message: Option<&DescriptorProto>) -> Vec<Field> {
             optional: f.proto3_optional(),
             map: f.r#type() == Type::Message && is_map_entry(message, f.type_name()),
             filled: None,
+            said: false,
+            foreign: false,
         })
         .collect()
 }
@@ -232,6 +241,16 @@ pub enum DescriptorRefusal {
     /// a method's top-level input fields, so one nested or on a reply would be ignored in silence (J's nit
     /// nested-inputs, m/83933).
     FilledNotInput(String),
+    /// A field that isn't a string, or is repeated, says `said` (the field named): a server words its answer in one
+    /// string.
+    SaidNotString(String),
+    /// Two fields of one message say `said` (the message, and both fields): a reply words its answer in one field.
+    SaidTwice(String, String, String),
+    /// A field that isn't a string or bytes says `foreign` (the field named): only words are another party's.
+    ForeignNotText(String),
+    /// A method's reply reaches a foreign field and has no said field of its own (the reply, and the foreign field
+    /// named): the must foreign-text-is-marked, so a face always has the server's own words beside the framed ones.
+    SaidMissing(String, String),
     /// The service's guidance is longer than [`crate::options::GUIDANCE_MAX_CHARS`] (the service named, and its
     /// length in characters).
     GuidanceTooLong(String, usize),
@@ -321,6 +340,10 @@ impl DescriptorRefusal {
             Self::FilledNotScalar(_) => "filled-not-scalar",
             Self::FilledCallerNotString(_) => "filled-caller-not-string",
             Self::FilledNotInput(_) => "filled-not-input",
+            Self::SaidNotString(_) => "said-not-string",
+            Self::SaidTwice(..) => "said-twice",
+            Self::ForeignNotText(_) => "foreign-not-text",
+            Self::SaidMissing(..) => "said-missing",
             Self::GuidanceTooLong(..) => "guidance-too-long",
             Self::GuidanceSummaryTooLong(..) => "guidance-summary-too-long",
             Self::OrientTwice(..) => "orient-twice",
@@ -345,8 +368,8 @@ impl DescriptorRefusal {
 }
 
 impl DescriptorRefusal {
-    /// The words of the several-contracts refusals (CONTRACT.md `#one-describe-serves-several-contracts`) and of a
-    /// method's bounds, or None for any other.
+    /// The words of the several-contracts refusals (CONTRACT.md `#one-describe-serves-several-contracts`), of a
+    /// method's bounds and of the said and foreign marks, or None for any other.
     fn said_apart(&self) -> Option<String> {
         Some(match self {
             Self::OwnMissing => "own-missing: every service that declares itself is shared; one must be the product's \
@@ -386,6 +409,24 @@ impl DescriptorRefusal {
                  if the method never asks, or a longer bound",
                 crate::options::ASK_MARGIN_SECS
             ),
+            Self::SaidNotString(p) => {
+                format!(
+                    "{p}: said-not-string: a server words its answer in one string; mark a string field that isn't repeated"
+                )
+            }
+            Self::SaidTwice(message, first, second) => format!(
+                "{message}: said-twice: {first} and {second} both say said; a reply words its answer in one field, so \
+                 mark one"
+            ),
+            Self::ForeignNotText(p) => format!(
+                "{p}: foreign-not-text: foreign marks another party's words, a string or bytes; mark the field that \
+                 holds the words"
+            ),
+            Self::SaidMissing(reply, field) => format!(
+                "{reply}: said-missing: it carries another party's words in {field} and no words of its own; add a \
+                 string field marked said and word the answer there, so a face shows the server's words beside the \
+                 framed ones"
+            ),
             _ => return None,
         })
     }
@@ -401,7 +442,7 @@ impl std::fmt::Display for DescriptorRefusal {
             Self::RouteKey(path, why) => write!(f, "{path}: {why}"),
             Self::RouteUnnamed(path, part) => write!(f, "{path}: the route's {part} is empty"),
             Self::ExampleMismatch(path, why) => write!(f, "{path}: example-mismatch: {why}"),
-            // The several-contracts and bound refusals are said by said_apart, above.
+            // The several-contracts, bound, said and foreign refusals are said by said_apart, above.
             Self::AskBoundOverCap(..)
             | Self::BoundZero(_)
             | Self::BoundOverCap(..)
@@ -411,7 +452,11 @@ impl std::fmt::Display for DescriptorRefusal {
             | Self::OwnMissing
             | Self::ContractTwice(..)
             | Self::FlattenedNameTwice(..)
-            | Self::SharedCarriesOwnOption(..) => f.write_str(self.name()),
+            | Self::SharedCarriesOwnOption(..)
+            | Self::SaidNotString(_)
+            | Self::SaidTwice(..)
+            | Self::ForeignNotText(_)
+            | Self::SaidMissing(..) => f.write_str(self.name()),
             Self::FilledUnknown(path, number) => {
                 write!(f, "{path}: filled-unknown: {number} is not CALLER (1) or FACE (2)")
             }
@@ -562,27 +607,29 @@ struct FieldOptionsRead {
     media: Vec<crate::media::MediaField>,
     filled: Vec<crate::filled::FilledField>,
     capped: Vec<crate::at_most::CappedField>,
+    marked: crate::said::Marked,
 }
 
 /// Each field option's reader over the set, its refusals added to `refused`: the one walk refuses malformed option
 /// bytes for every reader, so each is said once, by media's.
 fn field_options(file_descriptor_set: &[u8], refused: &mut Vec<DescriptorRefusal>) -> FieldOptionsRead {
-    fn found<T>(
-        read: Result<Vec<T>, Vec<DescriptorRefusal>>,
+    fn found<T: Default>(
+        read: Result<T, Vec<DescriptorRefusal>>,
         refused: &mut Vec<DescriptorRefusal>,
         first: bool,
-    ) -> Vec<T> {
+    ) -> T {
         read.unwrap_or_else(|found| {
             refused.extend(
                 found.into_iter().filter(|r| first || !matches!(r, DescriptorRefusal::FieldOptionsMalformed(_))),
             );
-            Vec::new()
+            T::default()
         })
     }
     FieldOptionsRead {
         media: found(crate::media::media_fields(file_descriptor_set), refused, true),
         filled: found(crate::filled::filled_fields(file_descriptor_set), refused, false),
         capped: found(crate::at_most::capped_fields(file_descriptor_set), refused, false),
+        marked: found(crate::said::marked_fields(file_descriptor_set), refused, false),
     }
 }
 
@@ -601,8 +648,10 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
     if raw_files.len() != set.file.len() {
         return Err(vec![files_mismatch(set.file.len(), raw_files.len())]);
     }
-    let FieldOptionsRead { media, filled, capped } = field_options(file_descriptor_set, &mut refused);
+    let FieldOptionsRead { media, filled, capped, marked } = field_options(file_descriptor_set, &mut refused);
     refused.extend(filled_not_input(&set, &filled));
+    let graph = crate::said::Graph::of(&set, &marked);
+    refused.extend(graph.said_missing(&set, &marked));
     for (file, raw_file) in set.file.iter().zip(raw_files) {
         for (service, raw_service) in file_services(file, raw_file).map_err(|r| vec![r])? {
             let raw_methods =
@@ -652,6 +701,8 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
                                         .iter()
                                         .find(|f| f.message == method.input_type() && f.field == field.name)
                                         .map(|f| f.filled);
+                                    field.said = marked.is_said(method.input_type(), &field.name);
+                                    field.foreign = marked.is_foreign(method.input_type(), &field.name);
                                     field
                                 })
                                 .collect(),
@@ -663,6 +714,7 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
                                 .map(|f| (f.field.clone(), f.media))
                                 .collect(),
                             output_at_most,
+                            output_marks: graph.reply(&marked, method.output_type()),
                         });
                     }
                     Err(mut found) => refused.append(&mut found),

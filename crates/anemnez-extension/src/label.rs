@@ -97,26 +97,8 @@ impl std::error::Error for LabelRefusal {}
 /// # Errors
 /// The first rule it breaks, scanning left to right; length and edges are checked after.
 pub fn plain_label(name: &str) -> Result<(), LabelRefusal> {
-    for c in name.chars() {
-        let cp = u32::from(c);
-        let refusal = if c.is_control() {
-            Some(LabelRefusal::Control(c))
-        } else if cp == 0x2028 || cp == 0x2029 {
-            Some(LabelRefusal::LineBreak(c))
-        } else if within(BIDI_CONTROL, cp) {
-            Some(LabelRefusal::Bidi(c))
-        } else if within(DEFAULT_IGNORABLE, cp) {
-            Some(LabelRefusal::Ignorable(c))
-        } else if cp != 0x20 && within(WHITE_SPACE, cp) {
-            Some(LabelRefusal::Space(c))
-        } else if within(SEPARATOR_LOOKALIKE, cp) {
-            Some(LabelRefusal::Separator(c))
-        } else {
-            None
-        };
-        if let Some(refusal) = refusal {
-            return Err(refusal);
-        }
+    if let Some(refusal) = name.chars().find_map(unplain) {
+        return Err(refusal);
     }
     let count = name.chars().count();
     if count == 0 {
@@ -129,6 +111,27 @@ pub fn plain_label(name: &str) -> Result<(), LabelRefusal> {
         return Err(LabelRefusal::EdgeSpace);
     }
     Ok(())
+}
+
+/// The rule one character breaks, or `None` when a plain label may hold it: the one per-character judgement
+/// [`plain_label`] refuses by and [`crate::frame`] escapes a frame's head by, so the two never differ.
+pub(crate) fn unplain(c: char) -> Option<LabelRefusal> {
+    let cp = u32::from(c);
+    if c.is_control() {
+        Some(LabelRefusal::Control(c))
+    } else if cp == 0x2028 || cp == 0x2029 {
+        Some(LabelRefusal::LineBreak(c))
+    } else if within(BIDI_CONTROL, cp) {
+        Some(LabelRefusal::Bidi(c))
+    } else if within(DEFAULT_IGNORABLE, cp) {
+        Some(LabelRefusal::Ignorable(c))
+    } else if cp != 0x20 && within(WHITE_SPACE, cp) {
+        Some(LabelRefusal::Space(c))
+    } else if within(SEPARATOR_LOOKALIKE, cp) {
+        Some(LabelRefusal::Separator(c))
+    } else {
+        None
+    }
 }
 
 fn within(table: &[(u32, u32)], cp: u32) -> bool {

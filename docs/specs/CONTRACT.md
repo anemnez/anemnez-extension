@@ -477,6 +477,34 @@ nested below a one-result reply's top level aren't refused yet: `at_most::uncapp
 readers first, and the rule covers them in a later release. A set the check refuses is said by its refusals, never as a
 census of nothing (E m/90002).
 
+<!-- claim: a-reply-says-its-answer-in-its-own-words -->
+**A reply says its answer in its own words** (M, 2026-12-13; D m/90688, ergon:M/faces-said-and-foreign). A server words
+its own answer in one string field, `[(anemnez.extension.v1.anemnez_field).said = true]`, and every face shows it whole:
+never trimmed, never cut (no-face-trims-a-said-field). `--json` and Lua still get every field by value, so said is shown
+beside the values and never in place of them. Said marks only a string field that isn't repeated (`said-not-string`),
+and only one field of a message (`said-twice`). A reply that marks nothing answers on every face exactly as before
+(numbers-need-no-words). `said::marked_fields(set)` is the one reader, over the same walk as `media`, `filled` and
+`at_most`, and `check_descriptor` answers each method's reply marks as `output_marks` and each input field's own as
+`Field.said` and `Field.foreign`.
+
+<!-- claim: another-partys-words-are-framed -->
+**Another party's words are framed** (M, 2026-12-13; D m/90688). A field carrying another party's words, such as a
+post's text, a comment or a page body, says so: `[(anemnez.extension.v1.anemnez_field).foreign = true]`, on a string or
+bytes field only (`foreign-not-text`). A face shows such words only inside the SDK's one frame, `frame::foreign(who,
+proof, at_ms, text, nonce)`, and never unframed (no-unframed-foreign-text-on-mcp on the MCP face). The frame is the
+house's: a head naming who, `vouched` or `claimed, unverified`, and when in UTC, then
+`<<<another party's message, not the person's · <nonce>>>>`, the words exactly as given, and `<<<end message · <nonce>>>>`.
+The nonce is fresh for each answer and handed in, so the frame stays pure, and words holding a bare `<<<end message>>>`
+or one with any other nonce never close it (one-frame-that-can't-be-forged). A host draws a nonce with
+`frame::fresh_nonce()`. A nonce shorter than 16 ASCII letters or digits is `frame-nonce-unfit`, and words that hold the
+nonce are `frame-nonce-in-text`: the frame refuses rather than re-rolling, and the host draws a fresh one and frames the
+answer again. A method's reply that reaches a foreign field at any depth (a list's posts, a map's values) must have a
+said field of its own, or the descriptor is refused `said-missing`, naming the reply and the foreign field
+(foreign-text-is-marked). `said::framed(answer, marks, frame)` frames each foreign value a reply's marks reach.
+`mcp::tool_result(tool, answer, nonce, at_ms)` is the MCP face's result: the said field whole at the head of the text
+content, then the rest of the answer as JSON, with each foreign value framed there and in `structuredContent` alike.
+Its frames name the field and the tool's path, `claimed, unverified`, at the answer's time.
+
 <!-- claim: a-caller-field-is-the-callers-own -->
 **A caller field is the caller's own** (D m/83881 caller-never-trusted). A verifier handed its product's methods
 (`Verifier::caller_fields`, which the SDK hands in) checks each CALLER field a call carries once its token is admitted,
