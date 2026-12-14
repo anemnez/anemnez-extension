@@ -134,21 +134,28 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
                 self.key
             ));
         }
-        let written = self.write_intent(lead, supersedes).await;
-        if written.is_err() {
-            // Refused before it was written: the key isn't this call's to hold.
-            self.log.release(&self.key, self.id);
-        }
-        written
+        self.write_intent(lead, supersedes).await.map_err(|unwritten| match unwritten {
+            // Refused, so nothing of this call's was written: the key isn't its to hold.
+            Unwritten::Refused(why) => {
+                self.log.release(&self.key, self.id);
+                why
+            }
+            // The log didn't answer, so the intent may yet land: the call keeps the key until it goes (E's should
+            // [an-unclear-append-keeps-its-key]).
+            Unwritten::Unanswered(why) => why,
+        })
     }
 
     /// [`Self::append_intent`] once the key is this call's: write it, or say why not.
-    async fn write_intent(&self, lead: Lead, supersedes: bool) -> Result<(), String> {
+    async fn write_intent(&self, lead: Lead, supersedes: bool) -> Result<(), Unwritten> {
         let wall_ms = if supersedes {
-            self.wire.regate().await?;
-            let stands = self.log.stands(&self.key).await?;
+            self.wire.regate().await.map_err(Unwritten::Refused)?;
+            let stands = self.log.stands(&self.key).await.map_err(Unwritten::Refused)?;
             let Stands::Unanswered(first) = stands else {
-                return Err(format!("{} has no unanswered intent to recover: {stands:?}", self.key));
+                return Err(Unwritten::Refused(format!(
+                    "{} has no unanswered intent to recover: {stands:?}",
+                    self.key
+                )));
             };
             first.wall_ms
         } else {
@@ -163,11 +170,17 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
             grant: self.grant.clone(),
         };
         let wall_ms = if supersedes {
-            self.log.supersede(&self.key, intent).await?;
+            self.log.supersede(&self.key, intent).await.map_err(Unwritten::Unanswered)?;
             wall_ms
         } else {
-            let asked_before = self.appended.swap(true, Ordering::AcqRel);
-            match self.log.intend(&self.key, intent.clone()).await? {
+            // Marked by what the log said: written, or unanswered and so perhaps written; never on a refusal, which is
+            // never this call's append (E's must [a-refused-ask-is-not-its-own-append]).
+            let asked_before = self.appended.load(Ordering::Acquire);
+            let intended = self.log.intend(&self.key, intent.clone()).await;
+            if matches!(intended, Ok(Intended::New) | Err(_)) {
+                self.appended.store(true, Ordering::Release);
+            }
+            match intended.map_err(Unwritten::Unanswered)? {
                 Intended::New => wall_ms,
                 // Our own intent, unanswered: an append that went unanswered and landed (rule 5: our bytes mean it
                 // landed), asked again. It is written; the read-back looks from when it was.
@@ -175,7 +188,9 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
                 Intended::Already(Stands::Unanswered(ours)) if asked_before && same_call(&ours, &intent) => {
                     ours.wall_ms
                 }
-                Intended::Already(stands) => return Err(format!("{} is already a call: {stands:?}", self.key)),
+                Intended::Already(stands) => {
+                    return Err(Unwritten::Refused(format!("{} is already a call: {stands:?}", self.key)));
+                }
             }
         };
         self.written.store(wall_ms, Ordering::Release);
@@ -198,6 +213,13 @@ impl<W, B, S> Drop for Logged<W, B, S> {
     fn drop(&mut self) {
         self.log.release(&self.key, self.id);
     }
+}
+
+/// Why an intent wasn't written: refused, so nothing of this call's is on the log, or the log didn't answer, so it may
+/// yet be.
+enum Unwritten {
+    Refused(String),
+    Unanswered(String),
 }
 
 /// Whether `written` is the intent `ours` would write: the same method, body, term and grant, a first intent. Its time

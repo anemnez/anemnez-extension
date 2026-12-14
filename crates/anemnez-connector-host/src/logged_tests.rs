@@ -144,7 +144,30 @@ async fn a_later_call_of_an_unanswered_key_is_refused_recovery_settles_it() {
     let later = logged(Scripted::new(&clock), &log, &clock);
     let refused = later.append_intent(false).await.expect_err("never ours");
     assert!(refused.contains("is already a call"), "{refused}");
+    // Asked again, it is still refused: a refused ask is never its own append (E's must
+    // [a-refused-ask-is-not-its-own-append]).
+    let again = later.append_intent(false).await.expect_err("still never ours");
+    assert!(again.contains("is already a call"), "{again}");
     assert_eq!(later.written_ms(), None, "nothing written, so it never sends");
+}
+
+/// An append the log didn't answer may still land, so its call keeps the key until it goes: no other call here writes
+/// between it and its own ask again (E's should [an-unclear-append-keeps-its-key]). A closed log's error stands in for
+/// an unanswered one: both reach the call as the log's own error.
+#[tokio::test]
+async fn an_append_the_log_did_not_answer_keeps_its_key() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let clock = ManualClock::new();
+    let log = log(dir.path(), &clock);
+    log.close().await;
+    let first = logged(Scripted::new(&clock), &log, &clock);
+    first.append_intent(false).await.expect_err("the log didn't answer");
+    let second = logged(Scripted::new(&clock), &log, &clock);
+    let refused = second.append_intent(false).await.expect_err("the first may have landed: it keeps the key");
+    assert!(refused.contains("in flight here"), "{refused}");
+    drop(first);
+    let after = logged(Scripted::new(&clock), &log, &clock).append_intent(false).await.expect_err("still closed");
+    assert!(!after.contains("in flight here"), "the first gone, the key is free: {after}");
 }
 
 #[tokio::test]
