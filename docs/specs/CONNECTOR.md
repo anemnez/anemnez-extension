@@ -266,6 +266,13 @@ the others, and only `went` debits.
 **The buckets keep their invariants.** Every bucket's rate keeps its own, no pace stands further past now than its
 burst allows, and a caught-up bucket is forgotten.
 
+**Its host** is anemnez-connector-host's `buckets_host::Pacing`, the one every connector runs (rule 2; M m/92407, no
+second pacer): one `Buckets` per vendor account under the adapter's `RatePolicy`, `ask(account, under, now)` asking
+and, on a go, debiting in one hold (so two calls never both pass a bucket that admits one), `answered(account, under,
+now, signal, jitter)` teaching what the vendor said, `holds()` saying each hold, a bucket's or the vendor's, by event,
+and `kept(account, now)` after forgetting the caught-up. The adapter keeps what a call falls under, its keys and
+paces, and its policy; the host keeps nothing of a vendor's own.
+
 **Transitions**
 - `secondary` with `retry_after` → `Banned(now + retry_after)`.
 - `secondary` without it → `Banned(now + Backoff::next_delay(streak, jitter))`, the streak counted here,

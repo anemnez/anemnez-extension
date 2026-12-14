@@ -42,6 +42,7 @@ use anemnez_extension::egress::EGRESS_MALFORMED;
 pub use anemnez_extension::egress::{Class, EGRESS_LOOPBACK_HOST, Egress, EgressClass};
 
 pub mod bindings;
+pub mod buckets_host;
 pub mod call_host;
 pub mod calls_log;
 pub mod decide_host;
