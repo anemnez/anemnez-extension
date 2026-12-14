@@ -123,10 +123,30 @@ impl<W: Wire<S>, B: Body + Sync, S: Body + Sync> Logged<W, B, S> {
         &self.key
     }
 
+    /// The body its intent carries.
+    pub fn body(&self) -> &B {
+        &self.body
+    }
+
     /// When its first intent was written, in Unix milliseconds; none before.
     pub fn written_ms(&self) -> Option<i64> {
         let written = self.written.load(Ordering::Acquire);
         (written != UNWRITTEN).then_some(written)
+    }
+
+    /// Claim the key for this call, then read where it stands (CONNECTOR §1b, a part judged under its claim): what is
+    /// read is judged while the claim is held, so no call here settles or runs the key between the read and the act on
+    /// it. The claim is this call's until it settles or drops; an intent it then writes, or a settle it makes as a
+    /// recovery, is under that same claim.
+    ///
+    /// # Errors
+    /// [`Standing::InFlight`]: another call here holds the key, and nothing was read. [`Standing::Unread`]: the log
+    /// couldn't say, said whole.
+    pub async fn stand(&self) -> Result<Stands<B, S>, Standing> {
+        if self.log.claim(&self.key, self.id).is_err() {
+            return Err(Standing::InFlight);
+        }
+        self.log.stands(&self.key).await.map_err(Standing::Unread)
     }
 
     /// Write the intent under the lead's term: refused when this process doesn't lead, when the key is already a
@@ -251,6 +271,15 @@ impl<W, B, S> Drop for Logged<W, B, S> {
     fn drop(&mut self) {
         self.log.release(&self.key, self.id);
     }
+}
+
+/// Why [`Logged::stand`] read nothing to judge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// Another call here holds the key: it settles it, never this one.
+    InFlight,
+    /// The log couldn't be read: nothing can say whether the key is a call already.
+    Unread(String),
 }
 
 /// Why an intent wasn't written: refused, so nothing of this call's is on the log, or the log didn't answer, so it may
