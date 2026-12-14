@@ -141,9 +141,10 @@ fn every_tracker_answer_carries_the_current_key() {
     assert!(get.field.iter().any(|f| f.type_name() == ".anemnez.tracker.v1.Issue"), "Get answers an Issue");
 }
 
-/// TRACKER.md a-status-with-no-category-is-refused-by-name and every-refusal-names-its-cause-and-fix: the categories
-/// are Jira's three (D m/79437 ruling 3) with no category apart from NEW, and a refusal is one of §5's six causes, each
-/// with its fix and what it names. Red with a fourth category, or a cause dropped.
+/// TRACKER.md a-status-with-no-category-is-refused-by-name, every-refusal-names-its-cause-and-fix and
+/// the-same-intent-with-other-words-is-refused: the categories are Jira's three (D m/79437 ruling 3) with no category
+/// apart from NEW, and a refusal is one of §5's seven causes, each with its fix and what it names, `intent-taken` the
+/// first request's digest (E m/93368). Red with a fourth category, or a cause or the digest dropped.
 #[test]
 fn every_tracker_refusal_names_its_cause_and_a_status_its_category() {
     let set = FileDescriptorSet::decode(compiled(&[]).as_slice()).expect("protoc's set");
@@ -153,21 +154,30 @@ fn every_tracker_refusal_names_its_cause_and_a_status_its_category() {
         found.value.iter().filter(|v| v.number() != 0).map(|v| v.name().to_owned()).collect()
     };
     assert_eq!(values("Category"), ["NEW", "IN_PROGRESS", "DONE"], "three categories, and none of them unset");
-    let causes =
-        ["NOT_FOUND", "NO_SUCH_TRANSITION", "REQUIRED_FIELD_MISSING", "NOT_GRANTED", "UNCATEGORIZED", "THROTTLED"];
+    let causes = [
+        "NOT_FOUND",
+        "NO_SUCH_TRANSITION",
+        "REQUIRED_FIELD_MISSING",
+        "NOT_GRANTED",
+        "UNCATEGORIZED",
+        "THROTTLED",
+        "INTENT_TAKEN",
+    ];
     assert_eq!(values("UnmetKind"), causes, "every cause TRACKER.md §5 names");
     let unmet: Vec<&str> = message(file, "Unmet").field.iter().map(|f| f.name()).collect();
-    for said in ["kind", "subject", "fix", "moves", "fields", "capability", "retry_after_secs"] {
+    for said in ["kind", "subject", "fix", "moves", "fields", "capability", "retry_after_secs", "first_digest"] {
         assert!(unmet.contains(&said), "Unmet says {said}: {unmet:?}");
     }
     let capped = anemnez_extension::at_most::capped_fields(&compiled(&[])).expect("every cap reads");
     let cap = anemnez_extension::at_most::of(&capped, ".anemnez.tracker.v1.Refused");
-    assert_eq!(cap, [("unmet".to_owned(), u32::try_from(causes.len()).expect("six"))], "at most one of each cause");
+    assert_eq!(cap, [("unmet".to_owned(), u32::try_from(causes.len()).expect("seven"))], "at most one of each cause");
 }
 
 /// TRACKER.md §4: Apply's outcome says each reading of the issue apart, landed (with `already` when it was in `to`
 /// before any call), theirs, lost, unclear and refused, and Add's landed, unclear and refused, so a caller never reads
-/// someone else's move as its own landing, nor an unclear write as lost. Red with an outcome dropped.
+/// someone else's move as its own landing, nor an unclear write as lost. Lost's `from` can be absent, as it is when a
+/// retry finds its own intent on an issue moved since and reads no `from` (E m/93368). Red with an outcome dropped, or
+/// `from` made a plain field.
 #[test]
 fn a_tracker_write_says_each_reading_apart() {
     let set = FileDescriptorSet::decode(compiled(&[]).as_slice()).expect("protoc's set");
@@ -180,6 +190,8 @@ fn a_tracker_write_says_each_reading_apart() {
     assert_eq!(outcome("AddCommentReply"), ["landed", "unclear", "refused"]);
     let landed: Vec<&str> = message(file, "Landed").field.iter().map(|f| f.name()).collect();
     assert!(landed.contains(&"already"), "landed says it was already in `to`, no call made: {landed:?}");
+    let from = message(file, "Lost").field.iter().find(|f| f.name() == "from").expect("lost says from");
+    assert_eq!(from.type_name(), ".anemnez.tracker.v1.Status", "lost's from is a Status, which can be absent");
     let unclear: Vec<&str> = message(file, "Unclear").field.iter().map(|f| f.name()).collect();
     assert!(unclear.contains(&"intent"), "unclear is said with its intent: {unclear:?}");
 }
