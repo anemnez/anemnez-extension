@@ -603,12 +603,14 @@ with a hole in it. A descriptor the contract's check refuses names no resource q
 `descriptor-unchecked`.
 
 <!-- claim: a-resource-value-never-reaches-past-its-place -->
-**A value never reaches past its place.** A call whose field is absent or empty, or holds `/`, `:`, `{`, `}` or a
+**A value never reaches past its place.** A call whose field is absent or empty, or holds `/`, `:`, `{`, `}`, `%` or a
 control character or any other character a person can't read as written (plain_label's character rules, without its
-length), or has a space at either end, or is `.` or `..` whole (a dot plain or `%2e`, a segment a reader that resolves paths takes for
+length), or has a space at either end, or is `.` or `..` whole (a segment a reader that resolves paths takes for
 another place), or whose request doesn't read as one uncompressed message of text fields, is refused
 `resource-unread`, INVALID_ARGUMENT, naming the field and never its value, before any handler runs: a value can't
-add a path segment, a scheme or a template of its own.
+add a path segment, a scheme or a template of its own. `%` is refused outright, never decoded and checked again
+(M's must a-percent-is-no-escape): a value `a%2fb` would read as `a/b` to a reader that decodes, and a check after one
+decode only moves the escape to `%252f`. No GitHub owner or repository, label or tracker key holds one.
 
 **`causes` is declared once, on the methods** (G, rule 2). Option 17 is the one declaration: a product never writes an
 entry's `causes`, which `check_described` refuses (`causes-written`, naming the kind). The serving face fills each

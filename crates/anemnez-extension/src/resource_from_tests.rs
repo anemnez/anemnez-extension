@@ -122,6 +122,16 @@ fn a_value_that_would_reach_past_its_place_refuses_the_call_by_its_field() {
         assert!(!value_admits(dots), "{dots:?}");
     }
     assert!(value_admits("...") && value_admits(".github") && value_admits("a.."), "dots within a name are a name's");
+    // M's must a-percent-is-no-escape: `%` is refused outright, so no value is percent-encoded into a separator or a
+    // dot segment that a reader which decodes takes for another place, once or twice encoded.
+    for encoded in ["a%2fb", "a%2Fb", "a%3ab", "..%2fother", "a%252fb", "%7bx%7d", "50%"] {
+        assert_eq!(
+            template.fill(&call("anemnez", encoded), &host()),
+            Err(Unfilled::Field("repo".into())),
+            "{encoded:?}"
+        );
+        assert!(!value_admits(encoded), "{encoded:?}");
+    }
     // E's should a-resource-is-shown-to-a-person: the resource is the words a card names, so a value holds no character
     // label.rs refuses (a bidi control, an invisible, a line separator, a space other than U+0020, a separator
     // lookalike) and no space at either end. Its 64-character bound isn't a value's: a GitHub name runs to 100.
