@@ -111,6 +111,7 @@ dependencies = [
  "anemnez-extension-serve",
  "anemnez-trust",
  "bytes",
+ "getrandom 0.4.3",
  "http",
  "hydramq-cursor",
  "hydramq-events",

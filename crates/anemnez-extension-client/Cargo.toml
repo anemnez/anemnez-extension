@@ -17,6 +17,9 @@ serde_json.workspace = true
 tonic.workspace = true
 bytes.workspace = true
 http.workspace = true
+# The frame's nonce, 128 bits from the OS (E m/92917, the-nonce-is-the-os-own): the open crate takes it as a value, and
+# the face's host draws it here. 0.4 is the one tempfile already brings, so the lock gains no copy.
+getrandom = "0.4.3"
 
 [dev-dependencies]
 anemnez-extension = { workspace = true }
