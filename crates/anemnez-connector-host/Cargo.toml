@@ -45,6 +45,14 @@ anemnez-clock = { workspace = true }
 hydramq-log = { workspace = true }
 hydramq-message = { workspace = true }
 serde_json = { workspace = true }
+# The `testing` face's CA, made in memory at run time, and the crate's own rows' network: never in a product's
+# normal build (M m/96026).
+rcgen = { version = "0.13", optional = true }
+anemnez-sim = { workspace = true, optional = true }
+
+[features]
+# A fake vendor reached through the real client: take it under [dev-dependencies] only.
+testing = ["dep:rcgen", "dep:anemnez-sim"]
 
 [dev-dependencies]
 anemnez-clock = { workspace = true, features = ["testing"] }

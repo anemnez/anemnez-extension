@@ -760,6 +760,19 @@ stay with their origin. The answer is read whole up to `max_body`, as `Client::s
 - **[an-upload-redirect-resends-or-drops]:** a 307 or 308 opens the file again and sends it whole from its start; a
   301, 302 or 303 turns the request into a GET with no body, as every request's redirect does.
 
+### 5d. The test face (feature `testing`; M m/96026, for ergon:I/agora-egress-declared)
+
+A product's rows reach a fake vendor through the real `Client`, its list, TLS and redirects and all, never a second
+door made for tests. `anemnez_connector_host::testing`, behind the `testing` feature, which a product takes under
+`[dev-dependencies]` only and never in its normal build, holds the one copy: `pki(names)` (a CA and a leaf, made in
+memory at run time by rcgen, never written anywhere), `roots` and `acceptor` for its two sides, and `SimDial`, a dial
+onto anemnez-sim's network. This crate's own rows take them from there, so no second copy remains.
+
+<!-- claim: a-fake-is-reached-by-its-own-name -->
+- **[a-fake-is-reached-by-its-own-name]:** the fake listens on the simulated network under the vendor's own name, so
+  the client sends that name for SNI and checks the certificate against it, and no row holds a loopback port: a fake
+  whose leaf names another host is never answered, and a host never granted is refused before any dial.
+
 ## 6. Bindings, the id map, reach and decide
 
 Proposed in v0.6 for D's review, before code. Each is either a pure function or a fold, so none of them has a

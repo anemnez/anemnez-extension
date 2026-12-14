@@ -807,6 +807,12 @@ mod upload;
 use upload::Sent;
 pub use upload::{Range as UploadRange, UPLOAD_ANSWER_MAX, UPLOAD_FRAME, Upload};
 
+/// The door's test face: a fake vendor reached through the real client (feature `testing`, dev-dependency only).
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
+
+#[cfg(test)]
+mod testing_tests;
 #[cfg(test)]
 mod tests;
 

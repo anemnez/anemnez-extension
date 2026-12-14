@@ -18,11 +18,11 @@
       "direction": "lower_is_better"
     },
     "rust.locks": {
-      "value": 18.0,
+      "value": 19.0,
       "direction": "lower_is_better"
     },
     "rust.locks.anemnez-connector-host": {
-      "value": 1.0,
+      "value": 2.0,
       "direction": "lower_is_better"
     },
     "rust.locks.anemnez-extension-fixture": {
