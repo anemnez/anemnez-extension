@@ -93,6 +93,11 @@ message CursorNextReply {
     CursorItems items = 3;
     CursorTrimmed trimmed = 4;
   }
+  // The log these marks and positions are in: its id, made once when the producer creates the log and kept beside it,
+  // so a wiped or restored log is a new id (D's must a-source-is-its-data, m/95927). A client that sees it change
+  // treats the source as new and reads it from its own beginning. Empty is unknown (an older producer, or one that
+  // keeps no id): the client keys the source by instance.
+  string log = 5;
 }
 
 // The recipient's items found, and how far the scan read.
@@ -137,6 +142,9 @@ message CursorCommitRequest {
   // can't be read within the call's bound is `cursor-range-unread`, naming how far it read
   // (`read_to`): commit through that first, so the mark rises in steps.
   CursorSkip skip = 5;
+  // The log the client's marks came from (a reply's `log`). A producer whose log's id differs refuses `log-moved`,
+  // naming its own, so old marks are never moved against new data. Empty is unchecked (an older client).
+  string log = 6;
 }
 
 // A position given up on purpose: an event the product can't read as an item.

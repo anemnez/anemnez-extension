@@ -849,6 +849,17 @@ refuses `cursor-face-unserved` by name, as `events-call-unserved` is refused tod
   position, a new one from `acked`) lives in the client's own memory, DELIVERY §1b's `Handed { pos, session }`, never
   in the producer's mark (M 4).
 
+**A reply says which log its marks are in** (ergon:H/cursor-log-id; I m/96140, for D's must a-source-is-its-data,
+m/95927: a source is keyed by product, instance and data). `Next` says `log`: the id of the log its positions and marks
+are in, which the producer makes once, when it creates the log, and keeps beside it, so a wiped or restored log has a
+new id where Fabric's instance id would not change. A client that sees `log` change treats the source as new and reads
+it from its own beginning. Empty is unknown (an older producer, or one that keeps no id), and the client keys the
+source by instance. A `Commit` says the `log` its marks came from: a producer whose log's id differs refuses
+`log-moved`, naming its own, and moves nothing, so marks read from an old log never move against a new one. Empty on
+either side is unchecked. The commit's answer doesn't repeat it, since the client learned it from `Next` and a moved
+log is refused; that also keeps the marks' wire twins `Copy`. hydramq-log keeps no id of its own (0.5.358), so the
+producer keeps it until the log does; -serve's host takes it as `CursorFace::with_log`.
+
 <!-- claim: a-cursor-faces-positions-are-one-based -->
 **A position is one-based** (H, the build; -serve's `cursor_face`). The item at the log's offset `o` is at position
 `o + 1`, so `0` is before the first item: a fresh recipient's marks are `0`, and its first `Next { after: 0 }` reads the

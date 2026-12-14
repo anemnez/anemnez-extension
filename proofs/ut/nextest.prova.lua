@@ -434,6 +434,8 @@ spoken_for("a-producer-serves-its-recipients-marks-through-the-cursor-face (a sp
 spoken_for("a-producer-serves-its-recipients-marks-through-the-cursor-face (short of the head)", "cursor_face_tests::an_empty_page_short_of_the_head_is_not_caught_up")
 spoken_for("a-producer-serves-its-recipients-marks-through-the-cursor-face (told is one capped line)", "cursor::told_tests::a_short_line_is_told_as_it_is")
 spoken_for("a-producer-serves-its-recipients-marks-through-the-cursor-face (told is one line)", "cursor::told_tests::a_told_line_is_one_line")
+spoken_for("a-producer-serves-its-recipients-marks-through-the-cursor-face (a reply says its log)", "cursor_host::tests::a_face_says_its_log_and_a_commit_from_another_log_moves_nothing")
+spoken_for("a-producer-serves-its-recipients-marks-through-the-cursor-face (no log id checks nothing)", "cursor_host::tests::a_face_with_no_log_id_says_none_and_checks_nothing")
 spoken_for("a-producer-serves-its-recipients-marks-through-the-cursor-face (told cut within the cap)", "cursor::told_tests::a_long_line_is_cut_at_a_char_boundary_within_the_cap")
 spoken_for("a-producer-serves-its-recipients-marks-through-the-cursor-face (holes)", "cursor_face_tests::a_page_of_holes_reads_on")
 spoken_for("a-producer-serves-its-recipients-marks-through-the-cursor-face (trimmed)", "cursor_face_tests::next_below_the_retained_start_is_trimmed")

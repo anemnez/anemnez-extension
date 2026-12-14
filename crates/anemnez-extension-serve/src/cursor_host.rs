@@ -27,7 +27,7 @@ use std::time::Duration;
 use anemnez_clock::Clock;
 use anemnez_extension::refusal::{
     COMMIT_PAST_END, CURSOR_ITEM_UNREADABLE, CURSOR_MARK_UNSPECIFIED, CURSOR_MARKS_UNREAD, CURSOR_RANGE_UNREAD,
-    CURSOR_SKIP_NOT_UNREADABLE, CURSOR_SKIP_UNNAMED,
+    CURSOR_SKIP_NOT_UNREADABLE, CURSOR_SKIP_UNNAMED, LOG_MOVED,
 };
 use hydramq_cursor::Marks;
 use hydramq_events::{Event, EventsError, Face, Position, Read, Refused};
@@ -160,6 +160,9 @@ pub struct CursorFace {
     items: Arc<dyn CursorItems>,
     products: Vec<String>,
     clock: Clock,
+    /// The log's id, as its producer keeps it: said on every reply, and a commit naming another refused `log-moved`.
+    /// Empty, the default, says nothing and checks nothing.
+    log_id: String,
 }
 
 /// One page as the scan takes it: each event's item outcome, decided once.
@@ -175,7 +178,16 @@ impl CursorFace {
         products: Vec<String>,
         clock: Clock,
     ) -> CursorFace {
-        CursorFace { log, marks, items, products, clock }
+        CursorFace { log, marks, items, products, clock, log_id: String::new() }
+    }
+
+    /// The face saying `id` as its log's (D's must a-source-is-its-data, m/95927): the producer's id for this log, made
+    /// once when the log was created and kept beside it, so a wiped or restored log has a new one. Every reply says it,
+    /// and a commit naming another is refused `log-moved`.
+    #[must_use]
+    pub fn with_log(mut self, id: &str) -> CursorFace {
+        id.clone_into(&mut self.log_id);
+        self
     }
 
     /// The caller, as the plane proved it: a product on this face's list, judged by `product_admits` (its code identity,
@@ -291,6 +303,7 @@ impl CursorFace {
             marks: Some(pb::CursorMarks { acked: marked.acked, handed: marked.handed }),
             read_at_ms: self.clock.now_wall().unix_millis(),
             answer: Some(answer),
+            log: self.log_id.clone(),
         };
         match answer {
             Answer::Items { items, scanned_to } => {
@@ -414,6 +427,14 @@ impl CursorFace {
     ) -> Result<pb::CursorCommitReply, tonic::Status> {
         let caller = self.caller(request);
         self.admit(&caller, &asked.recipient)?;
+        // Marks read from another log are never moved against this one: unknown on either side is unchecked.
+        if !asked.log.is_empty() && !self.log_id.is_empty() && asked.log != self.log_id {
+            return Err(tonic::Status::failed_precondition(format!(
+                "{LOG_MOVED}: this producer's log is now {}, not {}: it was wiped or restored since those marks were \
+                 read, so nothing is moved; treat the source as new and read it from its beginning",
+                self.log_id, asked.log
+            )));
+        }
         let mark = match pb::CursorMark::try_from(asked.mark) {
             Ok(pb::CursorMark::Acked) => Mark::Acked,
             Ok(pb::CursorMark::Handed) => Mark::Handed,

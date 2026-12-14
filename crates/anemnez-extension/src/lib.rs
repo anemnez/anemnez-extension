@@ -145,6 +145,7 @@ pub mod protos {
                 crate::refusal::CURSOR_SKIP_UNNAMED,
                 crate::refusal::CURSOR_SKIP_NOT_UNREADABLE,
                 crate::refusal::CURSOR_RANGE_UNREAD,
+                crate::refusal::LOG_MOVED,
             ] {
                 assert!(text.contains(&format!("`{name}`")), "the face's doc names {name}");
             }
@@ -288,6 +289,10 @@ pub mod refusal {
     /// nothing written, naming how far the read got (`read_to`). The client commits through `read_to` first, so the mark
     /// rises in steps and a client back from a long sleep always gets past.
     pub const CURSOR_RANGE_UNREAD: &str = "cursor-range-unread";
+    /// `Cursor/Commit` naming a log other than the one the producer keeps now (D's must a-source-is-its-data, m/95927):
+    /// the log was wiped or restored since the client read its marks, so nothing is moved. The producer's log id
+    /// follows the name; the client treats the source as new.
+    pub const LOG_MOVED: &str = "log-moved";
 }
 
 /// The principal token (CONTRACT.md `#every-call-carries-its-callers-principal`).

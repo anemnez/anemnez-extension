@@ -95,6 +95,9 @@ pub mod wire {
         pub read_at_ms: i64,
         #[prost(oneof = "Answer", tags = "3, 4")]
         pub answer: Option<Answer>,
+        /// The log's id: empty is unknown.
+        #[prost(string, tag = "5")]
+        pub log: String,
     }
 
     /// `CursorNextReply.answer`.
@@ -142,6 +145,9 @@ pub mod wire {
         pub session: String,
         #[prost(message, optional, tag = "5")]
         pub skip: Option<CursorSkip>,
+        /// The log the client's marks came from: empty is unchecked.
+        #[prost(string, tag = "6")]
+        pub log: String,
     }
 
     /// `anemnez.extension.v1.CursorSkip`.
