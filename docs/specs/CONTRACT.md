@@ -836,7 +836,7 @@ calls, a contract minor offered only where a product declares it, readers first.
 refuses `cursor-face-unserved` by name, as `events-call-unserved` is refused today.
 
 - **`Cursor/Next { recipient, after, max }`**: the product's items for `recipient` past `after`, at most `max`, each
-  with its position, source key, kind, urgency, subject, `re` and sender (hydramq-deliver's item), plus the
+  with its position, source key, kind, urgency, subject, `re`, sender and `told` (hydramq-deliver's item), plus the
   recipient's `acked` and `handed` marks, how far it scanned (`scanned_to`), and when it read them (`read_at`). A
   position below the log's retained start answers `Trimmed { from, to }` by name, never a silent jump: `from` is the
   first position trimmed past the recipient's mark and `to` the last trimmed, inclusive, never the retained start, so

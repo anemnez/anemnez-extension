@@ -708,6 +708,7 @@ fn the_cursor_wire_is_cursor_protos_field_for_field() {
         subject: "thread".into(),
         re: 3,
         sender: "stoad".into(),
+        told: "answered: allowed".into(),
     };
     let reply = pb::CursorNextReply {
         marks: Some(pb::CursorMarks { acked: 2, handed: 5 }),
@@ -724,7 +725,7 @@ fn the_cursor_wire_is_cursor_protos_field_for_field() {
         (one.position, one.source_key.as_str(), one.kind.as_str(), one.urgency, one.subject.as_str(), one.re),
         (7, "h/7", "posted", 2, "thread", 3)
     );
-    assert_eq!(one.sender, "stoad");
+    assert_eq!((one.sender.as_str(), one.told.as_str()), ("stoad", "answered: allowed"));
     let trimmed = pb::CursorNextReply {
         answer: Some(pb::cursor_next_reply::Answer::Trimmed(pb::CursorTrimmed { from: 1, to: 4 })),
         ..pb::CursorNextReply::default()
