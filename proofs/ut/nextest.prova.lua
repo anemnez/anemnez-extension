@@ -340,6 +340,7 @@ spoken_for("a-near-agoras-vouch-is-a-principal (an unverified proof)", "caller::
 spoken_for("a-near-agoras-vouch-is-a-principal (malformed or ended)", "caller::tests::vouch_a_malformed_or_ended_stamp_token_is_refused_by_name")
 spoken_for("a-near-agoras-vouch-is-a-principal (the call's own token stands)", "caller::tests::vouch_the_calls_own_token_stands_over_a_stamp_token")
 spoken_for("a-near-agoras-vouch-is-a-principal (no stamp token)", "caller::tests::vouch_no_stamp_token_is_todays_caller")
+spoken_for("a-near-agoras-vouch-is-a-principal (a vouch sits apart)", "caller::tests::vouch_sits_apart_from_the_principal_a_token_proved")
 spoken_for("a-near-agoras-vouch-is-a-principal (a hop)", "caller::hop_tests::a_vouched_caller_hops_at_placed_and_its_principal_is_only_noted")
 spoken_for("a-near-agoras-vouch-is-a-principal (a route)", "caller::route_tests::a_route_stamp_never_carries_a_vouch")
 spoken_for("a-near-agoras-vouch-is-a-principal (Agora's wire)", "mcp::tests::a_stamps_token_is_read_in_agoras_shape_and_kept_as_why_when_not")

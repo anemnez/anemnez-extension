@@ -1486,7 +1486,10 @@ stamps a token it verified as `token: {iss, sub, proof, exp}` (agora AGORA.md, n
 `judge` on the host's clock (unix seconds), reads it from the stamp `product::peer::caller` believed, of a peer judged
 `Role::Agora` alone: the caller's principal at `Proof::Vouched` while the clock is before `exp`, its seat's name at the
 same proof, so a floor of `Placed` or `Vouched` admits it and a floor of `Token` refuses it (`Caller::name_at_least`,
-`Caller::principal_at_least`). With no `exp` it is `Placed` (`stamp-token-without-end`); a `proof` other than
+`Caller::principal_at_least`). The vouch sits apart (E m/93161, K m/93163): it is `on_behalf.vouched`, the principal
+with its proof, never `on_behalf.principal`, which stays what its readers were compiled against, the serving host's own
+verification, so a reader not moved to the vouch sees none and fails closed. `Caller::principal_at_least` is the one
+door that answers either, the token's first. With no `exp` it is `Placed` (`stamp-token-without-end`); a `proof` other than
 `token verified, cnf held` is set aside (`stamp-token-not-verified`); past `exp`, or with words `Principal::new` refuses
 or a shape that isn't Agora's, the call is refused `caller-stamp-token-refused`. A token the serving host verified itself
 stands over it, and a different vouched principal is noted (`vouch-beside-a-token`). `judge` with no clock reads no stamp

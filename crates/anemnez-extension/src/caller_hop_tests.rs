@@ -71,7 +71,8 @@ fn a_hop_from_anything_but_a_house_product_is_set_aside() {
 fn a_hop_is_never_above_placed_and_its_principal_is_only_noted() {
     let principal = Principal::new("prosopon", "s-1").expect("a principal");
     let mut served = from("ai.anemnez.agora");
-    served.on_behalf = Subject { name: Some((name("G"), Proof::Token)), principal: Some(principal), route: None };
+    served.on_behalf =
+        Subject { name: Some((name("G"), Proof::Token)), principal: Some(principal), vouched: None, route: None };
     let forwarded = Hop::of(&served).expect("it names G");
     assert_eq!(forwarded.proof, Proof::Placed, "a token's strength is held to placed");
     assert_eq!(forwarded.principal.as_deref(), Some("prosopon s-1"));
@@ -208,6 +209,7 @@ fn a_vouched_caller_hops_at_placed_and_its_principal_is_only_noted() {
     let vouched =
         judge_at(Some(Accept { role: Role::Agora, code: &agora, carried: None }), presented, 999).expect("a caller");
     assert_eq!(vouched.on_behalf.name, Some((name("G"), Proof::Vouched)), "vouched where it was received");
+    assert_eq!(vouched.on_behalf.principal, None, "a vouch sits apart from the token's principal");
 
     let forwarded = Hop::of(&vouched).expect("it names G");
     assert_eq!(forwarded.proof, Proof::Placed, "never above Placed");
@@ -216,6 +218,7 @@ fn a_vouched_caller_hops_at_placed_and_its_principal_is_only_noted() {
     read_hop(&mut caller, Some(&forwarded.to_metadata()), &Source::HouseProduct, None);
     assert_eq!(caller.on_behalf.name, Some((name("G"), Proof::Placed)));
     assert_eq!(caller.on_behalf.principal, None, "a hop carries no principal");
+    assert_eq!(caller.on_behalf.vouched, None, "nor a vouch");
     assert_eq!(caller.name_at_least(Proof::Vouched), None);
     assert!(noted(&caller, HOP_PRINCIPAL_NOTED));
 }

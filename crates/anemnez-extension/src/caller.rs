@@ -13,7 +13,8 @@
 //!   and neither lends it to the other.
 //! - **Proof is named, never inferred**: [`Proof::Token`] over [`Proof::Vouched`] over [`Proof::Placed`] over [`Proof::Claimed`].
 //! - **A vouch is the near Agora's alone** (D m/91867, m/91901): a token Agora verified and stamped is the caller's
-//!   principal at [`Proof::Vouched`], read by [`judge_at`] only from the stamp the peer judged [`Role::Agora`] carried,
+//!   principal at [`Proof::Vouched`], in its own field ([`Subject::vouched`], E m/93161 a-vouch-sits-apart), never in
+//!   [`Subject::principal`], which stays the serving host's own verification. [`judge_at`] reads it only from the stamp the peer judged [`Role::Agora`] carried,
 //!   only while the token's own `exp` is ahead of the clock, and never above a token the serving host verified itself.
 //!   Nothing else raises one: a carried stamp's token, a hop's and a route's never carry a principal.
 //! - **A fact not read never raises and never refuses.** A fact read and found bad refuses: a token judged bad
@@ -119,9 +120,6 @@ pub struct Principal {
     sub: String,
     owner: Option<String>,
     workload: bool,
-    /// How it is known: [`Proof::Token`] when the serving host verified it, [`Proof::Vouched`] (or [`Proof::Placed`]
-    /// for a stamp that names no end) when the near Agora did. Not part of who it is.
-    proof: Proof,
 }
 
 impl PartialEq for Principal {
@@ -169,7 +167,7 @@ impl Principal {
     pub fn new(iss: impl Into<String>, sub: impl Into<String>) -> Result<Principal, Malformed> {
         let iss = iss.into();
         label::plain_label(&iss).map_err(|why| Malformed { what: "iss", why: why.to_string() })?;
-        Ok(Principal { iss, sub: bounded("sub", sub.into())?, owner: None, workload: false, proof: Proof::Token })
+        Ok(Principal { iss, sub: bounded("sub", sub.into())?, owner: None, workload: false })
     }
 
     /// The same, a workload, of `owner` when the person who answers for it is proven.
@@ -202,14 +200,6 @@ impl Principal {
     pub fn is_workload(&self) -> bool {
         self.workload
     }
-
-    /// How it is known: [`Proof::Token`] for one made by [`Principal::new`] from the host's own verification, below
-    /// it only for one [`judge_at`] read from the near Agora's stamp. What needs a token asks
-    /// [`Caller::principal_at_least`], never whether a principal is there.
-    #[must_use]
-    pub fn proof(&self) -> Proof {
-        self.proof
-    }
 }
 
 /// Where the peer that presented the call is.
@@ -236,9 +226,13 @@ pub struct Via {
 pub struct Subject {
     /// The lane's name, and how it is known.
     pub name: Option<(Name, Proof)>,
-    /// The principal a token proved, the serving host's own ([`Proof::Token`]) or the near Agora's word for one
-    /// ([`Proof::Vouched`]): its [`Principal::proof`] says which.
+    /// The principal a token the serving host verified itself proved: always [`Proof::Token`], never a vouch.
     pub principal: Option<Principal>,
+    /// The principal the near Agora's stamp vouches for, and how it is known: [`Proof::Vouched`], or [`Proof::Placed`]
+    /// for a stamp that names no end. Kept apart from [`Subject::principal`] (E m/93161 a-vouch-sits-apart), so a
+    /// reader of that one never takes a vouch for a token; [`Caller::principal_at_least`] answers either. Set only when
+    /// no token stands.
+    pub vouched: Option<(Principal, Proof)>,
     /// The route the call acts as, when a route stamp was believed ([`route::read_route`]): never a name.
     pub route: Option<route::Acting>,
 }
@@ -247,7 +241,7 @@ impl Subject {
     /// Neither is known.
     #[must_use]
     pub fn is_nobody(&self) -> bool {
-        self.name.is_none() && self.principal.is_none() && self.route.is_none()
+        self.name.is_none() && self.principal.is_none() && self.vouched.is_none() && self.route.is_none()
     }
 }
 
@@ -271,12 +265,15 @@ impl Caller {
         self.on_behalf.name.as_ref().filter(|(_, proof)| *proof >= least).map(|(name, _)| name)
     }
 
-    /// The principal this call is made for, when it is proven at least `least`: a method that needs the serving host's
-    /// own verification asks [`Proof::Token`], and a vouched principal is refused there (D m/91867
-    /// a-grant-may-ask-for-token).
+    /// The principal this call is made for, when it is proven at least `least`: the serving host's verified one first
+    /// ([`Subject::principal`], at [`Proof::Token`]), then the near Agora's vouch ([`Subject::vouched`]) at its own
+    /// proof. A method that needs the serving host's own verification asks [`Proof::Token`], and a vouched principal is
+    /// refused there (D m/91867 a-grant-may-ask-for-token).
     #[must_use]
     pub fn principal_at_least(&self, least: Proof) -> Option<&Principal> {
-        self.on_behalf.principal.as_ref().filter(|principal| principal.proof >= least)
+        let vouched =
+            || self.on_behalf.vouched.as_ref().filter(|(_, proof)| *proof >= least).map(|(principal, _)| principal);
+        self.on_behalf.principal.as_ref().or_else(vouched)
     }
 }
 
@@ -460,13 +457,13 @@ fn judged(accept: Option<Accept<'_>>, presented: Presented<'_>, now: Option<i64>
         Role::Fabricd | Role::Other | Role::HouseReader => Ok(None),
     };
     // The serving host's own verification stands over Agora's word; a different vouched principal is noted.
-    let (principal, seat) = match token {
+    let (principal, vouched, seat) = match token {
         Token::Refused(why) => return Err(Refusal::Token(why)),
         Token::Verified(principal) => {
-            if let Some(vouched) = vouch?.filter(|vouched| *vouched != principal) {
+            if let Some((vouched, _)) = vouch?.filter(|(vouched, _)| *vouched != principal) {
                 noted.push((VOUCH_BESIDE_A_TOKEN, format!("{} {}", vouched.iss, vouched.sub)));
             }
-            (Some(principal), seat)
+            (Some(principal), None, seat)
         }
         Token::Unread(why) => {
             noted.push(("caller-token-unread", why));
@@ -474,7 +471,8 @@ fn judged(accept: Option<Accept<'_>>, presented: Presented<'_>, now: Option<i64>
         }
         Token::Absent => stands(vouch?, seat),
     };
-    let proven = principal.as_ref().map_or(Proof::Token, Principal::proof);
+    // The seat's name is proven as the principal that stands is: a token's, else the vouch's own proof.
+    let proven = vouched.as_ref().filter(|_| principal.is_none()).map_or(Proof::Token, |(_, proof)| *proof);
     let name = match (seat, name) {
         (Seat::Is(seat), Some((presented, _))) if seat != presented => {
             return Err(Refusal::Disagrees { seat, presented });
@@ -487,14 +485,14 @@ fn judged(accept: Option<Accept<'_>>, presented: Presented<'_>, now: Option<i64>
         (Seat::None, None) => None,
         (Seat::Unread, name) => name,
     };
-    Ok(Caller { via, on_behalf: Subject { name, principal, route: None }, noted, hops: Vec::new() })
+    Ok(Caller { via, on_behalf: Subject { name, principal, vouched, route: None }, noted, hops: Vec::new() })
 }
 
-/// The vouched principal alone, with its seat; with none, no seat is read.
-fn stands(vouch: Option<Principal>, seat: Seat) -> (Option<Principal>, Seat) {
+/// The vouched principal alone, never in the token's place, with its seat; with none, no seat is read.
+fn stands(vouch: Option<(Principal, Proof)>, seat: Seat) -> (Option<Principal>, Option<(Principal, Proof)>, Seat) {
     match vouch {
-        Some(principal) => (Some(principal), seat),
-        None => (None, Seat::Unread),
+        Some(vouched) => (None, Some(vouched), seat),
+        None => (None, None, Seat::Unread),
     }
 }
 
@@ -504,7 +502,7 @@ fn vouch(
     said: &Result<StampToken, String>,
     now: Option<i64>,
     noted: &mut Vec<(&'static str, String)>,
-) -> Result<Option<Principal>, Refusal> {
+) -> Result<Option<(Principal, Proof)>, Refusal> {
     let Some(now) = now else {
         noted.push((
             STAMP_TOKEN_UNREAD,
@@ -533,7 +531,7 @@ fn vouch(
             Proof::Placed
         }
     };
-    Ok(Some(Principal { proof, ..principal }))
+    Ok(Some((principal, proof)))
 }
 
 fn via(accept: &Accept<'_>) -> Via {

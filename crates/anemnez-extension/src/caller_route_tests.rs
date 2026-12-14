@@ -157,4 +157,5 @@ fn a_route_stamp_never_carries_a_vouch() {
     read_route(&mut caller, Some(&vouched.to_metadata()), Some(&themis));
     assert_eq!(caller.route().map(|a| a.proof), Some(Proof::Placed));
     assert_eq!((caller.on_behalf.name.clone(), caller.on_behalf.principal.clone()), (None, None));
+    assert_eq!(caller.on_behalf.vouched, None);
 }

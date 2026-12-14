@@ -95,7 +95,8 @@ impl Hop {
     #[must_use]
     pub fn of(caller: &Caller) -> Option<Hop> {
         let (name, proof) = caller.on_behalf.name.clone()?;
-        let principal = caller.on_behalf.principal.as_ref().map(|p| format!("{} {}", p.iss(), p.sub()));
+        // Said for noting only: the token's principal, else the near Agora's vouch (Subject::vouched).
+        let principal = caller.principal_at_least(Proof::Claimed).map(|p| format!("{} {}", p.iss(), p.sub()));
         Some(Hop { name, proof: proof.min(Proof::Placed), principal, chain: caller.hops.clone() })
     }
 
