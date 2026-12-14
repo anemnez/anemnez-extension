@@ -27,7 +27,7 @@ let package = Package(
         .package(url: "https://github.com/grpc/grpc-swift-protobuf.git", exact: "2.5.0"),
         .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.39.0"),
         // The house's one Swift test clock (rule 3; M m/33939), for the host's rows only, at ergon's pin.
-        .package(url: "ssh://git@github.com/anemnez/anemnez-clock.git", revision: "dd75fd1661ba"),
+        .package(url: "ssh://git@github.com/anemnez/anemnez-clock.git", revision: "208671ed52c8"),
     ],
     targets: [
         .target(
@@ -46,6 +46,8 @@ let package = Package(
         .target(
             name: "AnemnezHealth",
             dependencies: [
+                // FirstOf, the one bounded first-of on a handed clock (M m/79230): Get's bound rides it.
+                .product(name: "AnemnezClock", package: "anemnez-clock"),
                 .product(name: "GRPCCore", package: "grpc-swift-2"),
                 .product(name: "GRPCProtobuf", package: "grpc-swift-protobuf"),
                 .product(name: "SwiftProtobuf", package: "swift-protobuf"),

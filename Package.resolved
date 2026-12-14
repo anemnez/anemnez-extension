@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "ssh://git@github.com/anemnez/anemnez-clock.git",
       "state" : {
-        "branch" : "dd75fd1661ba",
-        "revision" : "dd75fd1661bafde5a42b67df4bd47f4f96954ae5"
+        "branch" : "208671ed52c8",
+        "revision" : "208671ed52c8f819c0f71686f54e22d8ca749f8a"
       }
     },
     {
