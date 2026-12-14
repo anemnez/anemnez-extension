@@ -1191,13 +1191,13 @@ impl ApiPlaneLayer {
     }
 
     /// The same, answering callers from another host by `far`, before any other rule. A plane whose access is remote
-    /// takes one; without it far callers meet the plane's other rules alone, as before.
+    /// takes one; without it a far caller is refused [`REMOTE_PLANE_NO_FAR_RULE`] ([`NO_FAR_RULE_ENFORCED`]).
     #[must_use]
     pub fn far(self, far: Far) -> ApiPlaneLayer {
         ApiPlaneLayer { far: Some(FarRule { far, said: None, board: None }), ..self }
     }
 
-    /// The same at say: what `far` would refuse is counted in `said` and said, and admitted as with no rule.
+    /// The same at say: what `far` would refuse is counted in `said` and said, and admitted.
     #[must_use]
     pub fn far_said(self, far: Far, said: FarSaid) -> ApiPlaneLayer {
         ApiPlaneLayer { far: Some(FarRule { far, said: Some(said), board: None }), ..self }

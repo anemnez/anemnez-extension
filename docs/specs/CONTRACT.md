@@ -1582,8 +1582,9 @@ alike, a carried call to it is `remote-plane-no-far-rule`, its fix the far rule 
 flag, `plane::NO_FAR_RULE_ENFORCED`, read on the one path that decides: in its first release it only says (the call
 counted by method, node, code and claim, said at its first, each tenfold and hourly, and admitted), and its Health
 part `far/no-rule` is degraded once one is counted, so the owner sees it; serving while none has. Enforcing is its own
-head, trained only once a read across every placed instance on every host shows no count, quoted there. A local plane
-is never read.
+head, trained only once a read across every placed instance on every host shows no count, quoted there: enforced from
+2026-12-14, on a day's census clean on all four hosts (ergon:M/remote-plane-enforce, P m/95114). A local plane is
+never read.
 
 <!-- claim: a-carried-connection-says-its-preface-once -->
 **A carried connection says where it came from once, at accept** (K m/25625; M m/25661; D m/25623). aegisd writes

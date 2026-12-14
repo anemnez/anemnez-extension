@@ -11,6 +11,7 @@ use anemnez_extension::peer::{Code, FABRICD_READS_DESCRIBE_ONLY, Peer, RESERVED_
 use tonic::body::BoxBody;
 
 use crate::journal::{EventsService, Journal};
+use crate::plane::Far;
 use crate::serve::{ApiFaces, ProductRoutes, Refused, Stop, Stopped, serve, serve_admitted};
 use crate::{Accepted, Board, Describe, Judged, RequestDigest, pb};
 
@@ -20,6 +21,8 @@ const WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 /// The product's token-checked call and one that isn't.
 const CHECKED: &str = "/test.v1.Product/Checked";
 const PLAIN: &str = "/test.v1.Product/Plain";
+/// The contract's Describe, which the far-caller rows ask.
+const DESCRIBE: &str = "/anemnez.extension.v1.Describe/Get";
 
 /// A product's own service that answers, as an error's message, what reached it: the judged role and whether the
 /// request carried a digest. Unavailable, so it reads apart from the layer's PERMISSION_DENIED.
@@ -405,7 +408,9 @@ async fn a_carried_connections_preface_rides_its_requests_and_http2_after_it_is_
         let manual = ManualClock::new();
         let journal = Journal::new("a1b2c3d4.boot1", 8, manual.clock());
         let events = EventsService::new(journal.clone(), crate::principal_tests::verifier(&manual, false));
-        let faces = ApiFaces::new(Describe::new(Vec::new()), Board::new(journal), events);
+        // Its far rule names Describe, so the stranger's call is served and the row reads its preface (since
+        // NO_FAR_RULE_ENFORCED, faces naming no rule refuse it).
+        let faces = ApiFaces::new(Describe::new(Vec::new()), Board::new(journal), events).far(Far::Named(&[DESCRIBE]));
         let (_dir, socket, incoming) =
             crate::serve_tests::listen_as(|io| Accepted::new(io, peer(Role::Carried), Role::Carried));
         let seen = SeesCarried::default();
@@ -504,18 +509,17 @@ fn far_preface(team: Option<&str>) -> anemnez_extension::carried::Preface {
 
 /// K m/59068: a product sets its far rule on the faces it hands to `serve`, and it holds over the wire. A carried
 /// stranger to Describe is refused far-caller-not-house, a house product is answered, and without a rule the stranger is
-/// answered as before. Red with the faces' rule not handed to the plane, which is how it first shipped (0.10.105).
+/// refused remote-plane-no-far-rule (since NO_FAR_RULE_ENFORCED; it was answered while said). Red with the faces' rule
+/// not handed to the plane, which is how it first shipped (0.10.105).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_far_rule_on_the_faces_holds_on_the_served_plane() {
-    use crate::plane::Far;
-
     let refused = Some(tonic::Code::PermissionDenied);
     let cases = [
-        (None, None, None),
+        (None, None, refused),
         (Some(Far::HouseOnly), None, refused),
         (Some(Far::HouseOnly), Some("OTHERTEAM1"), refused),
         (Some(Far::HouseOnly), Some(anemnez_trust::ANEMNEZ_TEAM), None),
-        (Some(Far::Named(&["/anemnez.extension.v1.Describe/Get"])), None, None),
+        (Some(Far::Named(&[DESCRIBE])), None, None),
         (Some(Far::Named(&["/h.v1.H/Land"])), None, refused),
     ];
     for (far, team, expect) in cases {
@@ -528,7 +532,8 @@ async fn a_far_rule_on_the_faces_holds_on_the_served_plane() {
         let answered = described_far(ruled, &far_preface(team), None).await;
         assert_eq!(answered.as_ref().err().map(|status| status.code()), expect, "{far:?} {team:?}: {answered:?}");
         if let Err(status) = answered {
-            assert!(status.message().starts_with("far-caller-not-house: "), "{status}");
+            let name = if far.is_some() { "far-caller-not-house: " } else { "remote-plane-no-far-rule: " };
+            assert!(status.message().starts_with(name), "{far:?}: {status}");
         }
     }
 }
@@ -537,7 +542,7 @@ async fn a_far_rule_on_the_faces_holds_on_the_served_plane() {
 /// its claim; a house product isn't counted; and at enforce the same stranger is refused and nothing is counted.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_far_rule_at_say_admits_and_counts_what_it_would_refuse() {
-    use crate::plane::{Far, FarSaid};
+    use crate::plane::FarSaid;
 
     let said = FarSaid::default();
     let cases = [
@@ -574,10 +579,12 @@ async fn a_far_rule_at_say_admits_and_counts_what_it_would_refuse() {
 }
 
 /// E m/59373: a plane at say serves `far/would-refuse` on its Health, serving and named from the start, and moved by
-/// what it counts; one that enforces, or has no rule, serves no such part.
+/// what it counts; one that enforces, or has no rule, serves no such part. The stranger to a plane with no rule is
+/// refused remote-plane-no-far-rule since NO_FAR_RULE_ENFORCED (it was answered while said), and still counts nothing
+/// here.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_far_rule_at_say_is_one_health_part() {
-    use crate::plane::{FAR_SAID_PART, Far, FarSaid};
+    use crate::plane::{FAR_SAID_PART, FarSaid};
 
     for mode in ["say", "enforce", "none"] {
         let seen: Arc<std::sync::Mutex<Option<Board>>> = Arc::default();
@@ -591,7 +598,13 @@ async fn a_far_rule_at_say_is_one_health_part() {
             }
         };
         let team = (mode == "enforce").then_some(anemnez_trust::ANEMNEZ_TEAM);
-        described_far(ruled, &far_preface(team), Some("M")).await.expect("answered");
+        let answered = described_far(ruled, &far_preface(team), Some("M")).await;
+        if mode == "none" {
+            let refused = answered.expect_err("no rule: refused");
+            assert!(refused.message().starts_with("remote-plane-no-far-rule: "), "{refused}");
+        } else {
+            answered.expect("answered");
+        }
         let board = seen.lock().expect("seen").clone().expect("the faces' board");
         let parts = board.get().parts;
         let part = parts.iter().find(|p| p.name == FAR_SAID_PART);

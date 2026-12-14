@@ -33,10 +33,12 @@ fn router() -> axum::Router {
         )
 }
 
-/// A plane serving `routes` to connections judged `role`; answers the dir (keep it) and the socket.
+/// A plane serving `routes` to connections judged `role`; answers the dir (keep it) and the socket. Its far rule names
+/// the paths a carried row asks, so a carried call meets the rule the row judges (since NO_FAR_RULE_ENFORCED, faces
+/// naming no rule refuse it first).
 fn plane(role: Role, routes: ProductRoutes) -> (tempfile::TempDir, std::path::PathBuf) {
     let manual = ManualClock::new();
-    let faces = crate::serve_fn_tests::faces(&manual);
+    let faces = crate::serve_fn_tests::faces(&manual).far(crate::plane::Far::Named(&["/files/a", "/other"]));
     let (dir, socket, incoming) =
         crate::serve_tests::listen_as(move |io| Accepted::new(io, crate::serve_fn_tests::peer(role), role));
     let stop = Stop {

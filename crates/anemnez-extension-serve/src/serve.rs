@@ -238,8 +238,8 @@ impl ApiFaces {
         ApiFaces { far: Some(crate::plane::FarRule { far, said: None, board: None }), ..self }
     }
 
-    /// [`ApiFaces::far`] at say (D m/59341, E m/59342): what `far` would refuse is counted in `said`, said, and admitted
-    /// as with no rule. A product's own switch picks this or [`ApiFaces::far`], and turns to it once a day's counts read
+    /// [`ApiFaces::far`] at say (D m/59341, E m/59342): what `far` would refuse is counted in `said`, said, and
+    /// admitted. A product's own switch picks this or [`ApiFaces::far`], and turns to it once a day's counts read
     /// clean on every host.
     #[must_use]
     pub fn far_said(self, far: crate::plane::Far, said: crate::plane::FarSaid) -> ApiFaces {
