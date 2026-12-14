@@ -219,6 +219,8 @@ spoken_for("a-resource-template-is-refused-by-name", "resource_from::tests::a_te
 spoken_for("a-resource-template-is-refused-by-name (descriptor)", "descriptor::tests::registry::a_resource_from_reads_whole_from_the_request_or_is_refused_by_name")
 spoken_for("a-resource-given-is-handed-at-start", "resource_from::tests::a_given_the_product_did_not_hand_is_named_at_start")
 spoken_for("a-resource-given-is-handed-at-start (served)", "resource::tests::a_given_the_product_did_not_hand_refuses_the_start_by_name")
+spoken_for("a-resource-given-is-handed-at-start (try_new)", "resource::tests::try_new_refuses_a_given_unhanded_at_build")
+spoken_for("a-resource-given-is-handed-at-start (unchecked)", "resource::tests::a_descriptor_the_check_refuses_is_refused_never_read_as_naming_none")
 spoken_for("a-resource-value-never-reaches-past-its-place", "resource_from::tests::a_value_that_would_reach_past_its_place_refuses_the_call_by_its_field")
 spoken_for("a-resource-value-never-reaches-past-its-place (served)", "resource::tests::a_call_that_does_not_fill_its_resource_never_reaches_the_handler")
 spoken_for("a-product-holds-its-long-calls", "descriptor::services_tests::a_product_serving_jobs_is_read_from_its_own_service")

@@ -129,7 +129,9 @@ impl ApiFaces {
     ///
     /// A log face read from a replica under a descriptor that doesn't declare `cursor_scope: SWARM` serves nothing:
     /// each of its reads is refused [`REPLICA_NEEDS_SWARM_SCOPE`] by name, and the build says so at ERROR.
-    /// [`ApiFaces::try_new`] refuses it at build instead.
+    /// [`ApiFaces::try_new`] refuses it at build instead. A `resource_from` that reads a given is refused at each call
+    /// by the given's name until [`ApiFaces::resources_given`] hands it (a product that can take a `Result` learns it at
+    /// build from `try_new` or `resources_given`), and a serve that starts with one still unhanded says so at ERROR.
     pub fn new(describe: Describe, health: Board, events: impl Into<EventsFace>) -> ApiFaces {
         let mut events = events.into();
         if let Err(why) = replica_scope(&describe, &events) {
@@ -142,7 +144,9 @@ impl ApiFaces {
     }
 
     /// As [`ApiFaces::new`], refusing a log face read from a replica whose descriptor doesn't declare `cursor_scope:
-    /// SWARM` (ergon:M/log-face-any-replica, D m/42395): a replica's cursor resumes at any instance.
+    /// SWARM` (ergon:M/log-face-any-replica, D m/42395): a replica's cursor resumes at any instance. It refuses too a
+    /// `resource_from` that reads a given (`{=name}`), since none is handed yet: build such faces with
+    /// [`ApiFaces::new`] and hand the givens by [`ApiFaces::resources_given`], which refuses at build.
     ///
     /// # Errors
     /// [`REPLICA_NEEDS_SWARM_SCOPE`] and why, naming the logs and the scope declared.
@@ -153,6 +157,12 @@ impl ApiFaces {
     ) -> Result<ApiFaces, (&'static str, String)> {
         let events = events.into();
         replica_scope(&describe, &events).map_err(|why| (REPLICA_NEEDS_SWARM_SCOPE, why))?;
+        // A template reading a given nothing handed yet is refused here, at build (M's choice, m/94377): a product
+        // whose templates read one builds with `new` and hands it by `resources_given`, which refuses at build too.
+        let (_, unhanded) = crate::resource::Resources::unhanded(describe.descriptor());
+        if !unhanded.is_empty() {
+            return Err((RESOURCE_GIVEN_UNHANDED, unhanded.join(", ")));
+        }
         Ok(ApiFaces::built(describe, health, events))
     }
 
@@ -160,16 +170,9 @@ impl ApiFaces {
         // The descriptor's callers = PRODUCT methods, none allowed: a carried call to one is product-callers-unnamed
         // until the product names who may call it (D m/32983).
         let products = crate::plane::ProductCallers::of(describe.descriptor(), &[]).unwrap_or_default();
-        // Nothing handed yet: a template reading a given is said here, and each call to it refused by the given's name,
-        // until ApiFaces::resources_given hands it.
-        let (resources, unhanded) = crate::resource::Resources::unhanded(describe.descriptor());
-        if !unhanded.is_empty() {
-            tracing::error!(
-                refusal = RESOURCE_GIVEN_UNHANDED,
-                unhanded = %unhanded.join(", "),
-                "a resource_from reads a value the product hasn't handed: each call to it is refused until ApiFaces::resources_given"
-            );
-        }
+        // Nothing handed yet: each call to a template reading a given is refused by the given's name until
+        // ApiFaces::resources_given hands it; a serve that starts with one still unhanded says so (serve_api).
+        let (resources, _) = crate::resource::Resources::unhanded(describe.descriptor());
         ApiFaces {
             describe,
             health,
@@ -530,9 +533,8 @@ where
     // Innermost: a reply is held to the caps the descriptor the faces serve states, below every product handler
     // (ergon:M/forge-open-reply-said; J m/88829: a cap nothing checks is no bound).
     let capped = crate::reply_cap::ReplyCapLayer::of(faces.describe.descriptor()).reading_on(stop.clock.clone());
-    // Under the digest, so a token-checked call's resource is read from the bytes its token binds, and above every
-    // handler: each call's resource, filled from its own bytes (CONTRACT.md §1, resource_from; M m/93708).
-    let resourced = crate::resource::ResourceLayer::new(faces.resources.clone()).reading_on(stop.clock.clone());
+    // Each call's resource, from the bytes its token binds (under the digest), above every handler (M m/93708).
+    let resourced = crate::resource::ResourceLayer::serving(faces.resources.clone()).reading_on(stop.clock.clone());
     // A product's HTTP routes are the fallback past every gRPC route, the faces' included, so the layers below judge
     // them as they judge a call (D m/30486).
     let accept_http1 = product.http.is_some();
