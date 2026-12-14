@@ -827,10 +827,14 @@ pub fn house_reads(path: &str) -> bool {
 /// read: a compressed or short body, more than one frame, a message that isn't a `CallRequest`, or bytes that aren't
 /// a request. Fail closed.
 pub fn carried_call_admits(body: &[u8]) -> Result<(), &'static str> {
-    match call_kind(body) {
-        Some(RequestKind::Read | RequestKind::Latest | RequestKind::Extent) => Ok(()),
-        _ => Err(PlaneRefusal::CarriedWriteUnbound.name()),
-    }
+    if call_reads(call_kind(body)) { Ok(()) } else { Err(PlaneRefusal::CarriedWriteUnbound.name()) }
+}
+
+/// Whether an `Events/Call` of `kind` is a read: a read, a latest or an extent, and nothing else, a kind that couldn't
+/// be read (`None`) included. The one list, so the carried rule and a token-less caller's door
+/// ([`crate::principal::Door::reads`]) judge a call alike (rule 2). Pure.
+pub(crate) fn call_reads(kind: Option<RequestKind>) -> bool {
+    matches!(kind, Some(RequestKind::Read | RequestKind::Latest | RequestKind::Extent))
 }
 
 /// The kind an `Events/Call` request asks, from its whole gRPC body (one uncompressed frame of a `CallRequest`): the
@@ -839,10 +843,14 @@ pub fn carried_call_admits(body: &[u8]) -> Result<(), &'static str> {
 /// treats `None` as a write.
 #[must_use]
 pub fn call_kind(body: &[u8]) -> Option<RequestKind> {
+    crate::digest::one_frame(body).and_then(message_kind)
+}
+
+/// [`call_kind`], from a `CallRequest` message's bytes alone, its gRPC frame already taken off (the digest layer's
+/// `RequestMessage`).
+pub(crate) fn message_kind(message: &[u8]) -> Option<RequestKind> {
     use prost::Message as _;
-    crate::digest::one_frame(body)
-        .and_then(|message| crate::pb::CallRequest::decode(message).ok())
-        .and_then(|call| hydramq_events::wire::request_kind(&call.request).ok())
+    crate::pb::CallRequest::decode(message).ok().and_then(|call| hydramq_events::wire::request_kind(&call.request).ok())
 }
 
 /// An `Events/Call` request's body read whole, at most `MAX_REQUEST` and within `BODY_WITHIN` on `clock` (the one

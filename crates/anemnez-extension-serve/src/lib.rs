@@ -63,8 +63,8 @@ pub use plane::{
     carried_admits, carried_claim, is_grpc, plane_admits, product_admits, said_on,
 };
 pub use principal::{
-    Absent, Admitted, Carried, KeyRecord, Keys, MemoryNonces, Nonces, PublishedKey, UNPUBLISHED, Unpublished, Verifier,
-    carried,
+    Absent, Admitted, ByDoor, Carried, Door, KeyRecord, Keys, MemoryNonces, Nonces, PublishedKey, UNPUBLISHED,
+    Unpublished, Verifier, carried,
 };
 pub use replica::{REPLICA_BEHIND, REPLICA_NEEDS_SWARM_SCOPE};
 pub use serve::{ApiFaces, Planed, ProductRoutes, Refused, Stop, Stopped, serve, serve_admitted};
@@ -100,6 +100,8 @@ mod logs_contract_tests;
 mod plane_products_tests;
 #[cfg(test)]
 mod plane_tests;
+#[cfg(test)]
+mod principal_door_tests;
 #[cfg(test)]
 mod principal_tests;
 #[cfg(test)]

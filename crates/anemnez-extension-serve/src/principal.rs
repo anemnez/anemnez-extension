@@ -54,7 +54,19 @@ pub trait Keys: Send + Sync + 'static {
     async fn admit_absent(&self) -> bool {
         false
     }
+
+    /// The rollout rule asked of one call that carries no token, `door` saying what that call shows of itself: its
+    /// method, whether it reads the Events face, and the peer its accept judged. The verifier asks this, never
+    /// [`Keys::admit_absent`] directly, and never for a call whose token header is present. The default is the rollout
+    /// rule alone, blind to the door; [`ByDoor`] admits a local read by its door (D m/94067).
+    async fn admit_absent_at(&self, _door: &Door<'_>) -> bool {
+        self.admit_absent().await
+    }
 }
+
+#[path = "principal_door.rs"]
+mod door;
+pub use door::{ByDoor, Door};
 
 /// The public tier's keys for an extension alone, with no swarm and so no `fabric.principals` to read: no issuer has
 /// a record, so a token that is present is refused `unknown-key`, and a call with none is admitted
@@ -147,8 +159,11 @@ pub struct Verifier {
     clock: Clock,
     keys: Arc<dyn Keys>,
     nonces: Arc<dyn Nonces>,
-    /// What the verifier counts by method: calls the rollout admitted with no token, and each refusal's last line.
+    /// What the verifier counts by method: calls admitted with no token (by caller too), and each refusal's last line.
     seen: Arc<Mutex<Seen>>,
+    /// How many calls have been admitted with no token, moved on each: what a Health follows by event
+    /// ([`Verifier::absent_seen`]).
+    absent_moved: Arc<watch::Sender<u64>>,
     /// Places for nonce writes still running, past their waits too ([`NONCE_WRITES_AT_MOST`]).
     writes: Arc<tokio::sync::Semaphore>,
     unanswered: Arc<Mutex<std::collections::BTreeMap<Lookup, Unanswered>>>,
@@ -210,11 +225,11 @@ pub struct Unanswered {
 /// How often a refusal of one (method, name) is said, at most: the rest are counted into the next line.
 pub const REFUSED_SAID_EVERY: Duration = Duration::from_secs(60);
 
-/// What the verifier counts, under its one lock: each method's calls admitted with no token, and each (method,
+/// What the verifier counts, under its one lock: each (method, caller)'s calls admitted with no token, and each (method,
 /// refusal name)'s last line with the refusals since it ([`REFUSED_SAID_EVERY`]).
 #[derive(Debug, Default)]
 struct Seen {
-    absent: HashMap<String, Absent>,
+    absent: HashMap<(String, String), Absent>,
     said: HashMap<(String, &'static str), Said>,
 }
 
@@ -244,6 +259,7 @@ impl Verifier {
             keys,
             nonces,
             seen: Arc::default(),
+            absent_moved: Arc::new(watch::Sender::new(0)),
             writes: Arc::new(tokio::sync::Semaphore::new(NONCE_WRITES_AT_MOST)),
             unanswered: Arc::default(),
             cache: Arc::default(),
@@ -408,7 +424,8 @@ impl Verifier {
     }
 
     /// [`Self::verify_grpc`], with the rollout rule: a call carrying no token is admitted (`None`)
-    /// only while [`Keys::admit_absent`] says so, and counted by method ([`Self::absent_calls`]).
+    /// only while [`Keys::admit_absent_at`] says so for its [`Door`], and counted by method and caller
+    /// ([`Self::absent_calls`], [`Self::absent_by_caller`]).
     ///
     /// # Errors
     /// The step's [`Refusal`] ([`status`] makes it a gRPC status); an absent token outside the
@@ -430,22 +447,22 @@ impl Verifier {
         // below, never admitted as absent (rule 5; K's Themis `value` no, 2026-11-17).
         // Whether the rollout admits a call with no token is the keys source's answer too, so it is bounded the same:
         // unanswered, the call isn't admitted, and is refused as Unclear (E m/15590).
-        let admit_absent = || async {
-            match self.clock.timeout(Duration::from_millis(KEYS_WITHIN_MS), self.keys.admit_absent()).await {
-                Ok(admit) => Ok(admit),
-                Err(_) => {
-                    self.count_unanswered(Lookup::Keys);
-                    Err(Refusal::LookupUnanswered(Lookup::Keys))
-                }
+        if matches!(carried(request), Carried::Absent) {
+            let door = Door::of(method, request);
+            let within = Duration::from_millis(KEYS_WITHIN_MS);
+            let Ok(admitted) = self.clock.timeout(within, self.keys.admit_absent_at(&door)).await else {
+                self.count_unanswered(Lookup::Keys);
+                return Err(Refusal::LookupUnanswered(Lookup::Keys));
+            };
+            if admitted {
+                self.count_absent(method, door.caller());
+                return Ok(None);
             }
-        };
-        if matches!(carried(request), Carried::Absent) && admit_absent().await? {
-            let now = self.clock.now_wall().unix_millis();
-            let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-            let seen = seen.absent.entry(method.to_owned()).or_insert(Absent { count: 0, last_ms: now });
-            seen.count += 1;
-            seen.last_ms = now;
-            return Ok(None);
+            if door.far() {
+                // Why, by the log face's own words, so a far reader refused here reads as one refused there.
+                let far = crate::log_events::FAR_NOT_HOUSE;
+                return Err(Refusal::Malformed(format!("no principal token, and {far}")));
+            }
         }
         self.judge_grpc(method, request).await.map(Some)
     }
@@ -486,12 +503,43 @@ impl Verifier {
         );
     }
 
-    /// The methods called without a token under the rollout rule, with how often and how lately.
+    /// One call to `method` admitted with no token, from `caller`: counted, and the count's watch moved.
+    fn count_absent(&self, method: &str, caller: String) {
+        let now = self.clock.now_wall().unix_millis();
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let seen = seen.absent.entry((method.to_owned(), caller)).or_insert(Absent { count: 0, last_ms: now });
+        seen.count += 1;
+        seen.last_ms = now;
+        self.absent_moved.send_modify(|count| *count += 1);
+    }
+
+    /// The methods called without a token, with how often and how lately: each method's callers summed
+    /// ([`Self::absent_by_caller`] has them apart).
     pub fn absent_calls(&self) -> Vec<(String, Absent)> {
+        let mut calls: std::collections::BTreeMap<String, Absent> = std::collections::BTreeMap::new();
+        for (method, _, absent) in self.absent_by_caller() {
+            let sum = calls.entry(method).or_insert(Absent { count: 0, last_ms: absent.last_ms });
+            sum.count += absent.count;
+            sum.last_ms = sum.last_ms.max(absent.last_ms);
+        }
+        calls.into_iter().collect()
+    }
+
+    /// The calls admitted without a token by method and caller ([`Door::caller`]), with how often and how lately,
+    /// sorted: who still calls bare, so a Health says when Agora, stoad or a CLI stops (ergon:M/bare-callers-said).
+    pub fn absent_by_caller(&self) -> Vec<(String, String, Absent)> {
         let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut calls: Vec<_> = seen.absent.iter().map(|(m, a)| (m.clone(), *a)).collect();
-        calls.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut calls: Vec<_> = seen.absent.iter().map(|((m, c), a)| (m.clone(), c.clone(), *a)).collect();
+        drop(seen);
+        calls.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
         calls
+    }
+
+    /// How many calls have been admitted without a token, moving on each one, a new method or caller's first
+    /// included: what a Health follows to say [`Self::absent_by_caller`] by event, never by a poll.
+    #[must_use]
+    pub fn absent_seen(&self) -> watch::Receiver<u64> {
+        self.absent_moved.subscribe()
     }
 
     /// [`Self::verify`] for a gRPC call: the token from the `anemnez-principal` metadata key, and the

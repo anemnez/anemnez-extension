@@ -722,9 +722,27 @@ is. This build reads the line and doesn't write it yet: it is written once every
 **The rollout rule** (PRINCIPAL_TOKEN §3, B and D, for every product). A call carrying no token is
 admitted only while `Keys::admit_absent` says so, which holds while some Substrate instance in the
 swarm has no `fabric.principals` record yet. The default is `false`. Each such call is counted by
-method (`Verifier::absent_calls`), for Health and a product's doctor to name. A token that is
+method and caller (`Verifier::absent_by_caller`, summed by method in `Verifier::absent_calls`), for Health and a
+product's doctor to name. A token that is
 present is always checked in full. Absent means no `anemnez-principal` header at all: one that is present but
 isn't visible ASCII is a token, refused `malformed`, never read as absent (K, 2026-11-17).
+
+<!-- claim: a-local-read-with-no-token-may-be-judged-by-its-door -->
+**A local read with no token may be judged by its door** (ergon:M/keys-by-door; D m/94067, O m/94064). The
+verifier asks the rule of each call with no token as `Keys::admit_absent_at(door)`, the `Door` saying the call's
+method, whether it reads the Events face (`Events/Events`, `Events/Watch`, and an `Events/Call` whose kind the
+plane's one reader names a read, a latest or an extent), and the peer its accept judged; the default asks
+`admit_absent`, blind to it. `ByDoor` over a product's keys admits such a call when it is a read from this host's
+own accept, refuses one carried from another host, and leaves a local write to the keys' rollout rule: a write, a
+product's own method included, still needs a token or what its own door proves. A far caller is who the carrying
+Aegis read it to be, never who its call says it is: with a proven house signature it is no absent caller (the log
+face reads it as a house principal), and with neither a token nor that signature it is refused, whatever the rollout
+rule says, in the log face's own words (`FAR_NOT_HOUSE`). A token that is present, bad or unreadable, is refused by
+its own refusal and never falls back to the door, and one that verifies reads from any host, since the door is never
+asked ahead of it; and each
+call admitted with no token is counted by method and caller, its count's watch (`Verifier::absent_seen`) moving
+on each, so Health says who still calls bare by event. A product takes it through the SDK's keys picker
+(`principal_keys::keys_by_door`), never by answering `admit_absent` itself.
 
 **The refusals reach a caller by name.** A refusal's name is the gRPC status message, under the
 nearest code: `cursor-not-mine` FAILED_PRECONDITION, `out-of-range` OUT_OF_RANGE, `data-loss`
