@@ -54,6 +54,7 @@ fn method(path: &str, options: MethodOptions, input: Vec<Field>) -> Method {
         input,
         input_type,
         output_type: ".pkg.Reply".into(),
+        output: Vec::new(),
         output_media: Vec::new(),
         output_at_most: Vec::new(),
         output_marks: crate::said::ReplyMarks::default(),
@@ -613,4 +614,50 @@ fn a_json_keyed_answer_is_framed_in_content_and_structured_content() {
     let rest: serde_json::Value = serde_json::from_str(&text[opens.len()..]).expect("the rest is the answer's JSON");
     assert_eq!(framed_only(&rest, ORDER, NONCE), 3, "text content");
     assert!(rest.get("saidWords").is_none(), "said once, above");
+}
+
+/// D m/100458 (one-source), M m/100460: a plain call lists `outputSchema`, its reply's fields by value, each built as
+/// its input's are (`field_schema`), open to a field a newer build adds; a long, a page and a marked tool list none.
+/// Red with the schema listed for every tool, or built from anything but `method.output`.
+#[test]
+fn a_plain_call_lists_its_replys_schema_and_a_long_page_or_marked_one_none() {
+    let reply = vec![
+        field("id", FieldKind::String),
+        Field { repeated: true, ..field("tags", FieldKind::String) },
+        field("seq", FieldKind::Uint64),
+    ];
+    let with_reply =
+        |path: &str, options: MethodOptions| Method { output: reply.clone(), ..method(path, options, vec![]) };
+    let mut long = agent("Hold.", Effect::Write, Permission::Ask);
+    long.blocks = true;
+    let page = MethodOptions::new(
+        "Items.",
+        ResultShape::Cursor,
+        Effect::Read,
+        Presence::Full,
+        Permission::Allow,
+        Callers::Agent,
+    );
+    let mut marked = with_reply("/pkg.S/Said", agent("Said.", Effect::Read, Permission::Allow));
+    marked.output_marks.said = Some("id".into());
+    let methods = [
+        with_reply("/pkg.S/Get", agent("Get.", Effect::Read, Permission::Allow)),
+        with_reply("/pkg.S/Hold", long),
+        with_reply("/pkg.S/Items", page),
+        marked,
+    ];
+    let tools = flatten(&service(0), &methods).expect("flattens");
+    let listed = |name: &str| tools.iter().find(|t| t.name == name).expect(name).to_json().get("outputSchema").cloned();
+    assert_eq!(
+        listed("get"),
+        Some(json!({ "type": "object", "properties": {
+            "id": { "type": "string" },
+            "tags": { "type": "array", "items": { "type": "string" } },
+            "seq": { "type": ["integer", "string"] },
+        } })),
+        "the reply's fields by value, built as an input's are"
+    );
+    for name in ["hold", "items", "said"] {
+        assert_eq!(listed(name), None, "{name}: not a plain call, so no schema yet");
+    }
 }
