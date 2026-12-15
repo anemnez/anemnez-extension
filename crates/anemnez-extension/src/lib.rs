@@ -99,6 +99,7 @@ pub mod protos {
     /// # Errors
     /// The filesystem's.
     pub fn write_files(root: &std::path::Path, files: &[(&str, &str)]) -> std::io::Result<()> {
+        let mut written_into = std::collections::BTreeSet::new();
         for (path, text) in files {
             let file = root.join(path);
             if let Some(dir) = file.parent() {
@@ -115,7 +116,20 @@ pub mod protos {
             if std::fs::read_to_string(&file).ok().as_deref() != Some(text) {
                 std::fs::write(&file, text)?;
                 std::fs::File::options().write(true).open(&file)?.set_modified(std::time::UNIX_EPOCH)?;
+                written_into.extend(
+                    file.ancestors().skip(1).take_while(|dir| dir.starts_with(root)).map(std::path::Path::to_path_buf),
+                );
             }
+        }
+        // The directories it wrote into are stamped too, root among them (E m/100181): tonic's rerun-if-changed names the
+        // include dir, cargo reads a directory's mtime as well as a file's, and a fresh folder is otherwise newer than the
+        // build script's run, so every consumer's build script reruns once more after a fresh build. A directory is
+        // stamped last and deepest first: making or writing an entry moves its directory's mtime, stamping a child's
+        // does not.
+        let mut dirs: Vec<_> = written_into.into_iter().collect();
+        dirs.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
+        for dir in dirs {
+            std::fs::File::open(&dir)?.set_modified(std::time::UNIX_EPOCH)?;
         }
         Ok(())
     }
@@ -165,6 +179,35 @@ pub mod protos {
                 let modified = std::fs::metadata(&file).expect("its metadata").modified().expect("an mtime");
                 assert_eq!(modified, UNIX_EPOCH, "{path}");
             }
+        }
+
+        /// E m/100181: every directory write_files wrote into, the root among them, is stamped with the epoch, nested
+        /// packages too, so cargo never reads a fresh folder under a rerun-if-changed include dir as changed. SEEN RED
+        /// with the dir stamp removed: the root itself held its write time (1797356347 s), never the epoch.
+        #[test]
+        fn every_directory_written_into_is_stamped_with_the_epoch() {
+            let dir = tempfile::tempdir().expect("a temp dir");
+            let files = [
+                ("a/b/c/deep.proto", "// deep"),
+                ("a/b/side.proto", "// side"),
+                ("a/top.proto", "// top"),
+                ("e/f/g.proto", "// g"),
+            ];
+            super::write_files(dir.path(), &files).expect("written");
+            let mut pending = vec![dir.path().to_path_buf()];
+            let mut seen = 0;
+            while let Some(at) = pending.pop() {
+                let modified = std::fs::metadata(&at).expect("its metadata").modified().expect("an mtime");
+                assert_eq!(modified, UNIX_EPOCH, "{}", at.display());
+                seen += 1;
+                for entry in std::fs::read_dir(&at).expect("listed") {
+                    let entry = entry.expect("an entry");
+                    if entry.file_type().expect("its type").is_dir() {
+                        pending.push(entry.path());
+                    }
+                }
+            }
+            assert_eq!(seen, 6, "the walk reached the root, a, a/b, a/b/c, e and e/f");
         }
 
         /// D, review of 2f2ca61: a proto with stale bytes, an older contract's, is rewritten to this one's, so a build
