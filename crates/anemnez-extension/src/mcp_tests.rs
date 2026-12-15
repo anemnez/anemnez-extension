@@ -617,8 +617,9 @@ fn a_json_keyed_answer_is_framed_in_content_and_structured_content() {
 }
 
 /// D m/100458 (one-source), M m/100460: a plain call lists `outputSchema`, its reply's fields by value, each built as
-/// its input's are (`field_schema`), open to a field a newer build adds; a long, a page and a marked tool list none.
-/// Red with the schema listed for every tool, or built from anything but `method.output`.
+/// its input's are (`field_schema`), open to a field a newer build adds; a long, a page, a marked and a media tool list
+/// none (a face lifts a media field out as an image and leaves a note in its place). Red with the schema listed for
+/// every tool, or built from anything but `method.output`.
 #[test]
 fn a_plain_call_lists_its_replys_schema_and_a_long_page_or_marked_one_none() {
     let reply = vec![
@@ -640,11 +641,14 @@ fn a_plain_call_lists_its_replys_schema_and_a_long_page_or_marked_one_none() {
     );
     let mut marked = with_reply("/pkg.S/Said", agent("Said.", Effect::Read, Permission::Allow));
     marked.output_marks.said = Some("id".into());
+    let mut shown = with_reply("/pkg.S/Shot", agent("Shot.", Effect::Read, Permission::Allow));
+    shown.output_media = vec![("tags".into(), crate::media::Media::Png)];
     let methods = [
         with_reply("/pkg.S/Get", agent("Get.", Effect::Read, Permission::Allow)),
         with_reply("/pkg.S/Hold", long),
         with_reply("/pkg.S/Items", page),
         marked,
+        shown,
     ];
     let tools = flatten(&service(0), &methods).expect("flattens");
     let listed = |name: &str| tools.iter().find(|t| t.name == name).expect(name).to_json().get("outputSchema").cloned();
@@ -657,7 +661,7 @@ fn a_plain_call_lists_its_replys_schema_and_a_long_page_or_marked_one_none() {
         } })),
         "the reply's fields by value, built as an input's are"
     );
-    for name in ["hold", "items", "said"] {
+    for name in ["hold", "items", "said", "shot"] {
         assert_eq!(listed(name), None, "{name}: not a plain call, so no schema yet");
     }
 }

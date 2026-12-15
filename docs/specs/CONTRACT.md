@@ -1174,10 +1174,10 @@ A product's flattened face is the same on every host. A server's `instructions` 
 <!-- claim: a-plain-call-lists-its-replys-schema -->
 **A plain call lists its reply's schema** (D m/100458, M m/100460; ergon:H/agora-tools-say-output-schema). A tool
 whose `structuredContent` is its reply as decoded (not long, not a `cursor` page, no stream, and a reply that marks no
-said or foreign field) lists `outputSchema`: the reply's top-level fields (`Method::output`, read from the method's
+said or foreign field, and none a face lifts out as an image) lists `outputSchema`: the reply's top-level fields (`Method::output`, read from the method's
 declared reply type as `input` is from its request, never written beside it), each built by the same mapping as the
-input's, and open to a field a newer build adds, with none required. A long tool (a job), a page tool (a cursor) and a
-marked reply (framed) list none until their shapes have a schema of their own. Every listed schema holds on a real
+input's, and open to a field a newer build adds, with none required. A long tool (a job), a page tool (a cursor), a
+marked reply (framed) and a media reply (lifted) list none until their shapes have a schema of their own. Every listed schema holds on a real
 call, read the client's way: a fixture row calls each listed tool over its socket, decodes the reply as
 `Calls::decode` does and validates the tool result's `structuredContent` against it. A listing that gains it moves
 once, so a client's cache of the tool list misses once.
