@@ -216,3 +216,76 @@ fn a_product_serving_resources_is_read_from_its_own_service() {
         assert!(check_descriptor(&fds).is_ok(), "admitted either way");
     }
 }
+
+/// The SDK's Manage, shared and unprefixed, in its own file and package beside herald's (D m/99508).
+fn with_manage(manage: &wire::ServiceOptions) -> Vec<u8> {
+    use prost::Message as _;
+    use prost_types::{FileDescriptorProto, ServiceDescriptorProto};
+    let mut file = FileDescriptorProto {
+        name: Some("anemnez/service/v1/manage.proto".into()),
+        package: Some("anemnez.service.v1".into()),
+        ..Default::default()
+    }
+    .encode_to_vec();
+    let mut service = ServiceDescriptorProto { name: Some("Manage".into()), ..Default::default() }.encode_to_vec();
+    service.extend(super::tests::ld(3, &super::tests::ld(SERVICE_OPTIONS_FIELD, &manage.encode_to_vec())));
+    file.extend(super::tests::ld(6, &service));
+    let mut set = services(&[("Herald", Some(&herald()))]);
+    set.extend(super::tests::ld(1, &file));
+    set
+}
+
+fn manage() -> wire::ServiceOptions {
+    wire::ServiceOptions {
+        contract: "manage".into(),
+        version: "1.0.0".into(),
+        shared: true,
+        unprefixed: true,
+        ..wire::ServiceOptions::default()
+    }
+}
+
+/// D m/99508: the SDK's Manage states `unprefixed`, and its shared verbs flatten as their own names (`metrics`, as the
+/// User named fabric__metrics), while every other shared contract keeps its prefix.
+#[test]
+fn the_sdks_manage_flattens_its_shared_verbs_unprefixed() {
+    let served = services_of(&with_manage(&manage())).expect("served");
+    let manage = served.iter().find(|s| s.service == UNPREFIXED_SERVICE).expect("Manage");
+    assert!(manage.options.shared && manage.options.unprefixed, "{:?}", manage.options);
+    assert_eq!(crate::mcp::tool_name("/anemnez.service.v1.Manage/Metrics", &served), "metrics");
+    assert_eq!(crate::mcp::tool_name("/anemnez.service.v1.Manage/ResourcesUsage", &served), "resources_usage");
+    let with_forge = services_of(&services(&[("Herald", Some(&herald())), ("Discovery", Some(&forge()))])).expect("ok");
+    assert_eq!(crate::mcp::tool_name("/herald.v2.Discovery/Repos", &with_forge), "forge_repos", "others keep theirs");
+}
+
+/// D m/99508: `unprefixed` is only a shared contract's, and only Manage's: anywhere else it is refused by name.
+#[test]
+fn unprefixed_is_refused_off_a_shared_contract_and_off_manage() {
+    let own = wire::ServiceOptions { unprefixed: true, ..herald() };
+    let refused = services_of(&services(&[("Herald", Some(&own))])).expect_err("refused");
+    assert!(refused.contains(&DescriptorRefusal::UnprefixedNotShared("herald.v2.Herald".into())), "{refused:?}");
+    let forge_unprefixed = wire::ServiceOptions { unprefixed: true, ..forge() };
+    let refused = services_of(&services(&[("Herald", Some(&herald())), ("Discovery", Some(&forge_unprefixed))]))
+        .expect_err("refused");
+    let reserved = DescriptorRefusal::UnprefixedReserved("herald.v2.Discovery".into());
+    assert!(refused.contains(&reserved), "{refused:?}");
+    assert!(
+        reserved.to_string().starts_with("herald.v2.Discovery: unprefixed-reserved: only anemnez.service.v1.Manage")
+    );
+}
+
+/// M m/99509: a product method by a shared verb's name is refused flattened-name-twice, the refusal naming Manage's
+/// and the fix (rename the product's own).
+#[test]
+fn a_product_method_by_a_shared_verbs_name_is_refused_naming_manage() {
+    let twice = DescriptorRefusal::FlattenedNameTwice(
+        "metrics".into(),
+        "/anemnez.service.v1.Manage/Metrics".into(),
+        "/herald.v2.Herald/Metrics".into(),
+    );
+    assert_eq!(
+        twice.to_string(),
+        "/herald.v2.Herald/Metrics: flattened-name-twice: the tool metrics is the SDK's Manage's, a shared verb every \
+         product serves under that name; rename this method"
+    );
+}

@@ -184,12 +184,13 @@ pub fn op_name(path: &str) -> String {
 
 /// A method's tool name among `served`, the services its product's descriptor declares (CONTRACT.md
 /// `#one-describe-serves-several-contracts`): a method of a shared contract is `<contract>_<op>`
-/// (`forge_repos`), so a caller sees which contract it calls; any other is its [`op_name`]. The one naming that
+/// (`forge_repos`), so a caller sees which contract it calls; any other is its [`op_name`], as is a shared contract
+/// that states `unprefixed` (the SDK's Manage alone: `metrics`, D m/99508). The one naming that
 /// [`flatten_served`] lists and `check_descriptor` refuses twice by (`flattened-name-twice`).
 #[must_use]
 pub fn tool_name(path: &str, served: &[crate::descriptor::Served]) -> String {
     let service = path.trim_start_matches('/').split('/').next().unwrap_or_default();
-    match served.iter().find(|s| s.options.shared && s.service == service) {
+    match served.iter().find(|s| s.options.shared && !s.options.unprefixed && s.service == service) {
         Some(shared) => format!("{}_{}", shared.options.contract, op_name(path)),
         None => op_name(path),
     }

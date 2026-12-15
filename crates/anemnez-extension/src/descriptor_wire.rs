@@ -157,4 +157,6 @@ pub struct ServiceOptions {
     pub logs_served: bool,
     #[prost(bool, tag = "12")]
     pub resources_served: bool,
+    #[prost(bool, tag = "13")]
+    pub unprefixed: bool,
 }

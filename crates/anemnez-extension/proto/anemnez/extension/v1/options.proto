@@ -232,6 +232,12 @@ message ServiceOptions {
   // The product serves what its instances' stores hold, `Resources` (resources.proto; CONTRACT.md §2c, D m/90577): a
   // face asks the instance for `resources usage`. The product's own option, never a shared contract's.
   bool resources_served = 12;
+  // A shared contract's methods flatten without its contract's prefix: `metrics`, never `manage_metrics` (D m/99508,
+  // the User's fabric__metrics and `fabric metrics`). Only on a shared contract (unprefixed-not-shared), and only the
+  // SDK's own Manage states it (unprefixed-reserved), so the shared verbs it serves read the same on every product and
+  // every face. A product method that flattens to one of its names is refused flattened-name-twice, naming Manage's.
+  // Absent reads as false: every other shared contract stays prefixed.
+  bool unprefixed = 13;
 }
 
 enum CursorScope {
