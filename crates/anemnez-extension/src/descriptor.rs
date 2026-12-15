@@ -48,6 +48,9 @@ pub struct Method {
     pub input_type: String,
     /// The reply message's full name.
     pub output_type: String,
+    /// The reply message's top-level fields, in declaration order, derived from `output_type` as `input` is from
+    /// `input_type` (D m/100458, one-source): what a face lists as the reply's schema, never written beside it.
+    pub output: Vec<Field>,
     /// The reply's top-level `bytes` fields that say their media (`anemnez_field.media`), by name: what a bridge
     /// shows as an image (CONTRACT.md `#a-bytes-field-may-say-it-is-an-image`). Empty when none does.
     pub output_media: Vec<(String, crate::media::Media)>,
@@ -747,6 +750,14 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
                                 .collect(),
                             input_type: method.input_type().to_owned(),
                             output_type: method.output_type().to_owned(),
+                            output: fields_of(output)
+                                .into_iter()
+                                .map(|mut field| {
+                                    field.said = marked.is_said(method.output_type(), &field.name);
+                                    field.foreign = marked.is_foreign(method.output_type(), &field.name);
+                                    field
+                                })
+                                .collect(),
                             output_media: media
                                 .iter()
                                 .filter(|f| f.message == method.output_type())

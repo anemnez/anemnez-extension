@@ -568,5 +568,9 @@ mod client_tests;
 mod carries_tests;
 
 #[cfg(test)]
+#[path = "output_schema_tests.rs"]
+mod output_schema_tests;
+
+#[cfg(test)]
 #[path = "nonce_tests.rs"]
 mod nonce_tests;

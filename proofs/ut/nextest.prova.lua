@@ -202,6 +202,8 @@ spoken_for("a-methods-default-is-a-floor", "exposure::tests::a_methods_default_i
 spoken_for("one-mapping-flattens-a-descriptor", "mcp::tests::one_mapping_flattens_a_descriptor")
 spoken_for("one-mapping-flattens-a-descriptor (field kinds)", "mcp::tests::each_field_kind_has_its_json_mapping")
 spoken_for("one-mapping-flattens-a-descriptor (fixture)", "fixture_tests::the_fixture_flattens_and_its_colliding_names_do_not")
+spoken_for("a-plain-call-lists-its-replys-schema", "mcp::tests::a_plain_call_lists_its_replys_schema_and_a_long_page_or_marked_one_none")
+spoken_for("a-plain-call-lists-its-replys-schema (a real call)", "output_schema_tests::every_listed_reply_schema_holds_on_a_real_call")
 spoken_for("a-flattened-name-is-one-tool", "mcp::tests::a_flattened_name_is_one_tool")
 spoken_for("events-flatten-to-one-bounded-read", "mcp::tests::events_flatten_to_one_bounded_read")
 spoken_for("a-faces-log-is-read-by-cursor-through-its-one-call", "mcp::tests::a_faces_log_is_read_by_cursor_through_its_one_call")

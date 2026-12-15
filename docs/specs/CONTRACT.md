@@ -1171,6 +1171,17 @@ answers and `within` and `closes` take as a field of their request; `blocks` and
 `runs_to_completion` a job (below).
 A product's flattened face is the same on every host. A server's `instructions` are the service's `guidance` (field 6 of `ServiceOptions`, ORIENTATION.md `#guidance-is-a-service-option`), whole, as `mcp::instructions` answers it from the descriptor alone, and `ServiceOptions::summary` is its first line, the Minimal line. `service_of` refuses `guidance-too-long` past 1,200 characters and `guidance-summary-too-long` past 160 on the first line.
 
+<!-- claim: a-plain-call-lists-its-replys-schema -->
+**A plain call lists its reply's schema** (D m/100458, M m/100460; ergon:H/agora-tools-say-output-schema). A tool
+whose `structuredContent` is its reply as decoded (not long, not a `cursor` page, no stream, and a reply that marks no
+said or foreign field) lists `outputSchema`: the reply's top-level fields (`Method::output`, read from the method's
+declared reply type as `input` is from its request, never written beside it), each built by the same mapping as the
+input's, and open to a field a newer build adds, with none required. A long tool (a job), a page tool (a cursor) and a
+marked reply (framed) list none until their shapes have a schema of their own. Every listed schema holds on a real
+call, read the client's way: a fixture row calls each listed tool over its socket, decodes the reply as
+`Calls::decode` does and validates the tool result's `structuredContent` against it. A listing that gains it moves
+once, so a client's cache of the tool list misses once.
+
 <!-- claim: long-work-flattens-to-a-job-and-an-event -->
 **Long work flattens to a job and an event** (house rule 14; D, H, 2026-11-14). A `long` method's
 MCP tool returns at once with a named job: `{job, method}`, the job naming that one call. Its outcome

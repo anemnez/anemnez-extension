@@ -70,6 +70,11 @@ pub struct Tool {
     pub description: String,
     /// A JSON Schema object for the tool's `arguments`.
     pub input_schema: Value,
+    /// A JSON Schema object for its `structuredContent`, derived from the reply's fields ([`output_schema`]): listed only
+    /// for a plain call, whose structured content is its reply as decoded. `None` for a long tool (a job), a page tool
+    /// (a cursor), a reply with said or foreign marks (framed), a stream and the face's own tools, each left unlisted
+    /// until its shape has a schema (D m/100458).
+    pub output_schema: Option<Value>,
     pub effect: Effect,
     /// The method's default consent (`exposure`).
     pub consent: Permission,
@@ -124,6 +129,9 @@ impl Tool {
         // Likewise said only when stated.
         if let Some(secs) = self.bound_secs {
             tool["_meta"]["anemnez"]["bound_secs"] = json!(secs);
+        }
+        if let Some(schema) = &self.output_schema {
+            tool["outputSchema"] = schema.clone();
         }
         tool
     }
@@ -260,6 +268,7 @@ fn flatten_named(
             path: method.path.clone(),
             description: description(method),
             input_schema: object(method.input.iter().map(|f| (f.name.clone(), field_schema(f)))),
+            output_schema: output_schema(method),
             effect: method.options.effect,
             consent: exposed.consent,
             long: method.options.blocks || method.options.runs_to_completion,
@@ -318,6 +327,7 @@ fn events_tool() -> Tool {
             ("catalog".to_owned(), json!({ "type": "boolean" })),
             ("kind".to_owned(), json!({ "type": "string" })),
         ]),
+        output_schema: None,
         effect: Effect::Read,
         consent: Permission::Allow,
         long: false,
@@ -347,6 +357,7 @@ fn routes_tool() -> Tool {
             ("parked_after".to_owned(), json!({ "type": "string" })),
             ("parked_limit".to_owned(), json!({ "type": "integer", "minimum": 0 })),
         ]),
+        output_schema: None,
         effect: Effect::Read,
         consent: Permission::Allow,
         long: false,
@@ -381,6 +392,7 @@ fn config_set_tool() -> Tool {
             ("why".to_owned(), string()),
             ("set_id".to_owned(), string()),
         ]),
+        output_schema: None,
         effect: Effect::Write,
         consent: Permission::Allow,
         long: false,
@@ -410,6 +422,7 @@ fn log_tool() -> Tool {
             ("from".to_owned(), json!({ "type": "integer", "minimum": 0 })),
             ("max".to_owned(), json!({ "type": "integer", "minimum": 1 })),
         ]),
+        output_schema: None,
         effect: Effect::Read,
         consent: Permission::Allow,
         long: false,
@@ -481,6 +494,22 @@ pub fn instructions(service: &ServiceOptions) -> Option<&str> {
 fn object(properties: impl IntoIterator<Item = (String, Value)>) -> Value {
     let properties: serde_json::Map<String, Value> = properties.into_iter().collect();
     json!({ "type": "object", "properties": properties, "additionalProperties": false })
+}
+
+/// The schema of a plain call's `structuredContent`: its reply's fields as the face decodes them (each by its proto name,
+/// every one present), open to a field a newer build adds (rule 8). `None` for anything else, as [`Tool::output_schema`]
+/// says. Pure.
+fn output_schema(method: &Method) -> Option<Value> {
+    let plain = !(method.options.blocks || method.options.runs_to_completion)
+        && method.options.result != ResultShape::Cursor
+        && method.output_marks.is_empty()
+        && !method.client_streaming
+        && !method.server_streaming;
+    plain.then(|| {
+        let properties: serde_json::Map<String, Value> =
+            method.output.iter().map(|f| (f.name.clone(), field_schema(f))).collect();
+        json!({ "type": "object", "properties": properties })
+    })
 }
 
 /// A field in the proto3 JSON mapping: a map is an object, a repeated field an array.
