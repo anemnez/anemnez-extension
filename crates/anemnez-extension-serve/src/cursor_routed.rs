@@ -7,6 +7,8 @@
 //!   (`tell-broadcasts`), so a fact a producer left unrouted reaches no recipient by this face.
 //! - **How soon.** The route's urgency (`later`, `soon`, `now`), and its empty urgency as UNSPECIFIED, which every
 //!   client reads as LATER. An urgency the route can't hold is unreadable, by name, never guessed down to LATER.
+//! - **What it tells.** Nothing: a route names whom and how soon, never words, and the body is content, so `told` is
+//!   empty, the producer saying nothing.
 //! - **Its key.** `<producer>/<subject>@<seq>`: stable across reads and hosts' replicas, so a client that is handed it
 //!   twice can tell (DELIVERY §1b, a duplicate is recognisable).
 //!
@@ -38,6 +40,9 @@ impl CursorItems for RoutedItems {
             subject: event.subject.clone(),
             re: 0,
             sender: event.producer.clone(),
+            // A route carries no words of the producer's for its recipient, and the body is content, never told
+            // (CursorItem.told): a routed event tells nothing, so a client shows its kind and subject.
+            told: String::new(),
         }))
     }
 }
