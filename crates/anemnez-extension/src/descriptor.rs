@@ -297,6 +297,10 @@ pub enum DescriptorRefusal {
     /// A `resource_from` template that doesn't read whole from the request (the path, and why, naming the
     /// placeholder): a field that isn't a top-level string, no field at all, or an unclosed brace (M m/93708).
     ResourceFrom(String, String),
+    /// A method's `target_from` or `settle` refused (the path, and which, [`crate::settle::SettleRefusal`]): a target
+    /// that isn't a top-level string of the request, a `Resend` on a create (`resend-on-a-create`, D's
+    /// [resend-needs-a-target]), or a settle this build doesn't know.
+    Settle(String, crate::settle::SettleRefusal),
     /// A method's `causes` names a kind the registry doesn't declare (the path, and the kind); with the registry
     /// undeclared, every cause is (CONTRACT.md §1a).
     CauseUndeclared(String, String),
@@ -379,6 +383,7 @@ impl DescriptorRefusal {
             Self::RepeatField(..) => "repeat-field",
             Self::RepeatUnknown(_) => "repeat-unknown",
             Self::ResourceFrom(..) => "resource-from",
+            Self::Settle(_, why) => why.name(),
             Self::CauseUndeclared(..) => "cause-undeclared",
             Self::EntryUnread(..) => "entry-unread",
             Self::EntryNotAnEntry(..) => "entry-not-an-entry",
@@ -394,7 +399,7 @@ impl DescriptorRefusal {
 
 impl DescriptorRefusal {
     /// The words of the several-contracts refusals (CONTRACT.md `#one-describe-serves-several-contracts`), of a
-    /// method's bounds and of the said and foreign marks, or None for any other.
+    /// method's bounds, of the said and foreign marks and of an unknown filled, or None for any other.
     fn said_apart(&self) -> Option<String> {
         Some(match self {
             Self::OwnMissing => "own-missing: every service that declares itself is shared; one must be the product's \
@@ -460,6 +465,9 @@ impl DescriptorRefusal {
                  string field marked said and word the answer there, so a face shows the server's words beside the \
                  framed ones"
             ),
+            Self::FilledUnknown(path, number) => {
+                format!("{path}: filled-unknown: {number} is not CALLER (1) or FACE (2)")
+            }
             _ => return None,
         })
     }
@@ -475,8 +483,10 @@ impl std::fmt::Display for DescriptorRefusal {
             Self::RouteKey(path, why) => write!(f, "{path}: {why}"),
             Self::RouteUnnamed(path, part) => write!(f, "{path}: the route's {part} is empty"),
             Self::ExampleMismatch(path, why) => write!(f, "{path}: example-mismatch: {why}"),
-            // The several-contracts, bound, said and foreign refusals are said by said_apart, above.
-            Self::AskBoundOverCap(..)
+            Self::Settle(path, why) => write!(f, "{path}: {why}"),
+            // The several-contracts, bound, said, foreign and filled-unknown refusals are said by said_apart, above.
+            Self::FilledUnknown(..)
+            | Self::AskBoundOverCap(..)
             | Self::BoundZero(_)
             | Self::BoundOverCap(..)
             | Self::AskPastBound(..)
@@ -492,9 +502,6 @@ impl std::fmt::Display for DescriptorRefusal {
             | Self::ForeignMapOfText(_)
             | Self::SaidAndForeign(_)
             | Self::SaidMissing(..) => f.write_str(self.name()),
-            Self::FilledUnknown(path, number) => {
-                write!(f, "{path}: filled-unknown: {number} is not CALLER (1) or FACE (2)")
-            }
             Self::MediaUnknown(path, media) => {
                 write!(f, "{path}: media-unknown: {media:?} is not one of image/png, image/jpeg")
             }
@@ -849,6 +856,19 @@ fn collection_refused(
     refused
 }
 
+/// Each example whose `args_json` isn't a JSON object of the request's top-level fields, refused `example-mismatch`.
+fn examples_refused(
+    path: &str,
+    examples: &[wire::WireExample],
+    input: Option<&DescriptorProto>,
+) -> Vec<DescriptorRefusal> {
+    examples
+        .iter()
+        .filter_map(|example| example_fits(&example.args_json, input).err())
+        .map(|why| DescriptorRefusal::ExampleMismatch(path.to_owned(), why))
+        .collect()
+}
+
 /// A method's `resource_from` template, as its options name it.
 fn template_of(raw: &wire::MethodOptions) -> Option<&str> {
     raw.resource_from.as_ref().map(|r| r.template.as_str())
@@ -886,11 +906,7 @@ fn check_method(
     if raw.description.trim().is_empty() {
         refused.push(DescriptorRefusal::DescriptionMissing(p()));
     }
-    for example in &raw.examples {
-        if let Err(why) = example_fits(&example.args_json, input) {
-            refused.push(DescriptorRefusal::ExampleMismatch(p(), why));
-        }
-    }
+    refused.extend(examples_refused(path, &raw.examples, input));
     refused.extend(bounds_refused(path, &raw));
     if raw.orient {
         if effect.is_some_and(|e| e != Effect::Read) {
@@ -908,6 +924,7 @@ fn check_method(
     }
     let repeat = repeat_of(path, &raw, input, &mut refused);
     let resource_from = crate::resource_from::checked(path, template_of(&raw), input, &mut refused);
+    let (target_from, settle) = crate::settle::checked(path, &raw, input, &mut refused);
     let mut route_key = None;
     let unnamed = match &route {
         Route::Leader(group) | Route::Keyed { group, .. } if group.is_empty() => Some("group"),
@@ -952,6 +969,8 @@ fn check_method(
                 causes: raw.causes,
                 repeat,
                 resource_from: resource_from.as_ref().map(|t| t.text().to_owned()),
+                target_from,
+                settle,
             },
             route_key,
             resource_from,

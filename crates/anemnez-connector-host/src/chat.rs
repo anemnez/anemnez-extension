@@ -10,7 +10,12 @@
 //!   nothing; a part there that isn't the part this send makes stops the send `part-differs`;
 //! - **settles a crashed part by its kind**: one whose intent stands unanswered and that no call here holds crashed
 //!   between its send and its answer. A kind that can't be read back settles it `unsettleable` now, under the claim,
-//!   never sent again; one that reads back leaves it `unclear` for recovery, which reads it back;
+//!   never sent again; one that reads back leaves it `unclear` for recovery, which reads it back; a method that settles
+//!   by resending sends it again under a recovery's intent;
+//! - **resends a target-state write** ([`settles`], the SDK's one reader of a method's `settle` and `target_from`): an
+//!   unclear part of a method that declares `Resend`, its target named in this send's request, is sent again inside the
+//!   send's one deadline, and a vendor's "not modified" is landed. A target field empty at the call refuses the resend
+//!   by name (`no-target`), and the part settles as its kind says, as before;
 //! - **asks the lead before the gate**, and **the gate once per send**, when the first part would leave, every part after
 //!   it leaving under that grant;
 //! - **keeps one deadline for the whole send**, each part's and the gate's what is left of it;
@@ -25,8 +30,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anemnez_clock::{Clock, Host};
-use anemnez_connector::call::{Call, CallPolicy, Kind, Marker, ReadBack, Refused, Request, Settled, WriteKind};
+use anemnez_connector::call::{
+    Call, CallPolicy, Kind, Marker, ReadBack, Refused, Request, Settled, Stamped, WriteKind,
+};
 use anemnez_connector::decide::{Decision, Unmet as Unmets};
+use anemnez_extension::options::MethodOptions;
+use anemnez_extension::settle::{self, Settle};
 
 use crate::call_host::{self, Calls};
 use crate::calls_log::{Body, CallsLog, Outcome, Stands};
@@ -117,6 +126,46 @@ pub trait Message: Sync {
     fn ask(&self) -> Ask<'_>;
     /// Whose act a part's own refusal `name` is.
     fn whose(&self, name: &str) -> String;
+    /// The method's options, as the product's descriptor checked them (`descriptor::check_descriptor`): how its unclear
+    /// write settles (`settle`) and where its target is read from (`target_from`). None, the default: it settles by
+    /// read-back, as every send did before.
+    fn options(&self) -> Option<&MethodOptions> {
+        None
+    }
+    /// This send's request field `name` by value (the method's `target_from`): none when it is absent. Asked only for the
+    /// field the options name, so an adapter never chooses which field is the target.
+    fn field(&self, name: &str) -> Option<String> {
+        let _ = name;
+        None
+    }
+}
+
+/// How one send's parts settle: the connector's write kind, and the method's settle read at this call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Settles {
+    /// What a part is: a write, read back by its marker or not at all.
+    pub kind: Kind,
+    /// How an unclear part settles at this call: [`Settle::Resend`] only where the method declares it and this send's
+    /// request names its target.
+    pub settle: Settle,
+    /// The name the method's declared settle was refused for at this call (`no-target`), when it was.
+    pub refused: Option<&'static str>,
+}
+
+/// How `message`'s parts settle under `kind` (E's [one-reader]): the method's options read by the SDK's one reader
+/// ([`settle::at_call`], which the descriptor check reads too), its target read by value from the request. A method
+/// with no options, or one that says nothing, settles as `kind` says, as before ([safe-default]); a `Resend` whose
+/// target field is empty or absent settles so too, its refusal named ([target-read-by-value]).
+pub fn settles<M: Message>(kind: &Kind, message: &M) -> Settles {
+    let Some(options) = message.options() else {
+        return Settles { kind: kind.clone(), settle: Settle::ByReadBack, refused: None };
+    };
+    let target = options.target_from.as_deref().and_then(|field| message.field(field));
+    match settle::at_call(options, target.as_deref()) {
+        Ok(settle) => Settles { kind: kind.clone(), settle, refused: None },
+        Err(name) => Settles { kind: kind.clone(), settle: Settle::ByReadBack, refused: Some(name) },
+    }
 }
 
 /// A connector's sends: how a part settles, its bounds, and its gate's waits.
@@ -143,6 +192,16 @@ pub struct Chat<B, S> {
     pub clock: Clock,
 }
 
+/// Where a part stands before it runs, judged under its claim.
+enum Judged<S> {
+    /// No call yet: run it.
+    New,
+    /// It crashed unanswered, and its method resends: run it again as a recovery.
+    Recover,
+    /// What it came to, without running.
+    Came(PartCame<S>),
+}
+
 /// What one part came to.
 enum PartCame<S> {
     Sent(S),
@@ -162,12 +221,26 @@ impl<B: Body + Sync, S: Body + Sync> Chat<B, S> {
         // run inside the caller's call, never past it (S's one-deadline-per-send).
         let call = self.policy.call;
         let until = self.clock.now_host() + call.bound_secs.saturating_sub(call.margin);
+        let settles = settles(&self.policy.kind, message);
+        if let Some(name) = settles.refused {
+            tracing::warn!(
+                name,
+                method = message.method(),
+                "a resend was refused at this call: it settles by its kind"
+            );
+        }
         let mut grant = None;
         let mut landed = Vec::new();
         for part in parts {
-            match self.part(message, part, until, &mut grant).await {
+            match self.part(message, part, (until, &settles), &mut grant).await {
                 PartCame::Sent(said) => landed.push(said),
-                PartCame::Refused { name, why, fix } => return refused(message, &name, why, fix, landed),
+                PartCame::Refused { name, why, fix } => {
+                    let why = match settles.refused {
+                        Some(no) => format!("{why}; its resend was refused {no}: {}", settle::NO_TARGET_FIX),
+                        None => why,
+                    };
+                    return refused(message, &name, why, fix, landed);
+                }
                 PartCame::Gated(unmet) => return Came::Refused { unmet, landed },
             }
         }
@@ -180,15 +253,17 @@ impl<B: Body + Sync, S: Body + Sync> Chat<B, S> {
         &self,
         message: &M,
         part: Part<B>,
-        until: Host,
+        (until, settles): (Host, &Settles),
         grant: &mut Option<String>,
     ) -> PartCame<S> {
         let wire = message.wire(&part);
         let Part { key, body } = part;
         let call = Logged::new(wire, self.log.clone(), key, message.method().to_owned(), body, self.clock.clone());
-        if let Some(came) = self.judge(&call).await {
-            return came;
-        }
+        let recover = match self.judge(&call, settles.settle).await {
+            Judged::New => false,
+            Judged::Recover => true,
+            Judged::Came(came) => return came,
+        };
         // A bot this instance doesn't hold sends nothing and asks no one: said by name, before the gate.
         if call.wire().lead().is_none() {
             return PartCame::Refused {
@@ -206,13 +281,20 @@ impl<B: Body + Sync, S: Body + Sync> Chat<B, S> {
             },
         };
         let call = call.granted(granted);
-        let request = Request {
-            kind: self.policy.kind.clone(),
-            idempotency_key: None,
-            policy: self.policy.call,
-            total_until: until,
+        let request =
+            Request { kind: settles.kind.clone(), idempotency_key: None, policy: self.policy.call, total_until: until };
+        let machine = if recover {
+            // Its intent's send is another run's: the settle window, were there one, starts now (rule 3).
+            Call::recover(request, self.policy.caller_within, self.clock.now_host(), Stamped::Elsewhere)
+        } else {
+            Call::new(request, self.policy.caller_within)
         };
-        let settled = match Call::new(request, self.policy.caller_within) {
+        let machine = machine.map(|machine| match settles.settle {
+            Settle::Resend => machine.resending(),
+            // By read-back, and a way the SDK adds later until this loop knows it: as every send did before.
+            Settle::ByReadBack | _ => machine,
+        });
+        let settled = match machine {
             Ok(machine) => call_host::run(machine, &call, &self.clock).await,
             Err(why) => {
                 return PartCame::Refused {
@@ -255,21 +337,21 @@ impl<B: Body + Sync, S: Body + Sync> Chat<B, S> {
         }
     }
 
-    /// Where `call`'s part stands, judged while its claim is held (E's and M's musts, M m/94837): none when it's no
-    /// call yet.
-    async fn judge<W: Wire<S>>(&self, call: &Logged<W, B, S>) -> Option<PartCame<S>> {
+    /// Where `call`'s part stands, judged while its claim is held (E's and M's musts, M m/94837): new when it's no
+    /// call yet, and a crashed part of a method that resends (`settle`) is run again as a recovery.
+    async fn judge<W: Wire<S>>(&self, call: &Logged<W, B, S>, settle: Settle) -> Judged<S> {
         let key = call.key();
         let stands = match call.stand().await {
             Ok(stands) => stands,
             Err(Standing::InFlight) => {
-                return Some(PartCame::Refused {
+                return Judged::Came(PartCame::Refused {
                     name: IN_FLIGHT.into(),
                     why: format!("{key} is being sent now by another call"),
                     fix: IN_FLIGHT_FIX.into(),
                 });
             }
             Err(Standing::Unread(why)) => {
-                return Some(PartCame::Refused {
+                return Judged::Came(PartCame::Refused {
                     name: CALLS_UNREAD.into(),
                     why: format!("the calls log couldn't be read: {why}"),
                     fix: "ask again: nothing was sent".into(),
@@ -277,10 +359,11 @@ impl<B: Body + Sync, S: Body + Sync> Chat<B, S> {
             }
         };
         let ours = call.body();
-        Some(match stands {
-            Stands::Unknown => return None,
+        Judged::Came(match stands {
+            Stands::Unknown => return Judged::New,
             Stands::Settled(intent, _) | Stands::Unanswered(intent) if intent.body != *ours => differs(key),
             Stands::Settled(_, outcome) | Stands::AgedSettled(outcome) => came_of(outcome),
+            Stands::Unanswered(_) if settle == Settle::Resend => return Judged::Recover,
             Stands::Unanswered(_) => self.crashed(call).await,
             Stands::Dropped => dropped::<B, S>(key),
         })

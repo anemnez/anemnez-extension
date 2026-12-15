@@ -3,7 +3,8 @@
 //! The host sends and reads; this decides what each answer means. A Write is fenced twice before it
 //! leaves (the intent append under the holder's term, and the holder's leading-until covering the
 //! request's bound), an unanswered Write is `Unclear` and settles only by a read-back that matches the
-//! write's own marker (rule 5), and the whole call ends by `total_until` (rule 4).
+//! write's own marker (rule 5), and the whole call ends by `total_until` (rule 4). A write to a target state the
+//! vendor makes idempotent ([`Call::resending`]) settles its `Unclear` by sending again instead, inside the same bound.
 
 use std::time::Duration;
 
@@ -288,6 +289,8 @@ pub struct Call {
     resend_floor: Option<Host>,
     /// Built by `recover`: its first intent supersedes the unanswered one.
     recovered: bool,
+    /// A target-state write the vendor makes idempotent ([`Call::resending`]): its `Unclear` is sent again.
+    resends: bool,
 }
 
 /// Where a recovered intent's send was stamped (D's [recovered-sent-at-is-not-another-hosts-host]).
@@ -318,6 +321,7 @@ impl Call {
             resends_after_unclear: 0,
             resend_floor: None,
             recovered: false,
+            resends: false,
         })
     }
 
@@ -346,6 +350,27 @@ impl Call {
     #[must_use]
     pub fn recovered(&self) -> bool {
         self.recovered
+    }
+
+    /// This Write settles its `Unclear` by sending again (CONNECTOR.md §1, [a-target-state-write-settles-by-resending]):
+    /// a write to a target state the vendor makes idempotent (Slack's `chat.update` with the same text, Telegram's
+    /// `editMessageText`, which answers "message is not modified" when the text is already there), never a send, a post
+    /// or any create. Its `Unclear` is never read back and never `Unsettleable`: it waits on Backoff and sends again with
+    /// the same idempotency key, each send a retry counted against `attempts`, all inside `total_until`. A conflict
+    /// answer (the adapter's reading of "not modified": the target state already stands) is `Done(Answered)`. Past the
+    /// whole bound the call is `PastBound`, its intent left unanswered on the chain as any unclear write's. The host
+    /// asks it only of a method that declares it with its target, read by value at the call (the SDK's
+    /// `anemnez_extension::settle`): a Read is unchanged by it.
+    #[must_use]
+    pub fn resending(mut self) -> Call {
+        self.resends = self.write_kind().is_some();
+        self
+    }
+
+    /// Whether an `Unclear` on this call is sent again ([`Call::resending`]) rather than read back.
+    #[must_use]
+    pub fn resends(&self) -> bool {
+        self.resends
     }
 
     pub fn state(&self) -> &State {
@@ -414,7 +439,7 @@ impl Call {
                 Next::Send => self.go_send(&mut actions, at),
                 Next::ReadBack => self.go_read_back(&mut actions, at),
             },
-            (State::Unclear { .. }, Event::Start | Event::Tick) => self.go_read_back(&mut actions, at),
+            (State::Unclear { .. }, Event::Start | Event::Tick) => self.settle_unclear(&mut actions, at),
             // Anything else is out of turn for its state and changes nothing: a late answer to a request
             // already given up on, a tick before a deadline, a second Start.
             (
@@ -461,6 +486,15 @@ impl Call {
         self.last_sent = Some(at.now);
         self.state = State::Sent { deadline: at.now.plus(bound), fence };
         actions.push(Action::Send { bound, idempotency_key: self.request.idempotency_key.clone() });
+    }
+
+    /// An `Unclear` Write: sent again when it resends ([`Call::resending`]), else read back by its marker.
+    fn settle_unclear(&mut self, actions: &mut Vec<Action>, at: At) {
+        if self.resends {
+            self.retry(actions, at);
+        } else {
+            self.go_read_back(actions, at);
+        }
     }
 
     /// Read back by the write's marker, fenced as a send is.
@@ -514,6 +548,11 @@ impl Call {
                 self.sends = self.sends.saturating_sub(1);
                 self.state = State::Waiting { until: until.min(self.request.total_until), then: Next::Send };
             }
+            Answer::ClientError { conflict: true, .. } if self.resends => {
+                // A target state that already stands ("message is not modified"): landed, by value.
+                self.maybe_landed = false;
+                self.settle(actions, Settled::Done(Landed::Answered));
+            }
             Answer::ClientError { code, conflict } => {
                 if conflict && self.after_unclear && self.write_kind().is_some() {
                     // It may be our own earlier write (D's [conflict-after-unclear-reads-back]).
@@ -536,7 +575,7 @@ impl Call {
         }
         self.after_unclear = true;
         self.state = State::Unclear { why };
-        self.go_read_back(actions, at);
+        self.settle_unclear(actions, at);
     }
 
     fn found(&mut self, actions: &mut Vec<Action>, at: At, found: Found) {
@@ -616,9 +655,13 @@ impl Call {
         }
         if let Kind::Write(kind) = &self.request.kind
             && !kind.settleable()
+            && !self.resends
             && self.resends_after_unclear > 0
         {
             return Err("a write kind that can't be read back was resent after Unclear".into());
+        }
+        if self.resends && matches!(self.state, State::Reading { .. }) {
+            return Err("a write that settles by resending read back".into());
         }
         match (&self.request.kind, &self.state) {
             (Kind::Read, State::Unclear { .. } | State::Reading { .. } | State::Intending { .. }) => {

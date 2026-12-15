@@ -53,6 +53,8 @@ fn every_option_enum_is_the_protos() {
     assert_eq!(names(&[Callers::Agent, Callers::Product, Callers::Owner]), proto_enum(protos::OPTIONS, "Callers"));
     assert_eq!(names(&[Session::Opens, Session::Within, Session::Closes]), proto_enum(protos::OPTIONS, "Session"));
     assert_eq!(names(&[CursorScope::Swarm, CursorScope::Instance]), proto_enum(protos::OPTIONS, "CursorScope"));
+    use crate::settle::Settle;
+    assert_eq!(names(&[Settle::ByReadBack, Settle::Resend]), proto_enum(protos::OPTIONS, "Settle"));
 }
 
 #[test]

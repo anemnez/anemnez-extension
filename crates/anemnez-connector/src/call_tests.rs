@@ -249,6 +249,110 @@ fn a_write_with_no_read_back_is_unsettleable() {
     assert_eq!(refused(&c), Some(&Refused::Unsettleable));
 }
 
+// A target-state write settles by resending (CONNECTOR.md §1, [a-target-state-write-settles-by-resending]; D m/100757).
+
+/// Telegram's `editMessageText`: nothing of ours in the value and no read, but the vendor makes the target state
+/// idempotent.
+fn edit() -> Kind {
+    Kind::Write(WriteKind { marker: Marker::None, read_back: ReadBack::None })
+}
+
+/// An unclear Resend write is sent again, with the same key, after its Backoff, and settles landed: never read back,
+/// never unsettleable. SEEN RED with `settle_unclear` reading back always: it settled `Refused(Unsettleable)` at the
+/// `Lost`.
+#[test]
+fn an_unclear_resend_write_is_sent_again_and_lands() {
+    let mut c = call(edit()).resending();
+    c.step(at(0, LEAD), Event::Start);
+    c.step(at(0, LEAD), Event::IntentAppended);
+    let actions = c.step(at(1, LEAD), Event::Lost { why: "connection reset".into() });
+    assert!(actions.is_empty(), "no read-back and no outcome yet: {actions:?}");
+    assert_eq!(c.state(), &State::Waiting { until: at_secs(2), then: Next::Send });
+    let actions = c.step(at(2, LEAD), Event::Tick);
+    assert_eq!(actions, vec![Action::Send { bound: SEC * 10, idempotency_key: Some("call-1".into()) }]);
+    let actions = c.step(at(3, LEAD), Event::Answered(Answer::Ok));
+    assert_eq!(c.state(), &State::Settled(Settled::Done(Landed::Answered)));
+    assert_eq!(actions, vec![Action::AppendOutcome { outcome: Settled::Done(Landed::Answered) }]);
+}
+
+/// A vendor's "not modified" (the adapter's conflict: the target state already stands) is landed, on a first send
+/// and on a resend alike. SEEN RED with the conflict arm for resends removed: it was `Refused(Vendor { code: 400 })`.
+#[test]
+fn not_modified_is_landed() {
+    let not_modified = Answer::ClientError { code: 400, conflict: true };
+    let mut first = call(edit()).resending();
+    first.step(at(0, LEAD), Event::Start);
+    first.step(at(0, LEAD), Event::IntentAppended);
+    let actions = first.step(at(1, LEAD), Event::Answered(not_modified.clone()));
+    assert_eq!(first.state(), &State::Settled(Settled::Done(Landed::Answered)));
+    assert_eq!(actions, vec![Action::AppendOutcome { outcome: Settled::Done(Landed::Answered) }]);
+    let mut again = call(edit()).resending();
+    again.step(at(0, LEAD), Event::Start);
+    again.step(at(0, LEAD), Event::IntentAppended);
+    again.step(at(10, LEAD), Event::Tick);
+    again.step(at(11, LEAD), Event::Tick);
+    again.step(at(12, LEAD), Event::Answered(not_modified));
+    assert_eq!(again.state(), &State::Settled(Settled::Done(Landed::Answered)));
+}
+
+/// The same kind not declared resending is unchanged: its unclear send is unsettleable and never sent again. SEEN RED
+/// with `resends` set for every Write: it waited to send again.
+#[test]
+fn a_write_that_doesnt_resend_is_still_unsettleable() {
+    let mut c = call(edit());
+    assert!(!c.resends());
+    c.step(at(0, LEAD), Event::Start);
+    c.step(at(0, LEAD), Event::IntentAppended);
+    let actions = c.step(at(1, LEAD), Event::Lost { why: "connection reset".into() });
+    assert_eq!(refused(&c), Some(&Refused::Unsettleable));
+    assert!(actions.is_empty(), "it may have landed, so its intent stays unanswered: {actions:?}");
+    assert!(!call(Kind::Read).resending().resends(), "a Read has nothing to resend");
+}
+
+/// The whole bound ends a resend loop: each send unclear, sent again, until `total_until`, where the call is
+/// `PastBound`, named, with its intent left unanswered (it may have landed). SEEN RED with the `total_until` check
+/// skipped for a resending call: it sent again at 300s.
+#[test]
+fn the_bound_ends_a_resend_loop() {
+    let mut r = request(edit());
+    r.policy.attempts = 1000;
+    let mut c = Call::new(r, AGORA).expect("nested bounds").resending();
+    c.step(at(0, LEAD), Event::Start);
+    c.step(at(0, LEAD), Event::IntentAppended);
+    let mut t = 0;
+    let mut sends = 1;
+    while t < 290 {
+        t += 1;
+        c.step(at(t, LEAD), Event::Lost { why: "connection reset".into() });
+        assert!(matches!(c.state(), State::Waiting { then: Next::Send, .. }), "{:?}", c.state());
+        let until = c.deadline().expect("a wait");
+        t = until.saturating_since(at_secs(0)).as_secs();
+        if t >= 300 {
+            break;
+        }
+        let actions = c.step(at(t, LEAD), Event::Tick);
+        assert!(matches!(actions.as_slice(), [Action::Send { .. }]), "{actions:?}");
+        sends += 1;
+    }
+    assert!(sends > 2, "it was sent again: {sends}");
+    let actions = c.step(at(300, LEAD), Event::Tick);
+    assert!(matches!(refused(&c), Some(Refused::PastBound { .. })), "{:?}", c.state());
+    assert!(actions.is_empty(), "it may have landed, so its intent stays unanswered: {actions:?}");
+}
+
+/// A recovered Resend write is sent again under a superseding intent, never read back. SEEN RED with `settle_unclear`
+/// reading back always: the recovered edit settled `Refused(Unsettleable)` at its Start.
+#[test]
+fn a_recovered_resend_write_is_sent_again_under_its_own_intent() {
+    let mut c = Call::recover(request(edit()), AGORA, at_secs(0), Stamped::Elsewhere).expect("a write").resending();
+    let actions = c.step(at(0, LEAD), Event::Start);
+    assert!(actions.is_empty(), "{actions:?}");
+    let actions = c.step(at(1, LEAD), Event::Tick);
+    assert_eq!(actions, vec![Action::AppendIntent { supersedes: true }]);
+    let actions = c.step(at(1, LEAD), Event::IntentAppended);
+    assert!(matches!(actions.as_slice(), [Action::Send { .. }]), "{actions:?}");
+}
+
 // D's [read-back-is-consistent].
 
 #[test]
@@ -397,8 +501,13 @@ fn every_order_of_events_keeps_the_invariants() {
     }
     for kind in kinds {
         walk(&call(kind.clone()), 0, 3, &events, &fences);
+        // The same kind settling by resending ([`Call::resending`]): a Read is unchanged by it.
+        walk(&call(kind.clone()).resending(), 0, 3, &events, &fences);
         match Call::recover(request(kind), AGORA, at_secs(0), Stamped::Elsewhere) {
-            Ok(recovered) => walk(&recovered, 0, 3, &events, &fences),
+            Ok(recovered) => {
+                walk(&recovered, 0, 3, &events, &fences);
+                walk(&recovered.resending(), 0, 3, &events, &fences);
+            }
             Err(BuildError::NotAWrite) => {}
             Err(other) => panic!("{other:?}"),
         }

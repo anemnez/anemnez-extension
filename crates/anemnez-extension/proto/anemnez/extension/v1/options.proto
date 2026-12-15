@@ -60,6 +60,30 @@ message MethodOptions {
   // option; IRIS.md §4.2). Beside permission, never inside it: a read with no consent still names its resource.
   // Absent: the method names no resource from its call.
   optional ResourceFrom resource_from = 19;
+  // The request field that holds the existing thing a write sets (CONTRACT.md §1, the target_from option): Edit's message
+  // id. A create (a send, a post) has none. A top-level, non-repeated string field of the request, else refused
+  // target-from, naming the field. Absent: the method names no target.
+  optional TargetFrom target_from = 20;
+  // How a write that went out unanswered settles (CONTRACT.md §1, the settle option; CONNECTOR.md §1). Absent reads as
+  // BY_READ_BACK, as before. RESEND only beside target_from, else refused resend-on-a-create; a value this build
+  // doesn't know is refused settle-unknown, never read as the default.
+  Settle settle = 21;
+}
+
+// Where a write's existing target is read from (CONTRACT.md §1, target_from).
+message TargetFrom {
+  // A top-level, non-repeated string field of the request, by its proto name, as Repeat.same_by names one.
+  string field = 1;
+}
+
+// How a write that went out unanswered settles (CONTRACT.md §1, settle).
+enum Settle {
+  SETTLE_UNSPECIFIED = 0;
+  // Read back by the write's marker (CONNECTOR.md §1): the default.
+  BY_READ_BACK = 1;
+  // Sent again within the call's whole bound: a target-state write the provider makes idempotent (Slack's chat.update
+  // with the same text, Telegram's editMessageText, which answers "not modified"), never a send, a post or any create.
+  RESEND = 2;
 }
 
 // A call's resource, built from its request by -serve before anything judges it (CONTRACT.md §1, resource_from).

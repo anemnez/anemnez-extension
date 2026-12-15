@@ -3,7 +3,7 @@
 //! there, never sent again; a part judged only under its claim; parts sharing a key, a part that differs, a crashed
 //! part by its kind, the lead before the gate, and a part that doesn't land stopping the send.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -36,16 +36,38 @@ struct Posted {
 
 type Log = CallsLog<Words, Posted>;
 
-/// The vendor, scripted: each key's answer (Ok unless set), and every send counted by key.
+/// The vendor, scripted: each key's answer (Ok unless set), first its queued answers in order, and every send counted by
+/// key; each send may take Host time (`jumps`), as a send held past its bound does.
 #[derive(Default)]
 struct Vendor {
     answers: Mutex<HashMap<String, Sent>>,
+    queued: Mutex<HashMap<String, VecDeque<Sent>>>,
+    jumps: Mutex<Option<(ManualClock, Duration)>>,
     sent: Mutex<Vec<String>>,
 }
 
 impl Vendor {
     fn answers(&self, key: &str, sent: Sent) {
         self.answers.lock().expect("unpoisoned").insert(key.into(), sent);
+    }
+
+    fn queues(&self, key: &str, sent: Sent) {
+        self.queued.lock().expect("unpoisoned").entry(key.into()).or_default().push_back(sent);
+    }
+
+    /// Each send moves Host on by `by` on `clock` (no Mono, no timer fires): the call's whole bound runs out by sends.
+    fn takes(&self, clock: &ManualClock, by: Duration) {
+        *self.jumps.lock().expect("unpoisoned") = Some((clock.clone(), by));
+    }
+
+    fn answer(&self, key: &str) -> Sent {
+        if let Some((clock, by)) = self.jumps.lock().expect("unpoisoned").as_ref() {
+            clock.sleep_host(*by);
+        }
+        let queued = self.queued.lock().expect("unpoisoned").get_mut(key).and_then(VecDeque::pop_front);
+        queued
+            .or_else(|| self.answers.lock().expect("unpoisoned").get(key).cloned())
+            .unwrap_or(Sent::Answered(Said::Ok))
     }
 
     fn sent(&self) -> Vec<String> {
@@ -68,8 +90,8 @@ impl Wire<Posted> for PartWire {
 
     fn send(&self, _bound: Duration, _key: Option<String>) -> Boxed<'_, Sent> {
         self.vendor.sent.lock().expect("unpoisoned").push(self.key.clone());
-        let sent = self.vendor.answers.lock().expect("unpoisoned").get(&self.key).cloned();
-        Box::pin(async move { sent.unwrap_or(Sent::Answered(Said::Ok)) })
+        let sent = self.vendor.answer(&self.key);
+        Box::pin(async move { sent })
     }
 
     fn read_back(&self, _bound: Duration, _since_ms: i64) -> Boxed<'_, Found> {
@@ -130,6 +152,10 @@ struct Send {
     clock: Clock,
     subject: Subject,
     bindings: Vec<Binding>,
+    /// The method's options, when it declares how it settles; none for a send that says nothing.
+    options: Option<MethodOptions>,
+    /// The request's `message` field, by value.
+    message: Option<String>,
 }
 
 impl Send {
@@ -150,6 +176,8 @@ impl Send {
                 title_rule: false,
                 merge_by_person: false,
             }],
+            options: None,
+            message: None,
         }
     }
 }
@@ -191,6 +219,14 @@ impl Message for Send {
 
     fn whose(&self, name: &str) -> String {
         format!("whose {name}")
+    }
+
+    fn options(&self) -> Option<&MethodOptions> {
+        self.options.as_ref()
+    }
+
+    fn field(&self, name: &str) -> Option<String> {
+        (name == "message").then(|| self.message.clone()).flatten()
     }
 }
 
@@ -472,4 +508,127 @@ async fn intent_of(f: &Fixture, key: &str) -> Intent<Words> {
             panic!("{key} has an intent, not {other:?}")
         }
     }
+}
+
+// A target-state write settles by resending (CONNECTOR.md §1b, [a-target-state-write-settles-by-resending]; D m/100757).
+
+/// Edit's options: it settles by resending, its target in the request's `message`.
+fn resending() -> MethodOptions {
+    use anemnez_extension::options::{Callers, Effect, Permission, Presence, ResultShape};
+    let mut options = MethodOptions::new(
+        "Edit a message",
+        ResultShape::One,
+        Effect::Act,
+        Presence::Full,
+        Permission::Ask,
+        Callers::Agent,
+    );
+    options.target_from = Some("message".into());
+    options.settle = Settle::Resend;
+    options
+}
+
+/// An edit of message 42, as Telegram's `editMessageText`: no marker and no read, its retries at once.
+fn edit(f: &Fixture, options: Option<MethodOptions>, message: Option<&str>) -> (Chat<Words, Posted>, Send) {
+    let mut chat = f.chat(&Consent::allowing(), ReadBack::None);
+    chat.policy.call.backoff.initial = Duration::ZERO;
+    let send = Send { options, message: message.map(str::to_owned), ..f.send(&[("bot/e-1", "fixed")]) };
+    (chat, send)
+}
+
+/// An unclear part of a method that resends, its target named, is sent again and settles landed. SEEN RED with the
+/// loop never asking `resending`: it was refused `unsettleable`, sent once.
+#[tokio::test]
+async fn an_unclear_resend_part_is_sent_again_and_lands() {
+    let f = Fixture::new();
+    let (chat, send) = edit(&f, Some(resending()), Some("42"));
+    f.vendor.queues("bot/e-1", Sent::Lost("connection reset".into()));
+    let came = f.sends(&chat, &send).await;
+    assert_eq!(came, Came::Sent { parts: vec![posted("bot/e-1")] });
+    assert_eq!(f.vendor.sent(), ["bot/e-1", "bot/e-1"], "sent again once unclear");
+    assert!(matches!(f.stands("bot/e-1").await, Stands::Settled(_, Outcome::Sent(_))));
+}
+
+/// A vendor's "not modified" (classified a conflict: the target state already stands) is landed, on a resend as on a
+/// first send. SEEN RED with the machine's conflict arm for resends removed: it was refused `vendor-refused`.
+#[tokio::test]
+async fn not_modified_is_landed() {
+    let f = Fixture::new();
+    let (chat, send) = edit(&f, Some(resending()), Some("42"));
+    f.vendor.queues("bot/e-1", Sent::Lost("connection reset".into()));
+    f.vendor.queues("bot/e-1", Sent::Answered(Said::ClientError { code: 400, conflict: true }));
+    let came = f.sends(&chat, &send).await;
+    assert_eq!(came, Came::Sent { parts: vec![posted("bot/e-1")] });
+    assert_eq!(f.vendor.sent(), ["bot/e-1", "bot/e-1"]);
+}
+
+/// [safe-default]: a send that declares no resend (no options, or no `target_from` and no `Resend`) settles an unclear
+/// part unsettleable as before, sent once. SEEN RED with `settles` answering `Resend` for a method with no options: it
+/// was sent again and landed.
+#[tokio::test]
+async fn a_send_that_declares_no_resend_is_still_unsettleable() {
+    use anemnez_extension::options::{Callers, Effect, Permission, Presence, ResultShape};
+    let send_options = MethodOptions::new(
+        "Send a message",
+        ResultShape::One,
+        Effect::Act,
+        Presence::Full,
+        Permission::Ask,
+        Callers::Agent,
+    );
+    for options in [None, Some(send_options)] {
+        let f = Fixture::new();
+        let (chat, send) = edit(&f, options.clone(), Some("42"));
+        f.vendor.queues("bot/e-1", Sent::Lost("connection reset".into()));
+        let came = f.sends(&chat, &send).await;
+        assert_eq!(names(&came), [UNSETTLEABLE], "{options:?}");
+        assert_eq!(f.vendor.sent(), ["bot/e-1"], "never sent again: {options:?}");
+    }
+}
+
+/// [bound-is-the-call's]: a part unclear on every send is sent again until the send's one deadline passes, then refused
+/// by name, `past-bound`. SEEN RED with the machine's whole-bound check skipped for a resending call: it was sent
+/// again past the deadline until its attempts ran out, `gave-up`.
+#[tokio::test]
+async fn the_bound_ends_a_resend_loop() {
+    let f = Fixture::new();
+    let (mut chat, send) = edit(&f, Some(resending()), Some("42"));
+    chat.policy.call.attempts = 1000;
+    f.vendor.answers("bot/e-1", Sent::Lost("connection reset".into()));
+    f.vendor.takes(&f.clock, SEC * 6);
+    let came = f.sends(&chat, &send).await;
+    assert_eq!(names(&came), ["past-bound"]);
+    // The send's deadline is 29s on: sends at 0, 6, 12, 18 and 24 each leave, unclear, before it passes.
+    assert_eq!(f.vendor.sent().len(), 5, "sent again only inside the bound");
+}
+
+/// [target-read-by-value]: a call whose target field is empty has its resend refused by name, `no-target`, and settles
+/// unsettleable as its kind says, sent once. SEEN RED with `settles` reading the declared settle alone: the empty
+/// target's part was sent again.
+#[tokio::test]
+async fn an_empty_target_refuses_the_resend_by_name_and_settles_unsettleable() {
+    for message in [Some(""), None] {
+        let f = Fixture::new();
+        let (chat, send) = edit(&f, Some(resending()), message);
+        assert_eq!(settles(&chat.policy.kind, &send).refused, Some(anemnez_extension::settle::NO_TARGET));
+        f.vendor.queues("bot/e-1", Sent::Lost("connection reset".into()));
+        let came = f.sends(&chat, &send).await;
+        assert_eq!(names(&came), [UNSETTLEABLE], "{message:?}");
+        let Came::Refused { unmet, .. } = &came else { unreachable!() };
+        assert!(unmet[0].why.contains(anemnez_extension::settle::NO_TARGET), "{}", unmet[0].why);
+        assert_eq!(f.vendor.sent(), ["bot/e-1"], "never sent again: {message:?}");
+    }
+}
+
+/// A crashed part of a method that resends is sent again under a recovery's intent, never left unsettleable. SEEN RED
+/// with `judge` sending it to `crashed`: it was refused `unsettleable`, never sent.
+#[tokio::test]
+async fn a_crashed_resend_part_is_sent_again() {
+    let f = Fixture::new();
+    let (chat, send) = edit(&f, Some(resending()), Some("42"));
+    drop(f.written("bot/e-1", "fixed").await);
+    let came = f.sends(&chat, &send).await;
+    assert_eq!(came, Came::Sent { parts: vec![posted("bot/e-1")] });
+    assert_eq!(f.vendor.sent(), ["bot/e-1"]);
+    assert!(matches!(f.stands("bot/e-1").await, Stands::Settled(_, Outcome::Sent(_))));
 }

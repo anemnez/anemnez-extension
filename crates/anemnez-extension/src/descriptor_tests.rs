@@ -258,6 +258,8 @@ pub(crate) fn good() -> wire::MethodOptions {
         causes: Vec::new(),
         repeat: None,
         resource_from: None,
+        target_from: None,
+        settle: 0,
     }
 }
 
@@ -1010,5 +1012,36 @@ mod registry {
         }
         let absent = check_descriptor(&causing(&[])).expect("admitted");
         assert_eq!((absent[0].resource_from.as_ref(), absent[0].options.resource_from.as_ref()), (None, None));
+    }
+
+    /// [resend-needs-a-target] (D m/100757): a `settle: RESEND` beside a `target_from` naming a top-level string of the
+    /// request is admitted with both on the method; with no `target_from` it is refused `resend-on-a-create`, its fix
+    /// said; a `target_from` that isn't such a string is `target-from`, never also a create; a settle this build doesn't
+    /// know is `settle-unknown`; absent both, as before. SEEN RED with `settle::checked` pushing no refusal for a
+    /// resend with no target: the create was admitted.
+    #[test]
+    fn a_resend_declared_on_a_create_is_refused_by_name() {
+        let declared = |target: Option<&str>, settle: i32| {
+            let target_from = target.map(|field| wire::TargetFrom { field: field.into() });
+            let options = wire::MethodOptions { target_from, settle, ..good() };
+            check_descriptor(&set(vec![method(
+                "Land",
+                ".herald.v2.LandRequest",
+                ".herald.v2.LandReply",
+                Some(&options),
+            )]))
+        };
+        let admitted = declared(Some("repo"), 2).expect("admitted");
+        assert_eq!(admitted[0].options.target_from.as_deref(), Some("repo"));
+        assert_eq!(admitted[0].options.settle, crate::settle::Settle::Resend);
+        let create = declared(None, 2).expect_err("a create");
+        assert_eq!(names(create.clone()), [crate::settle::RESEND_ON_A_CREATE]);
+        assert!(create[0].to_string().contains(crate::settle::RESEND_ON_A_CREATE_FIX), "{}", create[0]);
+        assert_eq!(names(declared(Some("missing"), 2).expect_err("no such field")), ["target-from"]);
+        assert_eq!(names(declared(Some("repo"), 7).expect_err("unknown")), ["settle-unknown"]);
+        let unsaid = declared(None, 0).expect("admitted");
+        assert_eq!((unsaid[0].options.target_from.as_ref(), unsaid[0].options.settle), (None, Default::default()));
+        let edit_read_back = declared(Some("repo"), 1).expect("admitted");
+        assert_eq!(edit_read_back[0].options.settle, crate::settle::Settle::ByReadBack);
     }
 }

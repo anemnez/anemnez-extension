@@ -361,6 +361,15 @@ pub struct MethodOptions {
     /// the descriptor check into [`crate::descriptor::Method::resource_from`], which -serve fills. Absent: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource_from: Option<String>,
+    /// The request field that holds the existing thing a write sets (`target_from`, option 20; CONTRACT.md §1): Edit's
+    /// message id. A create (a send, a post) has none. Checked at the descriptor check: a top-level, non-repeated string
+    /// field of the request, else `target-from`. Absent: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_from: Option<String>,
+    /// How a write that went out unanswered settles (`settle`, option 21; [`crate::settle`]): by read-back unless the
+    /// method says `Resend`, which it may only beside its `target_from` (`resend-on-a-create`).
+    #[serde(default, skip_serializing_if = "crate::settle::is_by_read_back")]
+    pub settle: crate::settle::Settle,
 }
 
 /// Whether a repeated call is the same call (CONTRACT.md §1's `repeat`; nomos ROUTING.md §3.3). A route targets only
@@ -453,6 +462,8 @@ impl MethodOptions {
             causes: Vec::new(),
             repeat: Repeat::None,
             resource_from: None,
+            target_from: None,
+            settle: crate::settle::Settle::ByReadBack,
         }
     }
 

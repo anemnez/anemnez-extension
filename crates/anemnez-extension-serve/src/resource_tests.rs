@@ -40,6 +40,7 @@ fn forge(template: &str) -> Vec<u8> {
     };
     let mut named = crate::serve_tests::land_options(pb::Effect::Read, pb::Callers::Agent);
     (named.route, named.person_act, named.repeat) = (None, false, None);
+    (named.target_from, named.settle) = (None, 0);
     named.examples.clear();
     named.resource_from = Some(pb::ResourceFrom { template: template.into() });
     let mut plain = named.clone();

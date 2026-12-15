@@ -16,6 +16,7 @@ claims = [
   "docs/specs/CONNECTOR.md#a-call-has-a-total-bound",
   "docs/specs/CONNECTOR.md#new-holder-settles-first",
   "docs/specs/CONNECTOR.md#the-call-machine-keeps-its-invariants",
+  "docs/specs/CONNECTOR.md#a-target-state-write-settles-by-resending",
 ]
 proofs = ["crates/anemnez-connector/src/call_tests.rs"]
 

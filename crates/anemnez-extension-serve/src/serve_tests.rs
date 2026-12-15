@@ -419,6 +419,8 @@ pub(crate) fn land_options(effect: pb::Effect, callers: pb::Callers) -> pb::Meth
         causes: vec!["train.landed".into()],
         repeat: Some(pb::Repeat { how: Some(pb::repeat::How::SameBy(pb::repeat::SameBy { field: "train".into() })) }),
         resource_from: None,
+        target_from: Some(pb::TargetFrom { field: "train".into() }),
+        settle: pb::Settle::Resend as i32,
     }
 }
 
@@ -500,6 +502,8 @@ fn the_descriptor_check_reads_the_protos_own_encoding() {
     want.bound_secs = Some(120);
     want.causes = vec!["train.landed".into()];
     want.repeat = Repeat::SameBy { field: "train".into(), number: 1 };
+    want.target_from = Some("train".into());
+    want.settle = anemnez_extension::settle::Settle::Resend;
     assert_eq!(methods[0].options, want);
 }
 

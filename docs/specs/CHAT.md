@@ -116,7 +116,8 @@ so a rate limit never reads as "may be lost". In CONNECTOR §1's terms, only `Un
 **An edit is safe to resend.** `Edit` writes a named target state (this text), so an `UNCLEAR` edit settles by
 sending it again (D m/79470, §7.2): Telegram answers "message is not modified" when it is already there. That
 read-back kind is CONNECTOR §1's, declared by each method and never an adapter's own logic, and it is the same kind
-as TRACKER's `Apply`. K adds it to CONNECTOR.
+as TRACKER's `Apply`. Edit declares it in its own options, `target_from: message` and `settle: RESEND` (CONNECTOR
+§1, [a-target-state-write-settles-by-resending]), and Send declares neither, so a send is never resent.
 
 ## 5. Inbound: by cursor
 

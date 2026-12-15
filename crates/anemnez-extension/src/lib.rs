@@ -29,6 +29,7 @@ pub mod options;
 pub mod peer;
 pub mod resource_from;
 pub mod said;
+pub mod settle;
 pub mod signed;
 pub mod teaching;
 pub mod visible;

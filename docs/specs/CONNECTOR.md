@@ -87,6 +87,28 @@ under `max_wait`, can't loop without end.
   resent, so a message is never posted twice. Slack's `chat.postMessage` carries the intent id in its message
   metadata (`Marker`) and reads back by it.
 
+<!-- claim: a-target-state-write-settles-by-resending -->
+**A target-state write settles by resending** ([a-target-state-write-settles-by-resending]; D m/100757, S m/100753,
+m/100755, E m/100756; CHAT.md §7.2). A write to a target state the vendor makes idempotent (Slack's `chat.update` with
+the same text, Telegram's `editMessageText`, which answers "message is not modified") is never a send, a post or any
+create. Its method says so in its own contract options (CONTRACT.md §1): `target_from`, the request field naming the
+existing thing it sets, and `settle: RESEND`. The machine is told by `Call::resending()`; its `WriteKind` is unchanged.
+- **[resend-needs-a-target]:** a `RESEND` on a method with no `target_from` is a create's, refused at the descriptor
+  check `resend-on-a-create`, with its fix.
+- **[target-read-by-value]:** at the call the target is read from the request by value, never guessed from the
+  method's name: an empty or absent one refuses the resend for that call, `no-target`, and the write settles by its
+  kind, `Unsettleable` on `Unclear` for a kind with no read-back, as before.
+- **[bound-is-the-call's]:** a resending call's `Unclear` waits on Backoff and sends again with the same key, each
+  send a retry counted against `attempts`, all inside `total_until`: past it the call is `Refused(PastBound)`, its
+  intent left unanswered on the chain. Never read back, never `Unsettleable`.
+- A `ClientError { conflict: true }` (the adapter's reading of "not modified": the target state stands) on a resending
+  call is `Done(Answered)`.
+- **[safe-default]:** a method that declares no settle, and a connector that never says one, settles exactly as
+  before. **[one-reader]:** `anemnez_extension::settle` is the one reader of the two options, for the descriptor check
+  and the chat loop (`chat::settles`) alike.
+- At the family's next break, `Settle` folds into `WriteKind`, and `Marker`, `ReadBack`, `Kind` and `WriteKind`
+  become `#[non_exhaustive]` (ergon:M/connector-settle-folds-into-writekind); until then they are unchanged (0.14).
+
 Bounds are nested
 (rule 4; INIT §6): `policy.bound < bound_secs < Agora's call timeout`, refused at build otherwise, so the
 kernel can never outlast the call that asked for it. The holder covers writes only (D's must): a Read never
@@ -150,7 +172,8 @@ recovery settles the old one again. A read-back carries its fence as a send does
   `ServerError` on a Read → `Waiting` on Backoff; on a Write → `Unclear` (a 502 may have landed).
 - `Sent` + `NotSent` → `Waiting` on Backoff (attempt + 1). `Sent` + `Lost` or the deadline on a Write
   → `Unclear`; on a Read → `Waiting` on Backoff (a read has nothing to land).
-- `Unclear` → `Reading` (`SendReadBack`), fenced as a send is. `ReadBack(Ours)` → `Done`;
+- `Unclear` on a resending call → `Waiting` on Backoff, then `Send` again ([a-target-state-write-settles-by-resending]);
+  any other `Unclear` → `Reading` (`SendReadBack`), fenced as a send is. `ReadBack(Ours)` → `Done`;
   `Absent` → `Waiting` then retry, with the same idempotency key (on `Lagging`, only past the settle window); `Theirs` → `Refused(Lost { named })`;
   `Unrecognized` → `Refused(UnclearNamed { named })`;
   `Unclear` or the read's deadline → stays `Unclear`, read again on Backoff.
@@ -169,7 +192,8 @@ time, and `total_until`.
 **Invariants (`check()`):** no Write is `Sent` without its intent appended first; no `Sent` or `Reading`
 Write without a fence that covers its deadline;
 attempt never exceeds `policy.attempts`; no deadline is later than `total_until`; a Write only reaches
-`Done` from an `Ok` answer or a read-back of `Ours`; a not-read-backable Write never resends after `Unclear`;
+`Done` from an `Ok` answer or a read-back of `Ours` (or, resending, a conflict: the state stands); a
+not-read-backable Write never resends after `Unclear` unless it settles by resending, which never reads back;
 a `Lagging` Write never resends on `Absent` inside its settle window; a Read never enters `Unclear` or `Reading`; settled states take no event.
 
 **The host** (`anemnez_connector_host::call_host::run`): the call machine run to its end for one call, through the

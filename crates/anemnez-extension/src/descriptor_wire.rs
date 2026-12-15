@@ -36,6 +36,16 @@ pub struct MethodOptions {
     pub repeat: Option<Repeat>,
     #[prost(message, optional, tag = "19")]
     pub resource_from: Option<ResourceFrom>,
+    #[prost(message, optional, tag = "20")]
+    pub target_from: Option<TargetFrom>,
+    #[prost(int32, tag = "21")]
+    pub settle: i32,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TargetFrom {
+    #[prost(string, tag = "1")]
+    pub field: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
