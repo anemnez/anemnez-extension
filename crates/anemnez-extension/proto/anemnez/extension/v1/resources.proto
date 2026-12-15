@@ -37,6 +37,22 @@ message ResourcesUsage {
   optional uint64 undeclared_bytes = 5;
   // Each empty or unread state, said (AX5): no store declared, a store never walked yet, a volume unread.
   string said = 6;
+  // Each directory directly under one of the instance's own roots (state, log, cache, data, run) that no declared store
+  // claims and the SDK doesn't name as the product's own fixed file (claim resources/stores-declared; manual §5.5;
+  // ergon:D/sb-resources-stores-declared), in path order. Its owner also hears it in Health, as the part
+  // `undeclared-store <dir>`. Never a refusal: the directory may hold the product's only copy. Past 64, `said` names how
+  // many more.
+  repeated UndeclaredDir undeclared = 7 [(anemnez_field).at_most = 64];
+  // Each root the look for undeclared directories couldn't read, by path: unread, never counted as holding none.
+  repeated string roots_unread = 8 [(anemnez_field).at_most = 8];
+}
+
+// A directory no declared store claims.
+message UndeclaredDir {
+  // The directory, absolute.
+  string dir = 1;
+  // Its bytes on disk, from the same bounded walk a store's are. Absent: not walked whole (cut, or a part unread).
+  optional uint64 bytes = 2;
 }
 
 // One volume, as one reading of it said it.

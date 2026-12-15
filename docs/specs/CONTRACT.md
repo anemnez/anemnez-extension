@@ -999,6 +999,12 @@ tool and the API answer from one specification (AX4c).
   name, so `stores` and `volumes` are whole (`at_most` 64).
 - **Bytes no store claims** (D's should bytes-no-store-claims): `undeclared_bytes`, from the same walk, absent when the
   walk didn't run whole.
+<!-- claim: an-undeclared-store-is-said -->
+- **A directory no store declared is said** (claim resources/stores-declared; ergon:D/sb-resources-stores-declared):
+  `undeclared` names each directory directly under one of the instance's own roots that no declared store claims, with
+  its bytes from the same bounded walk (absent when that walk didn't run whole). The product's own fixed files are named
+  once in the SDK, never per product. A root that couldn't be read is in `roots_unread`, never counted as holding none.
+  Health says each as the part `undeclared-store <dir>`, never a refusal to start.
 - **Order:** this contract (head 3); then anemnez-service serves `Resources` and its CLI's `resources usage` (head 4);
   then `gc` as a named job (rule 14), its own head.
 

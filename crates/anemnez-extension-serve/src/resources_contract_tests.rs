@@ -62,3 +62,26 @@ fn resources_backup_says_not_covered_apart_from_unread() {
     );
     assert_eq!(crate::pb::Backup::NotCovered as i32, 3);
 }
+
+/// [an-undeclared-store-is-said] (claim resources/stores-declared; ergon:D/sb-resources-stores-declared): the answer
+/// names each directory no declared store claims, as field 7, its bytes optional so a walk that didn't run whole is
+/// absent, never zero; and each root it couldn't read, as field 8, apart, so an unread root is never read as holding
+/// none. Both lists are whole within their caps. Red with either dropped, renumbered or uncapped, or bytes made plain.
+#[test]
+fn resources_usage_names_each_undeclared_dir_and_each_unread_root() {
+    let set = FileDescriptorSet::decode(FILE_DESCRIPTOR_SET).expect("the contract's descriptor");
+    let usage = message(&set, "ResourcesUsage");
+    let field = |name: &str| usage.field.iter().find(|f| f.name() == name).unwrap_or_else(|| panic!("{name}"));
+    assert_eq!((field("undeclared").number(), field("undeclared").label()), (7, Label::Repeated));
+    assert_eq!(field("undeclared").type_name(), ".anemnez.extension.v1.UndeclaredDir");
+    assert_eq!((field("roots_unread").number(), field("roots_unread").label()), (8, Label::Repeated));
+    let dir = message(&set, "UndeclaredDir");
+    let names: Vec<(&str, i32)> = dir.field.iter().map(|f| (f.name(), f.number())).collect();
+    assert_eq!(names, [("dir", 1), ("bytes", 2)]);
+    let bytes = dir.field.iter().find(|f| f.name() == "bytes").expect("bytes");
+    assert!(bytes.proto3_optional(), "bytes is optional: a walk that didn't run whole is absent");
+    let capped = anemnez_extension::at_most::capped_fields(FILE_DESCRIPTOR_SET).expect("the caps read");
+    let cap =
+        |f: &str| capped.iter().find(|c| c.message.ends_with("ResourcesUsage") && c.field == f).map(|c| c.at_most);
+    assert_eq!((cap("undeclared"), cap("roots_unread")), (Some(64), Some(8)), "each list is whole within its cap");
+}
