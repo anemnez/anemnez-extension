@@ -58,3 +58,14 @@ fn a_routes_urgency_is_carried_and_one_it_cant_hold_is_unreadable_by_name() {
     let refused = RoutedItems.item(&routed(&["K"], &[], "urgent"), "K").expect_err("unreadable");
     assert!(refused.starts_with(ROUTE_URGENCY_UNKNOWN), "{refused}");
 }
+
+/// E's must rebased-it-does-not-build: a routed item tells nothing (CursorItem.told), since a route carries no words and
+/// the body is content, never told. A body that reads as words is never put in `told`. Red with told taken from the
+/// body.
+#[test]
+fn a_routed_item_tells_nothing_and_never_its_body() {
+    let mut event = routed(&["K"], &[], "now");
+    event.body = b"the card's content, never told".to_vec();
+    let item = RoutedItems.item(&event, "K").expect("readable").expect("K's");
+    assert_eq!(item.told, "", "a route says no words; the body is content");
+}
