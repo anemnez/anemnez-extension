@@ -659,3 +659,8 @@ spoken_for("a-send-is-its-parts-in-order-each-once (gate refused)", "chat::tests
 spoken_for("a-send-is-its-parts-in-order-each-once (stops)", "chat::tests::a_part_that_doesnt_land_stops_the_send")
 spoken_for("a-send-is-its-parts-in-order-each-once (a known end)", "chat::tests::a_part_whose_outcome_append_failed_once_is_settled_by_what_the_run_came_to")
 spoken_for("a-send-is-its-parts-in-order-each-once (never unsent after a run)", "chat::tests::a_log_silent_after_a_landed_run_never_says_nothing_was_sent")
+
+-- The one proto writer (FORGE.md, CHAT.md, TRACKER.md: anemnez_extension::protos::write_files): what it writes, and the
+-- folders it writes into, are stamped with the epoch, so a consumer's build script never reruns on its own write (E m/100181).
+spoken_for("protos-write-files-stamps-the-epoch (files)", "protos::tests::a_written_proto_is_stamped_with_the_epoch")
+spoken_for("protos-write-files-stamps-the-epoch (directories)", "protos::tests::every_directory_written_into_is_stamped_with_the_epoch")
