@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anemnez_clock::Clock;
+use anemnez_clock::{Clock, ManualClock};
 use anemnez_extension::cursor::wire::{Answer, CursorCommitRequest, CursorNextRequest};
 use anemnez_extension::peer::{Code, Peer, Role};
 use anemnez_extension_serve::cursor_face::{self, Commit, Mark, Pos};
@@ -74,11 +74,17 @@ impl CursorItems for ByPrefix {
     }
 }
 
+/// A clock nobody advances: no bound, the face's or the client's, passes unless a row moves it, so a loaded host
+/// never reads as a refusal (E m/96589, tests/quick (a)).
+fn still() -> Clock {
+    ManualClock::new().clock()
+}
+
 /// A product serving the cursor face on a socket, its callers judged as Agora's near, house-signed call, its log
 /// holding `subjects`. What keeps it up, and a channel to it.
 async fn served(subjects: &[&str]) -> (tonic::transport::Channel, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("a temp dir");
-    let clock = Clock::system();
+    let clock = still();
     let log = Arc::new(
         Events::open(&dir.path().join("log"), "stoad", "lanes", hydramq_events::Settings::default(), &clock)
             .expect("the log opens"),
@@ -132,7 +138,7 @@ fn acked(recipient: &str, through: u64) -> CursorCommitRequest {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_reads_items_moves_its_mark_and_reads_it_back() {
     let (channel, _dir) = served(&["h/1", "d/2", "h/3"]).await;
-    let clock = Clock::system();
+    let clock = still();
     let reply = next(channel.clone(), &clock, WITHIN, &asked("h", 0)).await.expect("answered");
     let Some(Answer::Items(items)) = reply.answer else { panic!("items: {reply:?}") };
     let keys: Vec<(u64, &str)> = items.items.iter().map(|i| (i.position, i.source_key.as_str())).collect();
@@ -150,7 +156,7 @@ async fn a_client_reads_items_moves_its_mark_and_reads_it_back() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refusal_is_said_by_its_name() {
     let (channel, _dir) = served(&["h/1"]).await;
-    let clock = Clock::system();
+    let clock = still();
     match commit(channel.clone(), &clock, WITHIN, &acked("h", 9)).await {
         Err(CursorUnread::Refused(why)) => assert!(why.starts_with("commit-past-end"), "{why}"),
         other => panic!("past the end: {other:?}"),
@@ -176,7 +182,7 @@ async fn an_unserved_face_is_refused_by_name() {
             .add_service(pb::cursor_server::CursorServer::new(CursorService::Unserved))
             .serve_with_incoming(incoming),
     );
-    let clock = Clock::system();
+    let clock = still();
     match next(channel(socket.clone()).await, &clock, WITHIN, &asked("h", 0)).await {
         Err(CursorUnread::Refused(why)) => assert!(why.starts_with("cursor-face-unserved"), "{why}"),
         other => panic!("an unserved face: {other:?}"),
@@ -222,7 +228,7 @@ async fn saying(code: tonic::Code, message: &'static str) -> (tonic::transport::
 /// refusal's name is Refused. Red with Unknown read as Refused.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_transports_break_is_unanswered_and_only_a_named_refusal_is_refused() {
-    let clock = Clock::system();
+    let clock = still();
     let (unknown, _a) = saying(tonic::Code::Unknown, "transport error").await;
     assert!(matches!(next(unknown, &clock, WITHIN, &asked("h", 0)).await, Err(CursorUnread::Unanswered(_))));
     let (internal, _b) = saying(tonic::Code::Internal, "h2 protocol error: stream reset").await;
@@ -239,7 +245,7 @@ async fn a_transports_break_is_unanswered_and_only_a_named_refusal_is_refused() 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_within_under_the_faces_bound_is_refused_by_name_with_nothing_asked() {
     let (channel, _dir) = served(&["h/1"]).await;
-    let clock = Clock::system();
+    let clock = still();
     let short = super::NEXT_WITHIN_AT_LEAST - Duration::from_millis(1);
     match next(channel.clone(), &clock, short, &asked("h", 0)).await {
         Err(CursorUnread::Misasked(why)) => assert!(why.starts_with(super::CURSOR_WITHIN_TOO_SHORT), "{why}"),
