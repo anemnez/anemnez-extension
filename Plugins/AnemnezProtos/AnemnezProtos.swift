@@ -34,8 +34,7 @@ struct AnemnezProtos: CommandPlugin {
                     .filter { $0.url.pathExtension == "proto" && !$0.url.path.hasPrefix(into.path) }
                     .compactMap { try? String(contentsOf: $0.url, encoding: .utf8) }
                 var held: [String: String] = [:]
-                let there = (try? FileManager.default.contentsOfDirectory(at: into, includingPropertiesForKeys: nil)) ?? []
-                for url in there where url.pathExtension == "proto" {
+                for url in (try? protoFiles(in: into)) ?? [] {
                     held[url.lastPathComponent] = try? String(contentsOf: url, encoding: .utf8)
                 }
                 let judged = plan(own: own, pinned: pinned, held: held)
@@ -68,11 +67,30 @@ struct AnemnezProtos: CommandPlugin {
         guard let found = find(package) else { return nil }
         let dir = found.directoryURL.appending(path: "crates/anemnez-extension/proto").appending(path: extensionProtoDir)
         var protos: [String: String] = [:]
-        for url in try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
-        where url.pathExtension == "proto" {
+        for url in try protoFiles(in: dir) {
             protos[url.lastPathComponent] = try String(contentsOf: url, encoding: .utf8)
         }
         return protos
+    }
+
+    /// The `.proto` files directly in `dir`, by name, listed through opendir(3) and readdir(3). Never through
+    /// FileManager.contentsOfDirectory: in SwiftPM's plugin sandbox on macOS 27.2 it looks up a CarbonCore FileID
+    /// service that is never refused and hangs at 0% CPU (O, 12-15, on MB14-M3: two Ergon sweeps timed out at 900 s).
+    private func protoFiles(in dir: URL) throws -> [URL] {
+        guard let stream = opendir(dir.path) else {
+            throw Refused("protos-unread: \(dir.path): \(String(cString: strerror(errno)))")
+        }
+        defer { closedir(stream) }
+        var found: [URL] = []
+        while let entry = readdir(stream) {
+            let name = withUnsafePointer(to: entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: entry.pointee.d_name)) {
+                    String(cString: $0)
+                }
+            }
+            if name.hasSuffix(".proto") { found.append(dir.appending(path: name)) }
+        }
+        return found.sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
     private func find(_ package: Package) -> Package? {
