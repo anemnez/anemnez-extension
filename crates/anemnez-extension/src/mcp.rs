@@ -72,7 +72,8 @@ pub struct Tool {
     pub input_schema: Value,
     /// A JSON Schema object for its `structuredContent`, derived from the reply's fields ([`output_schema`]): listed only
     /// for a plain call, whose structured content is its reply as decoded. `None` for a long tool (a job), a page tool
-    /// (a cursor), a reply with said or foreign marks (framed), a stream and the face's own tools, each left unlisted
+    /// (a cursor), a reply with said or foreign marks (framed) or with media fields (lifted as images), a stream and the
+    /// face's own tools, each left unlisted
     /// until its shape has a schema (D m/100458).
     pub output_schema: Option<Value>,
     pub effect: Effect,
@@ -503,6 +504,9 @@ fn output_schema(method: &Method) -> Option<Value> {
     let plain = !(method.options.blocks || method.options.runs_to_completion)
         && method.options.result != ResultShape::Cursor
         && method.output_marks.is_empty()
+        // A face lifts a media field out as image content and leaves a note in its place (Agora's lift_images), so a
+        // reply with one isn't its decode either: unlisted until the lift has a schema.
+        && method.output_media.is_empty()
         && !method.client_streaming
         && !method.server_streaming;
     plain.then(|| {
