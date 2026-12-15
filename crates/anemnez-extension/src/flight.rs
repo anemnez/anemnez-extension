@@ -3,6 +3,9 @@
 //!
 //! - A lookup either starts a flight ([`Step::Fly`]), with an id and a deadline, or joins the one in the air
 //!   ([`Step::Join`]), told its id and its deadline. Past [`Flights::new`]'s cap it is [`Step::Full`], never queued.
+//! - **A caller that must not take an older answer** ([`Flights::lookup_from`]; fabricd's watch-joins-after-wake, D
+//!   m/64058, M m/98098) joins only a flight asked at or after its `from`; else a new flight takes the old one's place,
+//!   and the old one's answer is dropped as a gone flight's is. The host still tells the old one's waiters by its id.
 //! - **Every bound is the waiter's own**: a joiner waits on its host to the earlier of its own deadline and the
 //!   flight's. A flight's waiters are answered only through [`Flights::settle`].
 //! - **A flight nobody drives ends at its deadline** ([`Flights::expire`]): a cancelled caller frees its key by its
@@ -58,8 +61,22 @@ impl<K: Eq + Hash + Clone, I: Ord + Copy> Flights<K, I> {
     /// Start a flight for `key`, asked at `now` and ending at `by`, or join the live one. A flight past its deadline
     /// is gone, and a new one starts.
     pub fn lookup(&mut self, key: &K, now: I, by: I) -> Step<I> {
+        self.look(key, now, by, None)
+    }
+
+    /// As [`Flights::lookup`], for a caller that takes no answer asked before `from` (a round a change woke, say):
+    /// it joins the live flight only when that was asked at or after `from`. Otherwise a new flight takes its place,
+    /// and the replaced one's [`Flights::settle`] answers `None`, as a gone flight's does. Its waiters are the host's
+    /// to tell by its id, since the answer travels there.
+    pub fn lookup_from(&mut self, key: &K, now: I, by: I, from: I) -> Step<I> {
+        self.look(key, now, by, Some(from))
+    }
+
+    fn look(&mut self, key: &K, now: I, by: I, from: Option<I>) -> Step<I> {
         match self.live.get(key) {
-            Some(live) if now < live.by => Step::Join { flight: live.flight, by: live.by },
+            Some(live) if now < live.by && from.is_none_or(|from| live.asked >= from) => {
+                Step::Join { flight: live.flight, by: live.by }
+            }
             Some(_) => {
                 self.live.remove(key);
                 self.fly(key, now, by)
@@ -99,6 +116,12 @@ impl<K: Eq + Hash + Clone, I: Ord + Copy> Flights<K, I> {
     #[must_use]
     pub fn next_deadline(&self) -> Option<I> {
         self.live.values().map(|l| l.by).min()
+    }
+
+    /// When the oldest flight in the air was asked: what a host says of its flights (their count is [`Flights::len`]).
+    #[must_use]
+    pub fn oldest_asked(&self) -> Option<I> {
+        self.live.values().map(|l| l.asked).min()
     }
 
     /// Flights in the air.

@@ -114,3 +114,99 @@ fn every_order_keeps_one_flight_per_key_and_drops_stale_answers() {
         }
     }
 }
+
+#[test]
+fn a_lookup_from_joins_a_flight_asked_at_or_after_from() {
+    let mut f = Fl::new(8);
+    let Step::Fly(id) = f.lookup(&"k", 5, 20) else { panic!() };
+    assert_eq!(f.lookup_from(&"k", 6, 30, 5), Step::Join { flight: id, by: 20 }, "asked at from");
+    assert_eq!(f.lookup_from(&"k", 7, 30, 4), Step::Join { flight: id, by: 20 }, "asked after from");
+    assert_eq!(f.len(), 1);
+}
+
+#[test]
+fn a_lookup_from_replaces_a_flight_asked_before_from() {
+    let mut f = Fl::new(1);
+    let Step::Fly(old) = f.lookup(&"k", 2, 20) else { panic!() };
+    let Step::Fly(new) = f.lookup_from(&"k", 6, 30, 4) else {
+        panic!("an older flight is replaced, its place freed first even at the cap")
+    };
+    assert_ne!(old, new);
+    assert_eq!(f.live(&"k"), Some((new, 30)));
+    assert_eq!(f.lookup(&"k", 7, 40), Step::Join { flight: new, by: 30 }, "later callers join the new one");
+}
+
+#[test]
+fn a_replaced_flights_settle_answers_none() {
+    let mut f = Fl::new(8);
+    let Step::Fly(old) = f.lookup(&"k", 2, 20) else { panic!() };
+    let Step::Fly(new) = f.lookup_from(&"k", 6, 30, 4) else { panic!() };
+    assert_eq!(f.settle(&"k", old), None, "the replaced flight's answer is dropped");
+    assert_eq!(f.live(&"k"), Some((new, 30)), "and never ends the new one");
+    assert_eq!(f.settle(&"k", new), Some(6));
+}
+
+#[test]
+fn the_oldest_asked_is_said_of_the_flights_in_the_air() {
+    let mut f = Fl::new(8);
+    assert_eq!(f.oldest_asked(), None);
+    let Step::Fly(a) = f.lookup(&"a", 3, 20) else { panic!() };
+    f.lookup(&"b", 5, 20);
+    assert_eq!(f.oldest_asked(), Some(3));
+    f.settle(&"a", a);
+    assert_eq!(f.oldest_asked(), Some(5));
+}
+
+/// Seeded walk of lookup and lookup_from over two keys, with settles of any id seen: a join is only ever of a flight
+/// asked at or after its `from`, and a replaced flight never answers through the map (M m/98098).
+#[test]
+fn a_replaced_flight_never_answers_through_the_map() {
+    for seed in 1..=500u64 {
+        let mut s = seed;
+        let mut next = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s
+        };
+        let mut f = Flights::<u8, u64>::new(4);
+        let mut now = 0u64;
+        let mut asked: HashMap<FlightId, u64> = HashMap::new();
+        let mut replaced: Vec<FlightId> = Vec::new();
+        for _ in 0..80 {
+            let key = u8::try_from(next() % 2).expect("small");
+            now += next() % 3;
+            let before = f.live(&key);
+            match next() % 3 {
+                0 | 1 => {
+                    let from = now.saturating_sub(next() % 4);
+                    match f.lookup_from(&key, now, now + 1 + next() % 8, from) {
+                        Step::Fly(id) => {
+                            asked.insert(id, now);
+                            if let Some((old, by)) = before
+                                && now < by
+                            {
+                                assert!(asked[&old] < from, "seed {seed}: replaced a flight asked at or after from");
+                                replaced.push(old);
+                            }
+                        }
+                        Step::Join { flight, .. } => {
+                            assert!(asked[&flight] >= from, "seed {seed}: joined a flight asked before from");
+                        }
+                        Step::Full => panic!("seed {seed}: two keys never fill four"),
+                    }
+                }
+                _ => {
+                    let ids: Vec<FlightId> = asked.keys().copied().collect();
+                    let Some(&id) = ids.get(usize::try_from(next()).expect("fits") % ids.len().max(1)) else {
+                        continue;
+                    };
+                    let taken = f.settle(&key, id).is_some();
+                    assert!(!(taken && replaced.contains(&id)), "seed {seed}: a replaced flight answered");
+                    assert_eq!(taken, before.is_some_and(|(l, _)| l == id), "seed {seed}: taken only for the live id");
+                }
+            }
+            assert!(f.len() <= 2, "seed {seed}: one flight per key");
+        }
+    }
+}
