@@ -154,6 +154,10 @@ pub struct ServiceOptions {
     /// for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resources_served: bool,
+    /// A shared contract whose methods flatten without its contract's prefix (D m/99508): only the SDK's Manage
+    /// ([`crate::descriptor::UNPREFIXED_SERVICE`]), so its shared verbs read the same on every product and face.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unprefixed: bool,
 }
 
 /// The most characters a product's guidance may hold (`guidance-too-long`).

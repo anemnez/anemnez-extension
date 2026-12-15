@@ -1284,6 +1284,15 @@ bound are said once, where the method is defined, never by each product that ser
 (`Resources` is `resources`), so its method is named `<contract>_<op>` on every face by the one `mcp::tool_name`:
 `resources_gc`, as `config_set` reads `config set`, never `gc`, and a product's own method may still be called `Gc`
 (D's must a-shared-method-says-its-contract).
+<!-- claim: the-sdks-manage-says-its-shared-verbs-unprefixed -->
+**One shared contract says its verbs unprefixed: the SDK's Manage** (D m/99508; the User named `fabric__metrics`,
+`fabric metrics` and `fabric.metrics()`). A shared contract may state `unprefixed` (`ServiceOptions` field 13), and its
+methods then flatten as their own `op_name` on every face: Manage's `metrics`, `orient`, `config_effective` and
+`resources_usage`, the shared verbs every product serves under one name. Only `anemnez.service.v1.Manage` states it
+(`unprefixed-reserved`), and only on a shared contract (`unprefixed-not-shared`): every other shared contract keeps
+its prefix, as above. It is a declared property of the shared kind, never a second kind of service. A product method
+that flattens to one of its names is refused `flattened-name-twice`, the refusal naming Manage's and asking the
+product to rename its own.
 <!-- claim: a-shared-method-is-listed-only-where-it-runs -->
 It is offered, so listed and described, only where the product's own service states what serves it:
 `check_descriptor` leaves it out otherwise, so no face lists a write that answers Unimplemented. `Gc` needs both

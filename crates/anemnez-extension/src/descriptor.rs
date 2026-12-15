@@ -230,6 +230,12 @@ pub enum DescriptorRefusal {
     /// `guidance`, `cursor_scope`, `parts_depth`, `events_kept`, `routes_served`, `config_served`, `jobs_served` or
     /// `logs_served` or `resources_served` are the product's, never a shared contract's.
     SharedCarriesOwnOption(String, &'static str),
+    /// A service states `unprefixed` but isn't shared (the service named): only a shared contract's methods have a
+    /// prefix to leave off.
+    UnprefixedNotShared(String),
+    /// A service other than [`UNPREFIXED_SERVICE`] states `unprefixed` (the service named): only the SDK's Manage
+    /// flattens its shared verbs unprefixed (D m/99508).
+    UnprefixedReserved(String),
     /// The service's `anemnez_service` is not a valid `ServiceOptions` (the service named).
     ServiceOptionsMalformed(String),
     /// The service names no contract (the service named).
@@ -351,6 +357,8 @@ impl DescriptorRefusal {
             Self::OwnMissing => "own-missing",
             Self::OwnTwice(..) => "own-twice",
             Self::SharedCarriesOwnOption(..) => "shared-carries-own-option",
+            Self::UnprefixedNotShared(_) => "unprefixed-not-shared",
+            Self::UnprefixedReserved(_) => "unprefixed-reserved",
             Self::FlattenedNameTwice(..) => "flattened-name-twice",
             Self::ServiceOptionsMalformed(_) => "service-options-malformed",
             Self::ContractMissing(_) => "contract-missing",
@@ -403,9 +411,14 @@ impl DescriptorRefusal {
             Self::ContractTwice(contract, first, second) => {
                 format!("contract-twice: {first} and {second} both serve {contract:?}")
             }
-            Self::FlattenedNameTwice(name, first, second) => format!(
-                "{first} and {second}: flattened-name-twice: both are the tool {name}; rename one so no tool shadows \
-                 another"
+            Self::FlattenedNameTwice(name, first, second) => flattened_twice_said(name, first, second),
+            Self::UnprefixedNotShared(service) => format!(
+                "{service}: unprefixed-not-shared: only a shared contract's methods have a prefix to leave off; take \
+                 unprefixed out"
+            ),
+            Self::UnprefixedReserved(service) => format!(
+                "{service}: unprefixed-reserved: only {UNPREFIXED_SERVICE} flattens its methods unprefixed; take \
+                 unprefixed out, so this contract's tools say its name"
             ),
             Self::SharedCarriesOwnOption(service, option) => format!(
                 "{service}: shared-carries-own-option: a shared contract states {option}, which is the product's own; \
@@ -470,6 +483,13 @@ impl std::fmt::Display for DescriptorRefusal {
         if let Some(said) = self.said_apart() {
             return f.write_str(&said);
         }
+        self.said_plain(f)
+    }
+}
+
+impl DescriptorRefusal {
+    /// Every refusal [`Self::said_apart`] doesn't say, in its own words: `Display`'s second half.
+    fn said_plain(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Malformed(why) => write!(f, "malformed descriptor: {why}"),
             Self::RouteKey(path, why) => write!(f, "{path}: {why}"),
@@ -486,6 +506,8 @@ impl std::fmt::Display for DescriptorRefusal {
             | Self::ContractTwice(..)
             | Self::FlattenedNameTwice(..)
             | Self::SharedCarriesOwnOption(..)
+            | Self::UnprefixedNotShared(_)
+            | Self::UnprefixedReserved(_)
             | Self::SaidNotString(_)
             | Self::SaidTwice(..)
             | Self::ForeignNotText(_)
@@ -1146,6 +1168,28 @@ pub fn services_of(file_descriptor_set: &[u8]) -> Result<Vec<Served>, Vec<Descri
     Ok(served)
 }
 
+/// `flattened-name-twice` in words: naming Manage's and asking the product to rename its own when one of the two is a
+/// shared verb of the SDK's Manage (M m/99509), else naming both.
+fn flattened_twice_said(name: &str, first: &str, second: &str) -> String {
+    let manage = format!("/{UNPREFIXED_SERVICE}/");
+    match (first.starts_with(&manage), second.starts_with(&manage)) {
+        (true, false) | (false, true) => {
+            let own = if first.starts_with(&manage) { second } else { first };
+            format!(
+                "{own}: flattened-name-twice: the tool {name} is the SDK's Manage's, a shared verb every product serves \
+                 under that name; rename this method"
+            )
+        }
+        _ => format!(
+            "{first} and {second}: flattened-name-twice: both are the tool {name}; rename one so no tool shadows another"
+        ),
+    }
+}
+
+/// The one service that may state `unprefixed` (D m/99508): the SDK's Manage, whose shared verbs (`metrics`,
+/// `orient`, ...) flatten as their own names on every product, as the User named `fabric__metrics`.
+pub const UNPREFIXED_SERVICE: &str = "anemnez.service.v1.Manage";
+
 /// The product's own service: the one [`services_of`] marks not `shared`, which names its namespace and carries
 /// its guidance, cursor scope and events.
 ///
@@ -1196,6 +1240,11 @@ fn declared(name: &str, bytes: &[u8]) -> Result<crate::options::ServiceOptions, 
             }
         }
     }
+    if raw.unprefixed && !raw.shared {
+        refused.push(DescriptorRefusal::UnprefixedNotShared(name.to_owned()));
+    } else if raw.unprefixed && name != UNPREFIXED_SERVICE {
+        refused.push(DescriptorRefusal::UnprefixedReserved(name.to_owned()));
+    }
     let cursor_scope = match (raw.cursor_scope, raw.shared) {
         (1, _) => crate::options::CursorScope::Swarm,
         (2, _) | (_, true) => crate::options::CursorScope::Instance,
@@ -1228,6 +1277,7 @@ fn declared(name: &str, bytes: &[u8]) -> Result<crate::options::ServiceOptions, 
         jobs_served: raw.jobs_served,
         logs_served: raw.logs_served,
         resources_served: raw.resources_served,
+        unprefixed: raw.unprefixed,
     })
 }
 

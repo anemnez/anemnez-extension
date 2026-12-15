@@ -147,6 +147,7 @@ pub(super) fn herald() -> wire::ServiceOptions {
         jobs_served: false,
         logs_served: false,
         resources_served: false,
+        unprefixed: false,
     }
 }
 
@@ -942,6 +943,7 @@ mod registry {
             jobs_served: false,
             logs_served: false,
             resources_served: false,
+            unprefixed: false,
         };
         let fds = causing(&["train.landed"]);
         let served = Registry::Declared(
