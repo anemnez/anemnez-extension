@@ -10,10 +10,11 @@
 //                     ▼                   ▼                 ▼ silent past its bound, ended, or failed
 //                   down ◀────────────────┴─────────────────┘
 //                     │ retryAt passes: opening from the cursor, or latest when it has none
-//                   refused (a typed refusal: Events unserved): retried at the longest backoff
+//                   refused (a typed refusal: Events unserved, a cursor the log no longer takes): retried at the longest
+//                   backoff, from latest, since a cursor refused once is refused again
 //
 // Invariants: at most one read or stream out, numbered past every earlier one; a frame or failure counts only for the
-// one out; the cursor never moves back, but to a Latest's asOf after a compaction; no event below the cursor is
+// one out; the cursor never moves back, but to a Latest's asOf after a compaction or a refusal; no event below the cursor is
 // handed; `up` is said only while a stream is open, and once per open.
 
 /// A place in a producer's log: the log's name, and an offset in it.
@@ -99,8 +100,9 @@ public enum LinkState: Equatable, Sendable {
     case up(at: Position, silentBy: Duration, seq: UInt64)
     /// Down, said `why`, tried again at `retryAt`, from `at` when it has a cursor.
     case down(why: String, retryAt: Duration, misses: Int, at: Position?)
-    /// Refused, said `why`, tried again at `retryAt`.
-    case refused(why: String, retryAt: Duration, at: Position?)
+    /// Refused, said `why`, tried again at `retryAt` from a Latest read: it keeps no cursor, for the one refused (trimmed,
+    /// or past the head of a log made again) would be refused at every retry.
+    case refused(why: String, retryAt: Duration)
 }
 
 /// One product's watch, held for a face.
@@ -142,10 +144,10 @@ public struct WatchLink: Equatable, Sendable {
     /// The cursor: where the next events begin, if the link has one.
     public var at: Position? {
         switch state {
-        case .idle, .latest: nil
+        case .idle, .latest, .refused: nil
         case let .opening(from, _, _, _): from
         case let .up(at, _, _): at
-        case let .down(_, _, _, at), let .refused(_, _, at): at
+        case let .down(_, _, _, at): at
         }
     }
 
@@ -155,7 +157,7 @@ public struct WatchLink: Equatable, Sendable {
         case .idle: nil
         case let .latest(due, _, _), let .opening(_, due, _, _): due
         case let .up(_, silentBy, _): silentBy
-        case let .down(_, retryAt, _, _), let .refused(_, retryAt, _): retryAt
+        case let .down(_, retryAt, _, _), let .refused(_, retryAt): retryAt
         }
     }
 
@@ -273,7 +275,7 @@ public struct WatchLink: Equatable, Sendable {
         if let stream { actions.append(.close(seq: stream)) }
         sayDown(why, into: &actions)
         state = refused
-            ? .refused(why: why, retryAt: now + Backoff.atMost, at: at)
+            ? .refused(why: why, retryAt: now + Backoff.atMost)
             : .down(why: why, retryAt: now + Backoff.after(misses: misses + 1), misses: misses + 1, at: at)
     }
 
@@ -290,9 +292,8 @@ public struct WatchLink: Equatable, Sendable {
         case let .down(_, retryAt, misses, at) where retryAt <= now:
             if let at { open(from: at, misses: misses, now: now, into: &actions) }
             else { latest(misses: misses, now: now, into: &actions) }
-        case let .refused(_, retryAt, at) where retryAt <= now:
-            if let at { open(from: at, misses: 0, now: now, into: &actions) }
-            else { latest(misses: 0, now: now, into: &actions) }
+        case let .refused(_, retryAt) where retryAt <= now:
+            latest(misses: 0, now: now, into: &actions)
         case .idle, .latest, .opening, .up, .down, .refused:
             break
         }
