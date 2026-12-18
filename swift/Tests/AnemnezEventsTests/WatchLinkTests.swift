@@ -104,6 +104,17 @@ private func upAt(_ at: UInt64, now: Duration = s(0)) -> (WatchLink, UInt64) {
         #expect(up.step(.failed(seq: seq, refused: false, why: "late"), now: s(2)) == [], "for a stream no longer out")
     }
 
+    /// A cursor refused once (trimmed, or past the head of a log made again) would be refused at every retry: the link
+    /// reads Latest again and watches from its asOf, even behind the old cursor, never the refused one forever.
+    @Test func aRefusedCursorIsNeverTriedAgain() {
+        var (link, seq) = upAt(9)
+        #expect(link.step(.failed(seq: seq, refused: true, why: "by-producer: past-head"), now: s(1))
+            == [.close(seq: 2), .down("by-producer: past-head")])
+        #expect(link.step(.tick, now: s(1) + Backoff.atMost) == [.latest(prefix: "book/", seq: 3)])
+        #expect(link.step(.latestAnswered(seq: 3, [], asOf: p(2)), now: s(62))
+            == [.open(from: p(2), beat: .seconds(10), seq: 4)])
+    }
+
     /// The backoff doubles from 1 s and stops at 60 s.
     @Test func theBackoffDoublesToItsMost() {
         #expect((1...8).map(Backoff.after(misses:)) == [1, 2, 4, 8, 16, 32, 60, 60].map { Duration.seconds($0) })
