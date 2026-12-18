@@ -60,6 +60,14 @@ import Testing
         }
     }
 
+    /// A face of several logs refuses a Latest that names none, so a codec given its log asks by that name, and one given
+    /// none asks for the face's single log.
+    @Test func aLatestRequestNamesTheLogItsCodecWasGiven() throws {
+        let name = Data(log.utf8)
+        #expect(try MessageEventsCodec(log: log).latestRequest(prefix: "book/").range(of: name) != nil)
+        #expect(try codec.latestRequest(prefix: "book/").range(of: name) == nil)
+    }
+
     /// The requests encode, a sub-second beat included.
     @Test func theRequestsEncode() throws {
         #expect(try !codec.latestRequest(prefix: "book/").isEmpty)

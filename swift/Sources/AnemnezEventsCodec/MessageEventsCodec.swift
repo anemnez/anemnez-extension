@@ -6,18 +6,22 @@ import AnemnezEvents
 import Foundation
 import HydramqMessageSwift
 
-/// hydramq-message's codec, over one producer's Events face.
+/// hydramq-message's codec, over one log of a producer's Events face.
 public struct MessageEventsCodec: EventsCodec {
+    /// The log a Latest read asks for; empty for the face's single log.
+    private let log: String
     /// The most events one watch frame carries.
     private let max: UInt32
 
-    public init(max: UInt32 = 64) {
+    /// `log` names the one log to read: a face that serves several refuses a Latest that names none
+    /// (`latest-needs-its-log`). Left empty, it is the face's single log, and the reply names it.
+    public init(log: String = "", max: UInt32 = 64) {
+        self.log = log
         self.max = max
     }
 
-    /// For the face's single log: the reply names it, so a face never has to know a log's name before it reads.
     public func latestRequest(prefix: String) throws(EventsFailure) -> Data {
-        try Self.made(Codec.latestRequest(log: "", prefix: prefix))
+        try Self.made(Codec.latestRequest(log: log, prefix: prefix))
     }
 
     public func latestReply(_ reply: Data) throws(EventsFailure) -> (events: [WatchedEvent], asOf: Position) {
