@@ -3,7 +3,9 @@
 --- the envelope carrying the wire's bytes exactly as -serve's prost does, read from the shared vector that a Rust row
 --- holds to prost's own encoding (testdata/events-envelope.json); and the watch link's rows and its walk of event
 --- orders (WatchLink, ergon ERGON-UI.md the-facts-watch-wakes-the-glass-by-cursor); and what anemnez-protos writes
---- (AnemnezProtosCore, CONTRACT.md a-swift-face-takes-the-extension-protos-from-one-writer).
+--- (AnemnezProtosCore, CONTRACT.md a-swift-face-takes-the-extension-protos-from-one-writer); and the Events wire read
+--- through the released Rust codec (AnemnezEventsCodec), from testdata/events-wire.json, which a Rust row holds to what
+--- hydramq-events serves.
 ---
 --- Hermetic through the standards' one SwiftPM helper (standards v2.18 `swiftpm`, SHARED row 44): the pins resolved
 --- first under their own bound from the host's cache, named as infrastructure when that fails, then the tests with
