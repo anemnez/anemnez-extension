@@ -94,6 +94,8 @@ mod edge_tests;
 #[cfg(test)]
 mod envelope_vector_tests;
 #[cfg(test)]
+mod events_wire_vector_tests;
+#[cfg(test)]
 mod generated_enums_tests;
 #[cfg(test)]
 mod key_cache_sim_tests;

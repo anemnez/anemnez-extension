@@ -1,5 +1,5 @@
 {
-  "originHash" : "3c3bc1ce4c54220c01a15000a1860c99cb29c22970c92b3ab7155774c4314aed",
+  "originHash" : "e2926e5a9a07f3d447307dcaf09eef73e4557434e2917f7851c0b7e53b1b87ac",
   "pins" : [
     {
       "identity" : "anemnez-clock",
@@ -35,6 +35,14 @@
       "state" : {
         "revision" : "83f5cdb2f8b4c7b57ed9419c6f4f6380b683500e",
         "version" : "2.5.0"
+      }
+    },
+    {
+      "identity" : "hydramq-message-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "ssh://git@github.com/anemnez/hydramq-message-swift.git",
+      "state" : {
+        "revision" : "27ed192af4a5f4483f4ceacc96ea4f24d6ea469a"
       }
     },
     {
