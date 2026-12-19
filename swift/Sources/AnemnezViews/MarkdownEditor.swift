@@ -67,14 +67,13 @@ public struct MarkdownEditor: View {
         .accessibilityIdentifier("markdown.editor")
     }
 
-    @ViewBuilder private func button(_ action: MarkdownAction) -> some View {
-        let button = Button { writer.act(action) } label: {
+    private func button(_ action: MarkdownAction) -> some View {
+        Button { writer.act(action) } label: {
             Image(systemName: action.symbol).frame(width: 24, height: 22).contentShape(.rect)
         }
         .disabled(reading)
-        .help(action.words).accessibilityLabel(action.words)
+        .help(action.words + (action.key.map { " (⌘\($0.uppercased()))" } ?? "")).accessibilityLabel(action.words)
         .accessibilityIdentifier("markdown.editor.\(action)")
-        if let key = action.key { button.keyboardShortcut(key) } else { button }
     }
 }
 
@@ -117,7 +116,8 @@ extension MarkdownAction {
         }
     }
 
-    var key: KeyEquivalent? {
+    /// Its key with Command, heard by the text view being written in (MarkdownField).
+    var key: String? {
         switch self {
         case .bold: "b"
         case .italic: "i"

@@ -32,10 +32,11 @@ enum MarkdownAction: CaseIterable, Sendable {
 
     private static func marked(_ all: NSString, _ selected: NSRange, _ mark: String) -> MarkdownEdit {
         let n = (mark as NSString).length
-        let said = all.substring(with: selected) as NSString
+        var said = all.substring(with: selected) as NSString
+        var selected = selected
         let end = NSMaxRange(selected)
-        // Marked already, the marks selected with the words or standing around them.
-        if said.length >= 2 * n, said.hasPrefix(mark), said.hasSuffix(mark) {
+        // Marked already, the marks selected with the words or standing around them, when the two are one pair's.
+        if said.length >= 2 * n, said.hasPrefix(mark), said.hasSuffix(mark), isOnePair(said, mark) {
             let inner = said.substring(with: NSRange(location: n, length: said.length - 2 * n))
             return MarkdownEdit(range: selected, with: inner, select: NSRange(location: selected.location, length: said.length - 2 * n))
         }
@@ -43,10 +44,28 @@ enum MarkdownAction: CaseIterable, Sendable {
             all.substring(with: NSRange(location: selected.location - n, length: n)) == mark,
             all.substring(with: NSRange(location: end, length: n)) == mark {
             let around = NSRange(location: selected.location - n, length: selected.length + 2 * n)
-            return MarkdownEdit(range: around, with: said as String, select: NSRange(location: around.location, length: said.length))
+            if isOnePair(all.substring(with: around) as NSString, mark) {
+                return MarkdownEdit(range: around, with: said as String, select: NSRange(location: around.location, length: said.length))
+            }
+            (selected, said) = (around, all.substring(with: around) as NSString)
         }
+        // Words marked among these join the one mark around them all.
+        said = pairs(mark).stringByReplacingMatches(in: said as String, range: NSRange(location: 0, length: said.length), withTemplate: "$1") as NSString
         return MarkdownEdit(
             range: selected, with: mark + (said as String) + mark, select: NSRange(location: selected.location + n, length: said.length))
+    }
+
+    /// Words between two marks: one that opens stands before its words, one that closes after them, neither inside a word.
+    private static func pairs(_ mark: String) -> NSRegularExpression {
+        let mark = NSRegularExpression.escapedPattern(for: mark)
+        // Built of the three marks above, so it always compiles.
+        return try! NSRegularExpression(pattern: "(?<!\\w)\(mark)(?=\\S)(.+?)(?<=\\S)\(mark)(?!\\w)")
+    }
+
+    /// Whether the marks `said` starts and ends with are each other's, not those of two words marked apart.
+    private static func isOnePair(_ said: NSString, _ mark: String) -> Bool {
+        let all = NSRange(location: 0, length: said.length)
+        return pairs(mark).firstMatch(in: said as String, range: all).map { $0.range == all } ?? true
     }
 
     /// `[words](address)`, with whichever of the two is still to be written selected.
@@ -75,6 +94,8 @@ enum MarkdownAction: CaseIterable, Sendable {
             if lines.count > 1, line.rest.isEmpty, line.kind == nil { return line.said }
             if off { return line.indent + line.rest }
             count += 1
+            // As its writer opened it: a box already ticked, another bullet, a deeper heading. A number is its place's.
+            if let has = line.kind, has.same(as: kind), has == kind { return line.said }
             let opens = if case .number = kind { LineOpening.Kind.number(count) } else { kind }
             return line.indent + opens.mark + line.rest
         }
@@ -101,7 +122,7 @@ extension MarkdownEdit {
             let opened = NSRange(location: start, length: selected.location - start)
             return MarkdownEdit(range: opened, with: "", select: NSRange(location: start, length: 0))
         }
-        let with = "\n" + before.indent + next.mark
+        let with = "\n" + before.indent + before.again(next)
         return MarkdownEdit(
             range: selected, with: with, select: NSRange(location: selected.location + (with as NSString).length, length: 0))
     }
@@ -140,6 +161,16 @@ struct LineOpening: Equatable {
     let indent: String
     let kind: Kind?
     let rest: String
+    /// The character its bullet is, since another starts a new list.
+    private let bullet: String
+
+    /// The mark of a `next` line after this one.
+    func again(_ next: Kind) -> String {
+        switch next {
+        case .bullet, .box: bullet + next.mark.dropFirst()
+        case .heading, .number: next.mark
+        }
+    }
 
     init(_ said: String) {
         self.said = said
@@ -148,9 +179,11 @@ struct LineOpening: Equatable {
         let digits = line.prefix { $0.isASCII && $0.isNumber }
         let hashes = line.prefix { $0 == "#" }
         func rest(after n: Int) -> String { String(line.dropFirst(n)) }
-        if let box = ["- [ ] ", "- [x] ", "- [X] "].first(where: line.hasPrefix) {
-            (kind, self.rest) = (.box, rest(after: box.count))
-        } else if ["- ", "* ", "+ "].contains(where: line.hasPrefix) {
+        bullet = String(line.prefix(1))
+        let bulleted = ["- ", "* ", "+ "].contains(where: line.hasPrefix)
+        if bulleted, ["[ ] ", "[x] ", "[X] "].contains(where: line.dropFirst(2).hasPrefix) {
+            (kind, self.rest) = (.box, rest(after: 6))
+        } else if bulleted {
             (kind, self.rest) = (.bullet, rest(after: 2))
         } else if (1...9).contains(digits.count), let n = Int(digits), line.dropFirst(digits.count).hasPrefix(". ") {
             (kind, self.rest) = (.number(n), rest(after: digits.count + 2))

@@ -1136,7 +1136,7 @@ product writes it the same way.
   changed in it: quotes, dashes, spaces and links stay as typed. Correcting spelling and capitals stays the person's own
   setting. Nothing is typed under a preview. A person sees the Markdown as typed, or in a preview drawn by `MarkdownView`, never a third way.
 - **A button's change is undone as typing is.** Each is one replacement made in the text view, and an undo reaches the
-  face as typing does. Return goes on with the list its line opens, and on an empty item ends it.
+  face as typing does. Its key is heard by the text view, so it writes only where the person is. Return goes on with the list its line opens, and on an empty item ends it.
 
 ## 5. A name a person reads: `label::plain_label` (D, H, 2026-11-09)
 

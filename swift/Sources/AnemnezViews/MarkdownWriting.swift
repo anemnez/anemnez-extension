@@ -15,9 +15,9 @@ struct MarkdownWriting: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator($draft, shown: draft.text) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = Composing.scrollableTextView()
+        let scroll = MarkdownField.scrollableTextView()
         scroll.drawsBackground = false
-        guard let view = scroll.documentView as? Composing else { return scroll }
+        guard let view = scroll.documentView as? MarkdownField else { return scroll }
         view.composed = { [weak coordinator = context.coordinator] in coordinator?.say() }
         view.isRichText = false
         view.allowsUndo = true
@@ -60,8 +60,18 @@ struct MarkdownWriting: NSViewRepresentable {
 
     /// AppKit says no textDidChange of text an input method is still composing. Unsaid, a newer text from elsewhere would
     /// be taken as the draft's under it, and what was composed then saved over it.
-    final class Composing: NSTextView {
+    final class MarkdownField: NSTextView {
         var composed: () -> Void = {}
+
+        /// A button's key, for the one editor being written in: a key of the window's would write into an editor whose
+        /// person is in another field.
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            guard isEditable, window?.firstResponder === self, event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+                let action = MarkdownAction.allCases.first(where: { $0.key != nil && $0.key == event.charactersIgnoringModifiers })
+            else { return super.performKeyEquivalent(with: event) }
+            MarkdownWriter.act(action, in: self)
+            return true
+        }
 
         override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
             super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
@@ -123,9 +133,14 @@ struct MarkdownWriting: NSViewRepresentable {
     weak var view: NSTextView?
 
     func act(_ action: MarkdownAction) {
-        guard let view, !view.hasMarkedText() else { return }
-        Self.make(action.edit(view.string, view.selectedRange()), in: view)
+        guard let view else { return }
+        Self.act(action, in: view)
         view.window?.makeFirstResponder(view)
+    }
+
+    static func act(_ action: MarkdownAction, in view: NSTextView) {
+        guard !view.hasMarkedText() else { return }
+        make(action.edit(view.string, view.selectedRange()), in: view)
     }
 
     /// All of it at once, as typing is, so an undo brings back what was there.
@@ -162,7 +177,7 @@ struct MarkdownWriting: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator($draft, shown: draft.text) }
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        let view = MarkdownField()
         view.backgroundColor = .clear
         view.font = UIFontMetrics.default.scaledFont(for: .monospacedSystemFont(ofSize: 16, weight: .regular))
         view.adjustsFontForContentSizeCategory = true
@@ -189,6 +204,25 @@ struct MarkdownWriting: UIViewRepresentable {
         context.coordinator.shown = text
         view.selectedRange = NSRange(location: at, length: 0)
         view.undoManager?.removeAllActions()
+    }
+
+    /// A button's key, said by the text view, so it is only the editor's being written in.
+    final class MarkdownField: UITextView {
+        override var keyCommands: [UIKeyCommand]? {
+            guard isEditable else { return super.keyCommands }
+            return (super.keyCommands ?? []) + MarkdownAction.allCases.compactMap { action in
+                action.key.map {
+                    let command = UIKeyCommand(title: action.words, action: #selector(pressed), input: $0, modifierFlags: .command)
+                    command.wantsPriorityOverSystemBehavior = true
+                    return command
+                }
+            }
+        }
+
+        @objc private func pressed(_ command: UIKeyCommand) {
+            guard let action = MarkdownAction.allCases.first(where: { $0.key != nil && $0.key == command.input }) else { return }
+            MarkdownWriter.act(action, in: self)
+        }
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
@@ -231,9 +265,14 @@ struct MarkdownWriting: UIViewRepresentable {
     weak var view: UITextView?
 
     func act(_ action: MarkdownAction) {
-        guard let view, view.markedTextRange == nil else { return }
-        Self.make(action.edit(view.text, view.selectedRange), in: view)
+        guard let view else { return }
+        Self.act(action, in: view)
         view.becomeFirstResponder()
+    }
+
+    static func act(_ action: MarkdownAction, in view: UITextView) {
+        guard view.markedTextRange == nil else { return }
+        make(action.edit(view.text, view.selectedRange), in: view)
     }
 
     func replace(with text: String) {

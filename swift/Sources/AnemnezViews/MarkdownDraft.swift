@@ -83,7 +83,10 @@ public struct MarkdownDraft: Equatable, Sendable {
             saved = shown
         }
         self.text = text
-        if let theirs, theirs == text { landed(theirs) }
+        // Theirs taken, or all that stood against it taken back, as a composition let go is.
+        if let theirs, theirs == text || (text == saved && sent == nil) {
+            (self.text, saved, self.theirs) = (theirs, theirs, nil)
+        }
     }
 
     private mutating func landed(_ now: String) {

@@ -94,12 +94,36 @@ struct MarkdownEditorTests {
         desk.settle()
         #expect(desk.view.string == (committed ? "mine日" : "mineに") && desk.held.text == desk.view.string)
         #expect(desk.held.draft.theirs == "theirs" && !desk.held.draft.canSave, "never saved over theirs unasked")
+        // Let go with nothing of it left, there is nothing of the person's to choose against.
+        let gone = try Desk("mine")
+        gone.view.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 4, length: 0))
+        gone.held.draft.read("theirs")
+        gone.view.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: gone.view.markedRange())
+        gone.settle()
+        #expect(gone.view.string == "theirs" && gone.held.draft == MarkdownDraft("theirs"))
         // Read, and typed over before it was drawn.
         let quick = try Desk("mine")
         quick.held.draft.read("theirs")
         quick.view.insertText("!", replacementRange: NSRange(location: 4, length: 0))
         quick.settle()
         #expect(quick.view.string == "mine!" && quick.held.draft.theirs == "theirs" && quick.held.draft.saved == "mine")
+    }
+
+    /// A button's key writes only where the person is: not from another field, nor into another editor (J
+    /// m/0000000000105490).
+    @Test func aKeyWritesOnlyWhereThePersonIs() throws {
+        let desk = try Desk("one")
+        let bold = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: desk.window.windowNumber, context: nil, characters: "b", charactersIgnoringModifiers: "b", isARepeat: false, keyCode: 11))
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        desk.window.contentView?.addSubview(field)
+        desk.window.makeFirstResponder(field)
+        let before = desk.window.firstResponder
+        _ = desk.window.performKeyEquivalent(with: bold)
+        #expect(desk.held.text == "one" && desk.window.firstResponder === before)
+        desk.window.makeFirstResponder(desk.view)
+        desk.view.setSelectedRange(NSRange(location: 0, length: 3))
+        #expect(desk.window.performKeyEquivalent(with: bold) && desk.held.text == "**one**")
     }
 
     @Test func aPreviewIsNotTypedInto() throws {
