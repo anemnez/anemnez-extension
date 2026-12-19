@@ -84,7 +84,8 @@ extension MarkdownDraft {
         return switch unsaved {
         case let .refused(why): "This wasn't saved. \(why)"
         case .unanswered: "It isn't clear whether this was saved. Your words are still here."
-        case .saved, .changed, nil: nil
+        case .changed: "This wasn't saved. Your words are still here, and you can save them again."
+        case .saved, nil: nil
         }
     }
 }

@@ -12,7 +12,7 @@ struct MarkdownDraftTests {
 
     @Test func aSaveThatLandsIsWhatIsSaved() {
         var draft = typed()
-        #expect(draft.save() == "mine" && draft.save() == nil, "one at a time")
+        #expect(draft.save()?.text == "mine" && draft.save() == nil, "one at a time")
         draft.write("mine, and more", over: draft.text)
         draft.answered(.saved)
         #expect(draft.saved == "mine" && draft.text == "mine, and more" && draft.canSave && draft.says == nil)
@@ -37,7 +37,7 @@ struct MarkdownDraftTests {
         draft.read("mine")
         #expect(!draft.isChanged && draft.says == nil)
         again.read("old")
-        #expect(again.save() == "mine")
+        #expect(again.save()?.text == "mine")
         // Our words, more typed since: ours landed, and what was added isn't someone else's change.
         var on = typed()
         _ = on.save()
@@ -52,7 +52,7 @@ struct MarkdownDraftTests {
         late.write("mine, and more", over: late.text)
         _ = late.save()
         late.answered(.changed("mine"))
-        #expect(late.theirs == nil && late.saved == "mine" && late.save() == "mine, and more")
+        #expect(late.theirs == nil && late.saved == "mine" && late.save()?.text == "mine, and more")
     }
 
     @Test func aReadTakesOnlyWhatIsSaved() {
@@ -65,7 +65,56 @@ struct MarkdownDraftTests {
         draft.read("theirs")
         #expect(draft.text == "mine" && draft.theirs == "theirs" && draft.save() == nil, "the person chooses first")
         draft.keepMine()
-        #expect(draft.saved == "theirs" && draft.save() == "mine")
+        #expect(draft.saved == "theirs" && draft.save()?.text == "mine")
+    }
+
+    /// M's [an-answer-is-its-own-saves]: a save a read already settled is answered late, with the next one on its way.
+    @Test func anAnswerIsItsOwnSavesAlone() throws {
+        var draft = typed("a")
+        let firstSent = draft.save()
+        let first = try #require(firstSent)
+        draft.read("a")
+        draft.write("ab", over: draft.text)
+        let secondSent = draft.save()
+        let second = try #require(secondSent)
+        #expect(second.over == "a")
+        draft.answered(first, .saved)
+        #expect(draft.isChanged && draft.saved == "a")
+        draft.answered(second, .changed("theirs"))
+        #expect(draft.text == "ab" && draft.theirs == "theirs")
+    }
+
+    /// M's [an-old-read-undoes-a-save]: a read begun before the product last said something new isn't taken, and says so.
+    @Test func aReadFromBeforeTheLastAnswerIsNotTaken() {
+        var draft = typed()
+        let before = draft.mark
+        _ = draft.save()
+        draft.answered(.saved)
+        #expect(!draft.read("old", since: before) && draft.text == "mine" && !draft.isChanged)
+        #expect(draft.read("theirs", since: draft.mark) && draft.text == "theirs")
+    }
+
+    /// M's [mine-kept-during-a-save]: theirs came after the words on their way, so once kept, mine is still to save.
+    @Test func mineKeptDuringASaveIsStillToSave() {
+        var draft = typed()
+        _ = draft.save()
+        draft.read("theirs")
+        draft.keepMine()
+        draft.answered(.saved)
+        #expect(draft.saved == "theirs" && draft.isChanged)
+        draft.read("later")
+        #expect(draft.text == "mine" && draft.theirs == "later")
+    }
+
+    /// M's [changed-to-the-same] and [equal-is-by-bytes].
+    @Test func aRefusalIsSaidAndAnAccentWrittenOtherwiseIsAnotherText() {
+        var draft = typed()
+        _ = draft.save()
+        draft.answered(.changed("old"))
+        #expect(draft.says != nil && draft.canSave)
+        var word = MarkdownDraft("caf\u{E9}")
+        word.read("cafe\u{301}")
+        #expect(word.text.utf8.elementsEqual("cafe\u{301}".utf8))
     }
 
     /// Someone else's text read while a save is on its way came after it when it landed, and refused it when it didn't.
@@ -78,5 +127,23 @@ struct MarkdownDraftTests {
         #expect(landed.text == "theirs" && !landed.isChanged && landed.theirs == nil)
         refused.answered(.changed("theirs"))
         #expect(refused.text == "mine" && refused.theirs == "theirs")
+        // Refused over our own words, sent before: whose is newer isn't known, so the choice they were shown stands.
+        var ours = typed()
+        _ = ours.save()
+        ours.answered(.unanswered)
+        _ = ours.save()
+        ours.read("theirs")
+        ours.answered(.changed("mine"))
+        #expect(ours.theirs == "theirs" && ours.isChanged)
     }
+}
+
+extension MarkdownDraft {
+    /// The save on its way answered, by a face that never mixes them up.
+    mutating func answered(_ answer: Answer) {
+        if let sending { answered(sending, answer) }
+    }
+
+    /// A read begun and answered at once.
+    mutating func read(_ now: String) { read(now, since: mark) }
 }
