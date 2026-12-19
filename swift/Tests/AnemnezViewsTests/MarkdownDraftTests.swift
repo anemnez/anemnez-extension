@@ -6,14 +6,14 @@ import Testing
 struct MarkdownDraftTests {
     private func typed(_ text: String = "mine") -> MarkdownDraft {
         var draft = MarkdownDraft("old")
-        draft.write(text)
+        draft.write(text, over: draft.text)
         return draft
     }
 
     @Test func aSaveThatLandsIsWhatIsSaved() {
         var draft = typed()
         #expect(draft.save() == "mine" && draft.save() == nil, "one at a time")
-        draft.write("mine, and more")
+        draft.write("mine, and more", over: draft.text)
         draft.answered(.saved)
         #expect(draft.saved == "mine" && draft.text == "mine, and more" && draft.canSave && draft.says == nil)
     }
@@ -41,7 +41,7 @@ struct MarkdownDraftTests {
         // Our words, more typed since: ours landed, and what was added isn't someone else's change.
         var on = typed()
         _ = on.save()
-        on.write("mine, and more")
+        on.write("mine, and more", over: on.text)
         on.answered(.unanswered)
         on.read("mine")
         #expect(on.theirs == nil && on.saved == "mine" && on.canSave)
@@ -49,7 +49,7 @@ struct MarkdownDraftTests {
         var late = typed()
         _ = late.save()
         late.answered(.unanswered)
-        late.write("mine, and more")
+        late.write("mine, and more", over: late.text)
         _ = late.save()
         late.answered(.changed("mine"))
         #expect(late.theirs == nil && late.saved == "mine" && late.save() == "mine, and more")
