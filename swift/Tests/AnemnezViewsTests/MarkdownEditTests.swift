@@ -50,6 +50,14 @@ struct MarkdownEditTests {
         (.numbers, "«4. a\n5. b»", "«a\nb»"),
         (.boxes, "- a|", "- [ ] a|"),
         (.boxes, "- [x] a|", "a|"),
+        (.boxes, "«- [x] done\nnew»", "«- [x] done\n- [ ] new»"),
+        (.bullets, "«* a\nb»", "«* a\n- b»"),
+        (.heading, "«### a\nb»", "«### a\n## b»"),
+        (.bold, "«**a** and **b**»", "**«a and b»**"),
+        (.bold, "**«a** and **b»**", "**«a and b»**"),
+        (.bold, "«a **b** c»", "**«a b c»**"),
+        (.code, "«`a` and `b`»", "`«a and b»`"),
+        (.italic, "«_snake_case_»", "«snake_case»"),
     ])
     func aButtonWrites(action: MarkdownAction, from: String, to: String) {
         #expect(after(action, from) == to)
@@ -61,6 +69,8 @@ struct MarkdownEditTests {
         ("- a|b", "- a\n- |b"),
         ("  9. a|\nb", "  9. a\n  10. |\nb"),
         ("- [x] done|", "- [x] done\n- [ ] |"),
+        ("* a|", "* a\n* |"),
+        ("+ [x] a|", "+ [x] a\n+ [ ] |"),
         ("- a\n- |", "- a\n|"),
         ("- a\n- [ ] |\nb", "- a\n|\nb"),
     ])
