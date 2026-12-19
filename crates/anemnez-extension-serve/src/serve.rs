@@ -108,6 +108,14 @@ impl ApiFaces {
         crate::plane::Reads::of(self.describe.descriptor())
     }
 
+    /// The encoded `FileDescriptorSet` these faces' Describe serves ([`Describe::descriptor`]), so what serves them reads
+    /// what the product's own service states from what its callers read, never from a second copy: the SDK's serve_api
+    /// refuses to start when the statement and what fills a part of Manage disagree (D m/104533 (c)).
+    #[must_use]
+    pub fn descriptor(&self) -> &[u8] {
+        self.describe.descriptor()
+    }
+
     /// The same faces, their Describe saying `run` as this serve's run ([`Describe::with_run`]): how the SDK that serves
     /// them says the run it minted, so no product wires it.
     #[must_use]

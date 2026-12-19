@@ -1134,6 +1134,16 @@ fn faces_say_whether_their_events_is_a_log() {
     assert!(!journaled.events_is_log(), "a Journal refuses Call and Watch");
 }
 
+/// D m/104533 (c): faces hand back the descriptor their Describe serves, byte for byte, so the SDK's serve_api holds
+/// what the product states against what it fills. Red with any other bytes answered.
+#[test]
+fn faces_hand_back_the_descriptor_they_serve() {
+    let served = crate::serve_fn_tests::descriptor();
+    let faces = crate::serve_fn_tests::faces_describing(&anemnez_clock::ManualClock::new(), served.clone());
+    assert!(!served.is_empty() && faces.descriptor() == served);
+    assert_eq!(faces.with_run("run-1").descriptor(), served, "its run never changes it");
+}
+
 /// ergon:M/asked-names-its-log (I m/84324): the product's decision is asked with the log each request names, so a face
 /// of two logs admits a caller to one and refuses the other, on Events, Call and Watch alike. A request naming none on a
 /// one-log face asks of that log by name; bytes that aren't a request name none, and the read refuses them in its own
