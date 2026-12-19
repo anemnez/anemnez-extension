@@ -110,11 +110,11 @@ struct MarkdownEditorTests {
     }
 
     /// A button's key writes only where the person is: not from another field, nor into another editor (J
-    /// m/0000000000105490).
+    /// m/0000000000105490). The key is a Russian keyboard's, which types b only with Command held.
     @Test func aKeyWritesOnlyWhereThePersonIs() throws {
         let desk = try Desk("one")
         let bold = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
-            windowNumber: desk.window.windowNumber, context: nil, characters: "b", charactersIgnoringModifiers: "b", isARepeat: false, keyCode: 11))
+            windowNumber: desk.window.windowNumber, context: nil, characters: "b", charactersIgnoringModifiers: "\u{438}", isARepeat: false, keyCode: 11))
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
         desk.window.contentView?.addSubview(field)
         desk.window.makeFirstResponder(field)

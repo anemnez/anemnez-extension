@@ -64,10 +64,11 @@ struct MarkdownWriting: NSViewRepresentable {
         var composed: () -> Void = {}
 
         /// A button's key, for the one editor being written in: a key of the window's would write into an editor whose
-        /// person is in another field.
+        /// person is in another field. Read as the key types with Command held, as a menu reads it: on a Russian or Greek
+        /// keyboard that is another letter than without.
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             guard isEditable, window?.firstResponder === self, event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
-                let action = MarkdownAction.allCases.first(where: { $0.key != nil && $0.key == event.charactersIgnoringModifiers })
+                let action = MarkdownAction.allCases.first(where: { $0.key != nil && $0.key == event.characters?.lowercased() })
             else { return super.performKeyEquivalent(with: event) }
             MarkdownWriter.act(action, in: self)
             return true
