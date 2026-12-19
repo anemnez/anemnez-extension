@@ -1339,6 +1339,16 @@ served beside an unstated flag would run unjudged. The API plane answers any cal
 first unstated flag's own name, `config-unserved`, `jobs-unserved`, `logs-unserved` or `resources-unserved`, and its
 fix: the same name the part itself answers where it is offered and unfilled. `check_offered` says what a descriptor
 withholds, each with its flag, beside what `check_descriptor` offers.
+
+<!-- claim: a-call-carried-by-another-is-judged-as-its-own -->
+**A call another call carries is judged as a direct call of it** (D m/104533 (b): one call, one judgment, and it is the
+started method's). A method that only carries a call to another, as Manage's `JobStart` carries a long method's, adds no
+judgment of its own in place of that method's. Its handler asks the plane that admitted it, by `AsDirect`: the same
+rules, on the request a direct call by the same caller would have arrived as. Refused, the answer is the one a direct
+call hears, by the same name, and nothing is made. Admitted, the handler gets that request, carrying the method's own
+permission (`HeldTo`), resource and caller, so the product's own gates, consent among them, judge it as ever, and a card
+names the method. Nothing found for the carrying call alone goes over: not its claim, its resource, its wait or the
+digest of its message. The reply is held to the caps the method's descriptor states, as a served one is.
 **Run a kernel with `stated_by` first** (D's condition, m/104533): a kernel before it skips the option and lists every
 method, so whatever flattens a served descriptor (Agora first, then every face and bridge) takes a kernel with it
 before any product ships on the SDK version whose Manage carries the writes; otherwise its agents meet tools that

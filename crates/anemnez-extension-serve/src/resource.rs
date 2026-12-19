@@ -111,6 +111,19 @@ impl Resources {
         }
     }
 
+    /// The resource of a call to `path` whose message is `message`, as the layer fills it: `None` for a method that
+    /// names none.
+    ///
+    /// # Errors
+    /// As the layer refuses the call: a value that doesn't fill it, or a descriptor the check doesn't admit.
+    pub(crate) fn of_call(&self, path: &str, message: &Bytes) -> Result<Option<Resource>, Box<tonic::Status>> {
+        if let Some(why) = &self.unchecked {
+            return Err(Box::new(unchecked(why)));
+        }
+        let Some(template) = self.templates.get(path) else { return Ok(None) };
+        filled(template, Some(message), &self.given).map(|resource| Some(Resource(resource)))
+    }
+
     /// Why the descriptor isn't one the contract's check admits, when it isn't.
     pub(crate) fn unchecked(&self) -> Option<&str> {
         self.unchecked.as_deref()
@@ -149,6 +162,11 @@ impl ResourceLayer {
     #[must_use]
     pub fn new(resources: Resources) -> ResourceLayer {
         ResourceLayer { resources, clock: BodyClock::default() }
+    }
+
+    /// What it fills each call from.
+    pub(crate) fn resources(&self) -> &Resources {
+        &self.resources
     }
 
     /// [`ResourceLayer::new`] as a serve starts: a given a template reads that wasn't handed is said at ERROR first.
@@ -288,4 +306,4 @@ fn filled(
 
 #[cfg(test)]
 #[path = "resource_tests.rs"]
-mod tests;
+pub(crate) mod tests;

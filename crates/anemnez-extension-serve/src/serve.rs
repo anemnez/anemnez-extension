@@ -498,6 +498,14 @@ fn handlers_layers(
     (resourced, crate::reply_cap::ReplyCapLayer::of(faces.describe.descriptor()).reading_on(clock.clone()))
 }
 
+/// `products`, each method products call that no allow-list names said once, at build: it fails closed at the call.
+fn said_unnamed(products: crate::plane::ProductCallers) -> crate::plane::ProductCallers {
+    for method in products.unnamed() {
+        tracing::warn!(%method, "product-callers-unnamed: a carried call to it is refused until the product names who may call it");
+    }
+    products
+}
+
 /// As [`serve`], with `admit` outermost: every request, Describe and Health's twin included, passes it before
 /// [`ApiPlaneLayer`] judges it (D m/5). Products don't call this themselves: anemnez-service's
 /// `product::planes::serve_api` does, with the drain machine's layer, typed to the API plane's half so the layer
@@ -590,19 +598,14 @@ where
         .layer(
             ApiPlaneLayer::new(faces.reads())
                 .visible_of(faces.describe.visible().cloned())
+                .over(&capped)
                 .http_reads(http_reads)
                 .far_ruled(faces.far.map(|rule| rule.on(&faces.health)))
                 .unruled_on(&faces.health)
                 .reading_on(stop.clock.clone())
                 .claiming(faces.claimed)
                 .bound_decided(faces.bound)
-                .products({
-                    // Said once, at build: a method products call that no allow-list names fails closed at the call.
-                    for method in faces.products.unnamed() {
-                        tracing::warn!(%method, "product-callers-unnamed: a carried call to it is refused until the product names who may call it");
-                    }
-                    faces.products
-                }),
+                .products(said_unnamed(faces.products)),
         )
         .layer(digested)
         .layer(capped)

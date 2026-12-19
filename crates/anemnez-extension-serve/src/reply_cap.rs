@@ -58,6 +58,16 @@ impl ReplyCapLayer {
         ReplyCapLayer { caps: Arc::new(caps), clock: BodyClock::default() }
     }
 
+    /// Whether `message`, a reply of the method at `path`, is within the caps its descriptor states, as this layer holds
+    /// a served reply to them.
+    ///
+    /// # Errors
+    /// [`REPLY_PAST_AT_MOST`].
+    pub(crate) fn holds(&self, path: &str, message: &[u8]) -> Result<(), Box<tonic::Status>> {
+        let why = self.caps.get(path).and_then(|caps| past(message, caps));
+        why.map_or(Ok(()), |why| Err(Box::new(refusal(&why))))
+    }
+
     /// The same, each reply read within [`BODY_WITHIN`] on `clock`.
     #[must_use]
     pub fn reading_on(self, clock: anemnez_clock::Clock) -> ReplyCapLayer {
@@ -132,15 +142,22 @@ async fn held(reply: http::Response<BoxBody>, caps: &[CappedField], clock: &Body
         let Some(message) = crate::digest::one_frame(&bytes) else {
             return refused("it isn't one uncompressed frame, so its lists weren't counted");
         };
-        match anemnez_extension::at_most::past(message, caps) {
-            Ok(None) => {}
-            Ok(Some(Past { field, holds, at_most, .. })) => {
-                return refused(&format!("its `{field}` holds {holds}, past the {at_most} its descriptor states"));
-            }
-            Err(_) => return refused("its bytes don't read as protobuf's wire, so its lists weren't counted"),
+        if let Some(why) = past(message, caps) {
+            return refused(&why);
         }
     }
     http::Response::from_parts(parts, replayed(bytes, trailers))
+}
+
+/// Why `message` is past `caps`, or can't be counted; `None` when each list is within its own.
+fn past(message: &[u8], caps: &[CappedField]) -> Option<String> {
+    match anemnez_extension::at_most::past(message, caps) {
+        Ok(None) => None,
+        Ok(Some(Past { field, holds, at_most, .. })) => {
+            Some(format!("its `{field}` holds {holds}, past the {at_most} its descriptor states"))
+        }
+        Err(_) => Some("its bytes don't read as protobuf's wire, so its lists weren't counted".to_owned()),
+    }
 }
 
 /// `bytes` and `trailers` as a body again, as the handler sent them.
@@ -153,14 +170,19 @@ fn replayed(bytes: Bytes, trailers: Option<http::HeaderMap>) -> BoxBody {
 /// [`REPLY_PAST_AT_MOST`] as gRPC answers it: INTERNAL, the house-form message, and an `unclear` teaching: the handler
 /// ran, so the caller reads back whatever it asked to change before it asks again. The product's to fix.
 fn refused(why: &str) -> http::Response<BoxBody> {
+    refusal(why).into_http()
+}
+
+/// [`REPLY_PAST_AT_MOST`]'s status.
+fn refusal(why: &str) -> tonic::Status {
     use anemnez_extension::teaching::{Teaching, Whose, status_details};
     let said = format!("{REPLY_PAST_AT_MOST}: the reply was held back, {why}");
     let expected = "a reply whose lists each hold at most the cap its descriptor states";
     let teaching = Teaching::unclear(REPLY_PAST_AT_MOST, expected, Whose::Operator);
     let details = status_details(tonic::Code::Internal as i32, &said, &teaching);
-    tonic::Status::with_details(tonic::Code::Internal, said, Bytes::from(details)).into_http()
+    tonic::Status::with_details(tonic::Code::Internal, said, Bytes::from(details))
 }
 
 #[cfg(test)]
 #[path = "reply_cap_tests.rs"]
-mod tests;
+pub(crate) mod tests;

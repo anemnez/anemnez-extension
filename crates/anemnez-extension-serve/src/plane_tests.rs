@@ -28,6 +28,39 @@ pub(crate) fn judged(role: Role) -> Judged {
     Accepted::new((), Peer::from_token([501, 501, 20, 501, 20, 41, 100_001, 7], code), role).judged().clone()
 }
 
+/// A service answering each request by one function, under a name of the rows' own where it is served.
+#[derive(Clone)]
+pub(crate) struct Handler(std::sync::Arc<Answers>);
+
+type Answers = dyn Fn(http::Request<tonic::body::BoxBody>) -> http::Response<tonic::body::BoxBody> + Send + Sync;
+
+impl Handler {
+    pub(crate) fn new(
+        answers: impl Fn(http::Request<tonic::body::BoxBody>) -> http::Response<tonic::body::BoxBody>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Handler {
+        Handler(std::sync::Arc::new(answers))
+    }
+}
+
+impl tonic::server::NamedService for Handler {
+    const NAME: &'static str = "rows.v1.Handler";
+}
+
+impl tower_service::Service<http::Request<tonic::body::BoxBody>> for Handler {
+    type Response = http::Response<tonic::body::BoxBody>;
+    type Error = std::convert::Infallible;
+    type Future = std::future::Ready<Result<Self::Response, Self::Error>>;
+    fn poll_ready(&mut self, _: &mut std::task::Context<'_>) -> std::task::Poll<Result<(), Self::Error>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+    fn call(&mut self, request: http::Request<tonic::body::BoxBody>) -> Self::Future {
+        std::future::ready(Ok((self.0)(request)))
+    }
+}
+
 /// A service that answers OK and keeps what the plane put on the request as a `T`: `Some(Some(t))` when it ran with one,
 /// `Some(None)` when it ran without, `None` when the plane refused before it.
 #[derive(Clone)]
@@ -45,16 +78,14 @@ impl<T: Clone> Seen<T> {
     }
 }
 
-impl<T: Clone + Send + Sync + 'static> tower_service::Service<http::Request<tonic::body::BoxBody>> for Seen<T> {
-    type Response = http::Response<tonic::body::BoxBody>;
-    type Error = std::convert::Infallible;
-    type Future = std::future::Ready<Result<Self::Response, Self::Error>>;
-    fn poll_ready(&mut self, _: &mut std::task::Context<'_>) -> std::task::Poll<Result<(), Self::Error>> {
-        std::task::Poll::Ready(Ok(()))
-    }
-    fn call(&mut self, request: http::Request<tonic::body::BoxBody>) -> Self::Future {
-        *self.0.lock().expect("seen") = Some(request.extensions().get::<T>().cloned());
-        std::future::ready(Ok(http::Response::new(tonic::body::empty_body())))
+impl<T: Clone + Send + Sync + 'static> Seen<T> {
+    /// The service that keeps each call's `T` here.
+    pub(crate) fn keeps(&self) -> Handler {
+        let seen = std::sync::Arc::clone(&self.0);
+        Handler::new(move |request| {
+            *seen.lock().expect("seen") = Some(request.extensions().get::<T>().cloned());
+            http::Response::new(tonic::body::empty_body())
+        })
     }
 }
 
@@ -70,7 +101,7 @@ pub(crate) async fn through<T: Clone + Send + Sync + 'static>(
     use tower_layer::Layer as _;
     use tower_service::Service as _;
     let seen = Seen::<T>::default();
-    let mut service = named_plane(Reads::default()).products(products).layer(seen.clone());
+    let mut service = named_plane(Reads::default()).products(products).layer(seen.keeps());
     let mut request = http::Request::builder()
         .uri(path)
         .header("content-type", "application/grpc")
@@ -416,7 +447,7 @@ async fn carried_land(
     use tower_service::Service as _;
 
     let seen = Seen::<Claimed>::default();
-    let mut service = layer.layer(seen.clone());
+    let mut service = layer.layer(seen.keeps());
     let mut metadata = tonic::metadata::MetadataMap::new();
     metadata.insert_bin(STAMP_METADATA_KEY, tonic::metadata::MetadataValue::from_bytes(&stamp(Some("K"))));
     let mut request = http::Request::builder().uri(LAND).body(tonic::body::empty_body()).expect("a request");
@@ -531,7 +562,7 @@ async fn bound_call(
     use tower_service::Service as _;
 
     let seen = Seen::<CarriedBound>::default();
-    let mut service = layer.layer(seen.clone());
+    let mut service = layer.layer(seen.keeps());
     let mut request = http::Request::builder().uri(path).body(tonic::body::empty_body()).expect("a request");
     request.extensions_mut().insert(carried(Some("node-b")));
     if let Some(bound) = bound {
@@ -1248,7 +1279,7 @@ pub(crate) async fn reaches(layer: &ApiPlaneLayer, judged: Judged, path: &str) -
     use tower_service::Service as _;
 
     let seen = Seen::<Claimed>::default();
-    let mut service = layer.layer(seen.clone());
+    let mut service = layer.layer(seen.keeps());
     let mut request = http::Request::builder().uri(path).body(tonic::body::empty_body()).expect("a request");
     request.extensions_mut().insert(judged);
     let response = service.call(request).await.expect("answered");
@@ -1325,7 +1356,7 @@ async fn an_unjudged_call_is_never_served_past_a_far_rule() {
     ];
     for (i, layer) in layers.into_iter().enumerate() {
         let seen = Seen::<Claimed>::default();
-        let mut service = layer.layer(seen.clone());
+        let mut service = layer.layer(seen.keeps());
         let mut request = http::Request::builder().uri(LAND).body(tonic::body::empty_body()).expect("a request");
         request.extensions_mut().insert(bound());
         let response = service.call(request).await.expect("answered");

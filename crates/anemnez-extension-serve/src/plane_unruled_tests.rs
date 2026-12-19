@@ -71,7 +71,7 @@ async fn a_carried_call_to_a_plane_with_no_far_rule_is_refused_and_a_local_one_s
     assert_eq!(unruled.far_rule(), None, "it names no far rule");
     let send = |judged: Judged| {
         let seen = Seen::<Claimed>::default();
-        let mut service = unruled.layer(seen.clone());
+        let mut service = unruled.layer(seen.keeps());
         async move {
             let mut request = http::Request::builder()
                 .uri(LAND)

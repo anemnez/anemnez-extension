@@ -60,9 +60,9 @@ pub use log_events::{
 pub use many::Family;
 pub use per_caller::{HIDDEN_METADATA_KEY, HeldTo, Visible};
 pub use plane::{
-    ApiPlaneLayer, Binder, BoundDecided, CarriedBound, Claimed, ClaimedMethods, ClaimedWrites, Far, FarSaid, HttpReads,
-    LOCAL_NODE, ProductCaller, ProductCallers, Reads, Said, WouldRefuse, answer_refusal, api_admits, bound_admits,
-    carried_admits, carried_claim, is_grpc, plane_admits, product_admits, said_on,
+    ApiPlaneLayer, AsDirect, Binder, BoundDecided, CarriedBound, Claimed, ClaimedMethods, ClaimedWrites, Far, FarSaid,
+    HttpReads, LOCAL_NODE, ProductCaller, ProductCallers, Reads, Said, WouldRefuse, answer_refusal, api_admits,
+    bound_admits, carried_admits, carried_claim, is_grpc, plane_admits, product_admits, said_on,
 };
 pub use principal::{
     Absent, Admitted, ByDoor, Carried, Door, KeyRecord, Keys, MemoryNonces, Nonces, PublishedKey, UNPUBLISHED,

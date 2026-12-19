@@ -859,6 +859,10 @@ pub use far::{
 };
 pub(crate) use far::{FarRule, Unruled};
 
+#[path = "plane_direct.rs"]
+mod direct;
+pub use direct::AsDirect;
+
 /// The API plane's rules as a layer on the product's server: each call is admitted by [`api_admits`] and
 /// [`carried_admits`] or answered PERMISSION_DENIED with the refusal's name and why ([`said`]), before any service
 /// sees it.
@@ -873,6 +877,9 @@ pub struct ApiPlaneLayer {
     far: Option<FarRule>,
     unruled: Unruled,
     visible: Option<Visible>,
+    /// What the layers under this one hold a method to, for a call judged as a direct one ([`AsDirect`]).
+    resources: crate::resource::Resources,
+    caps: crate::reply_cap::ReplyCapLayer,
 }
 
 impl ApiPlaneLayer {
@@ -889,6 +896,8 @@ impl ApiPlaneLayer {
             far: None,
             unruled: Unruled::default(),
             visible: None,
+            resources: crate::resource::Resources::default(),
+            caps: crate::reply_cap::ReplyCapLayer::default(),
         }
     }
 
@@ -903,6 +912,15 @@ impl ApiPlaneLayer {
     /// The same, judged by `visible` when there is one: what [`crate::serve`] hands from the faces' Describe.
     pub(crate) fn visible_of(self, visible: Option<Visible>) -> ApiPlaneLayer {
         ApiPlaneLayer { visible, ..self }
+    }
+
+    /// The same, knowing the layers it serves over: each method's resource and its reply's caps, for a call judged as a
+    /// direct one ([`AsDirect`]).
+    pub(crate) fn over(
+        self,
+        (resource, caps): &(crate::resource::ResourceLayer, crate::reply_cap::ReplyCapLayer),
+    ) -> ApiPlaneLayer {
+        ApiPlaneLayer { resources: resource.resources().clone(), caps: caps.clone(), ..self }
     }
 
     /// The same, reading a carried `Events/Call`'s body within [`crate::digest::BODY_WITHIN`] on `clock`, past it refused
@@ -983,18 +1001,7 @@ impl<S> tower_layer::Layer<S> for ApiPlaneLayer {
     type Service = ApiPlaneService<S>;
 
     fn layer(&self, inner: S) -> ApiPlaneService<S> {
-        ApiPlaneService {
-            inner,
-            clock: self.clock.clone(),
-            reads: self.reads.clone(),
-            claimed: self.claimed.clone(),
-            http_reads: self.http_reads.clone(),
-            products: self.products.clone(),
-            bound: self.bound.clone(),
-            far: self.far.clone(),
-            unruled: self.unruled.clone(),
-            visible: self.visible.clone(),
-        }
+        ApiPlaneService { inner, rules: Arc::new(self.clone()) }
     }
 }
 
@@ -1008,18 +1015,11 @@ enum Admitted {
 #[derive(Clone, Debug)]
 pub struct ApiPlaneService<S> {
     inner: S,
-    clock: BodyClock,
-    reads: Reads,
-    claimed: ClaimedWrites,
-    http_reads: HttpReads,
-    products: ProductCallers,
-    bound: BoundDecided,
-    far: Option<FarRule>,
-    unruled: Unruled,
-    visible: Option<Visible>,
+    /// Shared with every call's [`AsDirect`], so a method is judged by one copy of the rules however it is reached.
+    rules: Arc<ApiPlaneLayer>,
 }
 
-impl<S> ApiPlaneService<S> {
+impl ApiPlaneLayer {
     /// The rules that stand before every other, in their order: whose call may go on at all, and to what.
     fn first_rules(&self, request: &http::Request<BoxBody>) -> Result<(), &'static str> {
         let path = request.uri().path();
@@ -1039,36 +1039,12 @@ impl<S> ApiPlaneService<S> {
         // whoever calls, before any rule that reads the offered methods alone.
         self.reads.offers(path)
     }
-}
 
-type BoxFuture<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'static>>;
-
-impl<S> tower_service::Service<http::Request<BoxBody>> for ApiPlaneService<S>
-where
-    S: tower_service::Service<http::Request<BoxBody>, Response = http::Response<BoxBody>> + Clone + Send + 'static,
-    S::Future: Send + 'static,
-    S::Error: Send + 'static,
-{
-    type Response = http::Response<BoxBody>;
-    type Error = S::Error;
-    type Future = futures_util::future::Either<
-        std::future::Ready<Result<http::Response<BoxBody>, S::Error>>,
-        futures_util::future::Either<S::Future, BoxFuture<Result<http::Response<BoxBody>, S::Error>>>,
-    >;
-
-    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        self.inner.poll_ready(cx)
-    }
-
-    /// Decided before the inner service is touched, so the inner that was polled ready serves an admitted
-    /// call itself, with no clone and no box. The one exception is a carried `Events/Call` no other rule admits: its
-    /// body is read first, as the digest layer reads it (at most [`MAX_REQUEST`]), and admitted by its request's kind
-    /// ([`carried_call_admits`]), the polled inner taken for it and a clone left in its place (tower's rule).
-    fn call(&mut self, mut request: http::Request<BoxBody>) -> Self::Future {
-        use futures_util::future::Either;
-        if let Err(name) = self.first_rules(&request) {
-            return Either::Left(std::future::ready(Ok(forbidden(request.headers(), name, request.uri().path()))));
-        }
+    /// Every rule, in order, on `request`, whose path names the method judged: what an admitted call carries, or its
+    /// refusal. A bound this plane didn't seal is taken off it. The one judgment of a call that arrived and of one
+    /// [`AsDirect`] asks about.
+    fn judge(&self, request: &mut http::Request<BoxBody>) -> Result<(Option<Admitted>, Option<HeldTo>), &'static str> {
+        self.first_rules(request)?;
         // A bound this plane didn't seal is removed before anything reads it: the rules below, and the product's own
         // service (D m/44694).
         if request
@@ -1110,10 +1086,39 @@ where
         };
         // Admitted so far, a call to an offered method of a per-caller product is admitted by the one judgment its
         // Describe shows by, or refused with the why it is hidden with (shown-is-the-admission).
-        let admitted = admitted.and_then(|admitted| {
+        admitted.and_then(|admitted| {
             let product = matches!(admitted, Some(Admitted::Product(_)));
-            held(self.visible.as_ref(), &request, product).map(|held| (admitted, held))
-        });
+            held(self.visible.as_ref(), request, product).map(|held| (admitted, held))
+        })
+    }
+}
+
+type BoxFuture<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'static>>;
+
+impl<S> tower_service::Service<http::Request<BoxBody>> for ApiPlaneService<S>
+where
+    S: tower_service::Service<http::Request<BoxBody>, Response = http::Response<BoxBody>> + Clone + Send + 'static,
+    S::Future: Send + 'static,
+    S::Error: Send + 'static,
+{
+    type Response = http::Response<BoxBody>;
+    type Error = S::Error;
+    type Future = futures_util::future::Either<
+        std::future::Ready<Result<http::Response<BoxBody>, S::Error>>,
+        futures_util::future::Either<S::Future, BoxFuture<Result<http::Response<BoxBody>, S::Error>>>,
+    >;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    /// Decided before the inner service is touched, so the inner that was polled ready serves an admitted
+    /// call itself, with no clone and no box. The one exception is a carried `Events/Call` no other rule admits: its
+    /// body is read first, as the digest layer reads it (at most [`MAX_REQUEST`]), and admitted by its request's kind
+    /// ([`carried_call_admits`]), the polled inner taken for it and a clone left in its place (tower's rule).
+    fn call(&mut self, mut request: http::Request<BoxBody>) -> Self::Future {
+        use futures_util::future::Either;
+        let admitted = self.rules.judge(&mut request);
         // A carried caller's or a house reader's Events/Call, refused only for its path, is admitted by its request's
         // kind: the refusal it would hear otherwise is its role's own.
         let by_kind = match request.extensions().get::<Judged>().map(|j| j.role) {
@@ -1121,12 +1126,12 @@ where
             Some(Role::HouseReader) => Some(PlaneRefusal::HouseReadsFacesOnly.name()),
             _ => None,
         }
-        .filter(|_| request.uri().path() == CALL_METHOD && self.clock.0.is_some());
+        .filter(|_| request.uri().path() == CALL_METHOD && self.rules.clock.0.is_some());
         match admitted {
             Err(name) if by_kind == Some(name) => {
                 let clone = self.inner.clone();
                 let mut inner = std::mem::replace(&mut self.inner, clone);
-                let clock = self.clock.clone();
+                let clock = self.rules.clock.clone();
                 Either::Right(Either::Right(Box::pin(async move {
                     let (parts, body) = request.into_parts();
                     let bytes = match buffered(body, &clock).await {
@@ -1152,22 +1157,28 @@ where
                 })))
             }
             Err(name) => Either::Left(std::future::ready(Ok(forbidden(request.headers(), name, request.uri().path())))),
-            Ok((admitted, held)) => {
-                if let Some(held) = held {
-                    request.extensions_mut().insert(held);
-                }
-                match admitted {
-                    Some(Admitted::Claimed(claimed)) => {
-                        request.extensions_mut().insert(claimed);
-                    }
-                    Some(Admitted::Product(caller)) => {
-                        request.extensions_mut().insert(caller);
-                    }
-                    None => {}
-                }
+            Ok(admitted) => {
+                carry(request.extensions_mut(), admitted);
+                request.extensions_mut().insert(AsDirect::of_plane(&self.rules));
                 Either::Right(Either::Left(self.inner.call(request)))
             }
         }
+    }
+}
+
+/// What the plane found of an admitted call, put on its request for the product's handler.
+fn carry(extensions: &mut http::Extensions, (admitted, held): (Option<Admitted>, Option<HeldTo>)) {
+    if let Some(held) = held {
+        extensions.insert(held);
+    }
+    match admitted {
+        Some(Admitted::Claimed(claimed)) => {
+            extensions.insert(claimed);
+        }
+        Some(Admitted::Product(caller)) => {
+            extensions.insert(caller);
+        }
+        None => {}
     }
 }
 

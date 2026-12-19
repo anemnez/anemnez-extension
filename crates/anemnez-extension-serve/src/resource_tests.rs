@@ -25,11 +25,11 @@ fn ld(field: u32, bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-const OPEN: &str = "/test.v1.Forge/Open";
+pub(crate) const OPEN: &str = "/test.v1.Forge/Open";
 const LIST: &str = "/test.v1.Forge/List";
 
 /// A forge's descriptor: `Open` names its resource by `template` from `Req { owner = 1, repo = 2 }`; `List` names none.
-fn forge(template: &str) -> Vec<u8> {
+pub(crate) fn forge(template: &str) -> Vec<u8> {
     use prost_types::field_descriptor_proto::{Label, Type};
     let field = |name: &str, number| prost_types::FieldDescriptorProto {
         name: Some(name.into()),
@@ -76,7 +76,7 @@ fn forge(template: &str) -> Vec<u8> {
 }
 
 /// A request's message, `owner` then `repo`, as one uncompressed gRPC frame.
-fn framed(owner: &str, repo: &str) -> Bytes {
+pub(crate) fn framed(owner: &str, repo: &str) -> Bytes {
     let mut message = ld(1, owner.as_bytes());
     message.extend(ld(2, repo.as_bytes()));
     let mut out = vec![0];
@@ -113,7 +113,7 @@ impl tower_service::Service<http::Request<BoxBody>> for Handler {
     }
 }
 
-fn host() -> BTreeMap<String, String> {
+pub(crate) fn host() -> BTreeMap<String, String> {
     BTreeMap::from([("host".to_owned(), "github.com".to_owned())])
 }
 

@@ -56,7 +56,7 @@ async fn the_layer_lets_a_carried_get_reach_a_declared_http_read_alone() {
     use tower_service::Service as _;
     async fn sent(layer: &ApiPlaneLayer, method: http::Method, path: &str) -> (http::StatusCode, bool) {
         let seen = Seen::<Judged>::default();
-        let mut service = layer.layer(seen.clone());
+        let mut service = layer.layer(seen.keeps());
         let mut request =
             http::Request::builder().method(method).uri(path).body(tonic::body::empty_body()).expect("a request");
         request.extensions_mut().insert(carried(Some("node-b")));

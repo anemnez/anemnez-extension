@@ -78,23 +78,6 @@ fn seen(reply: &pb::DescribeReply) -> Vec<(String, bool, String)> {
         .collect()
 }
 
-/// A service that answers OK and keeps the [`HeldTo`] the plane put on the request: `Some(..)` when it ran.
-#[derive(Clone, Default)]
-struct Kept(Arc<std::sync::Mutex<Option<Option<HeldTo>>>>);
-
-impl tower_service::Service<http::Request<BoxBody>> for Kept {
-    type Response = http::Response<BoxBody>;
-    type Error = std::convert::Infallible;
-    type Future = std::future::Ready<Result<Self::Response, Self::Error>>;
-    fn poll_ready(&mut self, _: &mut std::task::Context<'_>) -> std::task::Poll<Result<(), Self::Error>> {
-        std::task::Poll::Ready(Ok(()))
-    }
-    fn call(&mut self, request: http::Request<BoxBody>) -> Self::Future {
-        *self.0.lock().expect("kept") = Some(request.extensions().get::<HeldTo>().copied());
-        std::future::ready(Ok(http::Response::new(tonic::body::empty_body())))
-    }
-}
-
 /// A call to Land from `role`, stamped or not, through a plane whose reads are `descriptor`'s, judging by `visible`: the
 /// refusal's message, if it was refused, and what the product's service was handed, if it ran.
 async fn called(
@@ -105,13 +88,16 @@ async fn called(
 ) -> (Option<String>, Option<Option<HeldTo>>) {
     use tower_layer::Layer as _;
     use tower_service::Service as _;
-    let kept = Kept::default();
+    let kept = Arc::new(std::sync::Mutex::new(None));
+    let keeping = Arc::clone(&kept);
+    let keeps = crate::plane_tests::Handler::new(move |request| {
+        *keeping.lock().expect("kept") = Some(request.extensions().get::<HeldTo>().copied());
+        http::Response::new(tonic::body::empty_body())
+    });
     // The plane names its far rule, admitting the one method these rows call, so a carried call reaches the rules
     // they judge (since NO_FAR_RULE_ENFORCED, a plane naming none refuses it first).
-    let mut service = ApiPlaneLayer::new(Reads::of(descriptor))
-        .visible(visible)
-        .far(crate::plane::Far::Named(&[LAND]))
-        .layer(kept.clone());
+    let mut service =
+        ApiPlaneLayer::new(Reads::of(descriptor)).visible(visible).far(crate::plane::Far::Named(&[LAND])).layer(keeps);
     let mut request = http::Request::builder()
         .uri(LAND)
         .header("content-type", "application/grpc")
@@ -125,7 +111,7 @@ async fn called(
     request.extensions_mut().insert::<Judged>(crate::plane_tests::judged(role));
     let response = service.call(request).await.expect("answered");
     let said = tonic::Status::from_header_map(response.headers()).map(|s| s.message().to_owned());
-    let ran = kept.0.lock().expect("kept").take();
+    let ran = kept.lock().expect("kept").take();
     (said, ran)
 }
 
