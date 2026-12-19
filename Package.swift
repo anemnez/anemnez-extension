@@ -18,6 +18,9 @@ let package = Package(
         // A product's Health, read from a face: its first screen, before it knows anything of its product (APP_FORM.md
         // §2 row 2).
         .library(name: "AnemnezHealth", targets: ["AnemnezHealth"]),
+        // What every face shows a person the same way, Markdown first (CONTRACT.md §4b). Its own product, so a face that
+        // shows none builds no Markdown engine.
+        .library(name: "AnemnezViews", targets: ["AnemnezViews"]),
         // A face's own protos import the extension's (options.proto): grpc-swift-protobuf's generator sees only the
         // target's own directory, so this writes them there from the pinned anemnez-extension, the one writer
         // (ergon:M/swift-protos-plugin; W m/83888).
@@ -33,6 +36,8 @@ let package = Package(
         .package(url: "ssh://git@github.com/anemnez/hydramq-message-swift.git", revision: "27ed192af4a5f4483f4ceacc96ea4f24d6ea469a"),
         // The house's one Swift test clock (rule 3; M m/33939), for the host's rows only, at ergon's pin.
         .package(url: "ssh://git@github.com/anemnez/anemnez-clock.git", revision: "208671ed52c8"),
+        // The Markdown engine (MIT), AnemnezViews' alone: no type of it is in that target's API, so it can be replaced.
+        .package(url: "https://github.com/gonzalezreal/textual.git", exact: "0.5.0"),
     ],
     targets: [
         .target(
@@ -69,6 +74,16 @@ let package = Package(
             plugins: [
                 .plugin(name: "GRPCProtobufGenerator", package: "grpc-swift-protobuf"),
             ]
+        ),
+        .target(
+            name: "AnemnezViews",
+            dependencies: [.product(name: "Textual", package: "textual")],
+            path: "swift/Sources/AnemnezViews"
+        ),
+        .testTarget(
+            name: "AnemnezViewsTests",
+            dependencies: ["AnemnezViews"],
+            path: "swift/Tests/AnemnezViewsTests"
         ),
         // What anemnez-protos writes, pure: its rows run here, and the plugin links the same file.
         .target(name: "AnemnezProtosCore", path: "swift/Sources/AnemnezProtosCore"),

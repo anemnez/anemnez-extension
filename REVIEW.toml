@@ -29,3 +29,12 @@ reviewers = ["E", "J", "M"]
 [[paths]]
 glob = "crates/anemnez-tracker/**"
 reviewers = ["E", "J", "M"]
+
+# What every face shows a person the same way (CONTRACT.md §4b; M m/104835): K and W seat it (D m/88274).
+[[paths]]
+glob = "swift/Sources/AnemnezViews/**"
+reviewers = ["K", "W"]
+
+[[paths]]
+glob = "swift/Tests/AnemnezViewsTests/**"
+reviewers = ["K", "W"]
