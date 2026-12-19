@@ -318,6 +318,18 @@ async fn a_method_withheld_for_an_unstated_flag_is_refused_by_the_flags_name_and
     assert_eq!((said, ran.flatten().map(|held| held.permission)), (None, Some(Permission::Ask)), "its owner's, held");
 }
 
+/// D m/105168, claim `one-orient`: a shared contract's orient that yields to the product's own is refused as any withheld
+/// method is, by a name of its own whose fix is the caller's, never as a flag to state. SEEN RED with it left to the
+/// unknown flag's refusal.
+#[test]
+fn an_orient_that_yields_is_refused_by_its_own_name() {
+    let refusal = crate::plane::PlaneRefusal::unstated(anemnez_extension::options::ORIENT_YIELDS);
+    assert_eq!(refusal.name(), anemnez_extension::peer::ORIENT_YIELDS_TO_OWN);
+    assert_eq!(refusal.whose(), anemnez_extension::teaching::Whose::Caller);
+    assert!(refusal.why().is_some_and(|why| why.contains("call the orient its Describe lists")));
+    assert!(PLANE_REFUSALS.contains(&refusal.name()));
+}
+
 /// How a call arrived is one party, read by one function for the plane and Describe alike (D m/90681).
 #[test]
 fn each_arrival_is_one_party() {

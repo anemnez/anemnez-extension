@@ -63,6 +63,8 @@ pub fn daemon_info_plist(product: &str) -> Result<String, String> {
     ))
 }
 
+pub mod seal;
+
 /// The refusal of a value spliced into a requirement that isn't plain (J m/29701).
 pub const IDENTIFIER_NOT_PLAIN: &str = "identifier-not-plain";
 

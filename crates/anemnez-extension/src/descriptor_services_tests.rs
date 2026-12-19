@@ -395,3 +395,65 @@ fn a_descriptor_without_stated_by_lists_as_before() {
         assert!(tools.iter().any(|t| t == "forge_gc") && tools.iter().any(|t| t == "land"), "{tools:?}");
     }
 }
+
+/// D m/105168 and m/105227, claim `one-orient`: a product carrying Manage's orient beside its own offers its own alone, in
+/// either order, under either name, and the tool `orient` is free for it; Manage's is withheld. With none of its own,
+/// Manage's is its orient; two of its own are refused still, and one of its own left unmarked is refused with the fix.
+/// SEEN RED on main (`orient-twice`, and `flattened-name-twice` for the two named Orient).
+#[test]
+fn a_products_own_orient_is_the_one_offered_in_either_order() {
+    use prost::Message as _;
+    use prost_types::{FileDescriptorProto, ServiceDescriptorProto};
+    let method = |name: &str, orient: bool| {
+        let bound = Some(wire::Result { shape: Some(wire::Shape::Bound(1)) });
+        let options = wire::MethodOptions { orient, effect: 1, result: bound, ..super::tests::good() };
+        super::tests::method(name, ".herald.v2.OrientRequest", ".herald.v2.LandReply", Some(&options))
+    };
+    let manages = {
+        let options = super::tests::ld(SERVICE_OPTIONS_FIELD, &manage().encode_to_vec());
+        let mut service = ServiceDescriptorProto { name: Some("Manage".into()), ..Default::default() }.encode_to_vec();
+        service.extend(super::tests::ld(2, &method("Orient", true)));
+        service.extend(super::tests::ld(3, &options));
+        let mut file = FileDescriptorProto {
+            name: Some("anemnez/service/v1/manage.proto".into()),
+            package: Some("anemnez.service.v1".into()),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        file.extend(super::tests::ld(6, &service));
+        super::tests::ld(1, &file)
+    };
+    // The product with `own`'s methods (a name, and whether it is marked), read with Manage named after and before it.
+    let both = |own: &[(&str, bool)]| {
+        let methods = own.iter().map(|(name, marked)| method(name, *marked)).collect();
+        let mine = super::tests::served_set(vec![("Herald", Some(&herald()), methods)]);
+        [[mine.clone(), manages.clone()].concat(), [manages.clone(), mine].concat()]
+            .map(|set| crate::descriptor::check_offered(&set))
+    };
+    let theirs = "/anemnez.service.v1.Manage/Orient";
+    for name in ["Orient", "Now"] {
+        for offered in both(&[(name, true)]) {
+            let offered = offered.unwrap_or_else(|refused| panic!("{name}: {refused:?}"));
+            let paths: Vec<&str> = offered.methods.iter().map(|m| m.path.as_str()).collect();
+            assert_eq!(paths, [format!("/herald.v2.Herald/{name}")]);
+            let withheld: Vec<(&str, &str)> = offered.withheld.iter().map(|w| (w.path.as_str(), w.flag)).collect();
+            assert_eq!(withheld, [(theirs, crate::options::ORIENT_YIELDS)]);
+        }
+    }
+    for offered in both(&[("Status", false)]) {
+        let offered = offered.expect("Manage's is its orient");
+        assert!(offered.methods.iter().any(|m| m.path == theirs && m.options.orient));
+        assert!(offered.withheld.is_empty());
+    }
+    let mine = || "/herald.v2.Herald/Orient".to_owned();
+    for twice in both(&[("Orient", true), ("Now", true)]) {
+        let named = DescriptorRefusal::OrientTwice(mine(), "/herald.v2.Herald/Now".into());
+        assert_eq!(twice.expect_err("two of its own"), [named]);
+    }
+    for unmarked in both(&[("Orient", false)]) {
+        let said: Vec<String> = unmarked.expect_err("unmarked").iter().map(ToString::to_string).collect();
+        let [said] = said.as_slice() else { panic!("{said:?}") };
+        assert!(said.starts_with("/herald.v2.Herald/Orient: flattened-name-twice: "), "{said}");
+        assert!(said.contains("mark this method `orient`"), "its fix: {said}");
+    }
+}

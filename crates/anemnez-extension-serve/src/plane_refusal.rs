@@ -1,12 +1,13 @@
 //! Every refusal the API plane answers, as one closed list: its name on the wire, why, and whose it is to fix.
 
+use anemnez_extension::options::ORIENT_YIELDS;
 use anemnez_extension::peer::{
     BOUND_DECIDED_NOT_A_METHOD, CARRIED_CLAIM_NOT_A_LANE, CARRIED_NO_PREFACE, CARRIED_WRITE_UNBOUND,
     CLAIMED_METHOD_NOT_A_READ_OR_WRITE, CLAIMED_WRITE_NOT_A_WRITE, CONFIG_UNSERVED, DESCRIPTOR_UNCHECKED,
     FABRICD_READS_DESCRIBE_ONLY, FAR_CALLER_NOT_HOUSE, HOUSE_READS_FACES_ONLY, JOBS_UNSERVED, LOGS_UNSERVED,
-    NOT_JUDGED, PRODUCT_CALLER_CONFINED, PRODUCT_CALLER_NOT_ALLOWED, PRODUCT_CALLER_STAMPED, PRODUCT_CALLER_UNPROVEN,
-    PRODUCT_CALLER_UNTRUSTED, PRODUCT_CALLERS_NOT_A_PRODUCT_METHOD, PRODUCT_CALLERS_TWICE, PRODUCT_CALLERS_UNNAMED,
-    REMOTE_PLANE_NO_FAR_RULE, RESOURCES_UNSERVED, STAMP_NOT_FROM_AGORA,
+    NOT_JUDGED, ORIENT_YIELDS_TO_OWN, PRODUCT_CALLER_CONFINED, PRODUCT_CALLER_NOT_ALLOWED, PRODUCT_CALLER_STAMPED,
+    PRODUCT_CALLER_UNPROVEN, PRODUCT_CALLER_UNTRUSTED, PRODUCT_CALLERS_NOT_A_PRODUCT_METHOD, PRODUCT_CALLERS_TWICE,
+    PRODUCT_CALLERS_UNNAMED, REMOTE_PLANE_NO_FAR_RULE, RESOURCES_UNSERVED, STAMP_NOT_FROM_AGORA,
 };
 use anemnez_extension::teaching::Whose;
 use anemnez_extension::visible;
@@ -48,6 +49,7 @@ pub enum PlaneRefusal {
     JobsUnserved,
     LogsUnserved,
     ResourcesUnserved,
+    OrientYieldsToOwn,
 }
 
 impl PlaneRefusal {
@@ -57,7 +59,7 @@ impl PlaneRefusal {
 }
 
 /// Every refusal, held here sized so [`PLANE_REFUSALS`] can be built at compile time; only its length is private.
-pub(super) const REFUSALS: [PlaneRefusal; 31] = [
+pub(super) const REFUSALS: [PlaneRefusal; 32] = [
     PlaneRefusal::NotJudged,
     PlaneRefusal::FabricdReadsDescribeOnly,
     PlaneRefusal::StampNotFromAgora,
@@ -89,6 +91,7 @@ pub(super) const REFUSALS: [PlaneRefusal; 31] = [
     PlaneRefusal::JobsUnserved,
     PlaneRefusal::LogsUnserved,
     PlaneRefusal::ResourcesUnserved,
+    PlaneRefusal::OrientYieldsToOwn,
 ];
 
 impl PlaneRefusal {
@@ -127,6 +130,7 @@ impl PlaneRefusal {
             PlaneRefusal::JobsUnserved => JOBS_UNSERVED,
             PlaneRefusal::LogsUnserved => LOGS_UNSERVED,
             PlaneRefusal::ResourcesUnserved => RESOURCES_UNSERVED,
+            PlaneRefusal::OrientYieldsToOwn => ORIENT_YIELDS_TO_OWN,
         }
     }
 
@@ -225,7 +229,8 @@ impl PlaneRefusal {
             PlaneRefusal::ConfigUnserved
             | PlaneRefusal::JobsUnserved
             | PlaneRefusal::LogsUnserved
-            | PlaneRefusal::ResourcesUnserved => self.why_withheld(),
+            | PlaneRefusal::ResourcesUnserved
+            | PlaneRefusal::OrientYieldsToOwn => self.why_withheld(),
         }
     }
 
@@ -247,6 +252,10 @@ impl PlaneRefusal {
             PlaneRefusal::ResourcesUnserved => Some(
                 "this product declares this method and doesn't offer it: its own service doesn't state `resources_served`. Its \
                  build states `resources_served: true` there once it hands in its stores; until then no face lists it",
+            ),
+            PlaneRefusal::OrientYieldsToOwn => Some(
+                "this product marks an orient of its own, and a product has one, so this shared one isn't offered: call the \
+                 orient its Describe lists",
             ),
             _ => None,
         }
@@ -287,7 +296,8 @@ impl PlaneRefusal {
             | PlaneRefusal::NotForProduct
             | PlaneRefusal::NotListed
             | PlaneRefusal::DeniedByDefault
-            | PlaneRefusal::DeniedByGrant => Whose::Caller,
+            | PlaneRefusal::DeniedByGrant
+            | PlaneRefusal::OrientYieldsToOwn => Whose::Caller,
         }
     }
 
@@ -325,17 +335,19 @@ impl PlaneRefusal {
             | PlaneRefusal::ConfigUnserved
             | PlaneRefusal::JobsUnserved
             | PlaneRefusal::LogsUnserved
-            | PlaneRefusal::ResourcesUnserved => self.name(),
+            | PlaneRefusal::ResourcesUnserved
+            | PlaneRefusal::OrientYieldsToOwn => self.name(),
         }
     }
 
-    /// The refusal of a method withheld for `flag`, one of [`STATED_BY_FLAGS`](anemnez_extension::options::STATED_BY_FLAGS).
-    pub(super) fn unstated(flag: &str) -> PlaneRefusal {
+    /// The refusal of a method withheld for `flag`, as `Withheld::flag` says it.
+    pub(crate) fn unstated(flag: &str) -> PlaneRefusal {
         match flag {
             "config_served" => PlaneRefusal::ConfigUnserved,
             "jobs_served" => PlaneRefusal::JobsUnserved,
             "logs_served" => PlaneRefusal::LogsUnserved,
             "resources_served" => PlaneRefusal::ResourcesUnserved,
+            ORIENT_YIELDS => PlaneRefusal::OrientYieldsToOwn,
             // A flag a newer kernel knows and this plane doesn't: refused still, never served.
             _ => PlaneRefusal::NotListed,
         }

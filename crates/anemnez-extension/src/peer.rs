@@ -42,6 +42,8 @@ pub const JOBS_UNSERVED: &str = "jobs-unserved";
 pub const LOGS_UNSERVED: &str = "logs-unserved";
 /// The same for `resources_served`.
 pub const RESOURCES_UNSERVED: &str = "resources-unserved";
+/// A shared contract's orient called where the product marks one of its own, which is the one it offers.
+pub const ORIENT_YIELDS_TO_OWN: &str = "orient-yields-to-own";
 /// A carried caller with no house preface, on a plane whose far rule admits house products alone to the method.
 pub const FAR_CALLER_NOT_HOUSE: &str = "far-caller-not-house";
 /// A carried call to an API plane whose product names no far rule (D m/83077; ergon:M/remote-plane-one-authorize): its

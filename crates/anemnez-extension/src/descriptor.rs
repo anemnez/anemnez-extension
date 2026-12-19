@@ -19,7 +19,7 @@ use crate::resource_from::Template;
 
 #[path = "descriptor_stated.rs"]
 mod stated;
-use stated::{flattened_twice, partitioned};
+use stated::{flattened_twice, orient_yielding, partitioned};
 
 /// The extension field number of `anemnez_method` on `google.protobuf.MethodOptions`.
 pub const METHOD_OPTIONS_FIELD: u32 = 51701;
@@ -731,7 +731,8 @@ pub struct Offered {
 pub struct Withheld {
     /// `/<package>.<Service>/<Method>`.
     pub path: String,
-    /// The first flag it needs that isn't stated: one of [`STATED_BY_FLAGS`](crate::options::STATED_BY_FLAGS).
+    /// The first flag it needs that isn't stated: one of [`STATED_BY_FLAGS`](crate::options::STATED_BY_FLAGS); or
+    /// [`ORIENT_YIELDS`](crate::options::ORIENT_YIELDS), a shared contract's orient beside the product's own.
     pub flag: &'static str,
 }
 
@@ -747,8 +748,8 @@ pub fn check_offered(file_descriptor_set: &[u8]) -> Result<Offered, Vec<Descript
     let raw_files = repeated(file_descriptor_set, 1).map_err(|why| vec![DescriptorRefusal::Malformed(why.into())])?;
     let mut methods = Vec::new();
     let mut refused = Vec::new();
-    // The first method marked orient, by path: a second is refused naming both (orient-twice).
-    let mut orient: Option<String> = None;
+    // Each method marked orient, by path: one per service kind, and the product's own before a shared contract's.
+    let mut orients: Vec<String> = Vec::new();
     if raw_files.len() != set.file.len() {
         return Err(vec![files_mismatch(set.file.len(), raw_files.len())]);
     }
@@ -784,13 +785,9 @@ pub fn check_offered(file_descriptor_set: &[u8]) -> Result<Offered, Vec<Descript
                     Ok((options, ..)) if options.orient && streams => {
                         refused.push(DescriptorRefusal::OrientStreams(path));
                     }
-                    Ok((options, ..)) if options.orient && orient.is_some() => {
-                        let first = orient.clone().unwrap_or_default();
-                        refused.push(DescriptorRefusal::OrientTwice(first, path));
-                    }
                     Ok((options, route_key, resource_from)) => {
                         if options.orient {
-                            orient = Some(path.clone());
+                            orients.push(path.clone());
                         }
                         methods.push(Method {
                             path,
@@ -837,7 +834,8 @@ pub fn check_offered(file_descriptor_set: &[u8]) -> Result<Offered, Vec<Descript
     }
     refused.extend(several_contracts_refused(file_descriptor_set));
     let served = services_of(file_descriptor_set).unwrap_or_default();
-    let offered = partitioned(methods, &served);
+    let yielding = orient_yielding(&orients, &served, &mut refused);
+    let offered = partitioned(methods, &served, yielding);
     refused.extend(flattened_twice(&served, &offered.methods));
     if refused.is_empty() { Ok(offered) } else { Err(refused) }
 }
@@ -1245,9 +1243,15 @@ fn flattened_twice_said(name: &str, first: &str, second: &str) -> String {
     match (first.starts_with(&manage), second.starts_with(&manage)) {
         (true, false) | (false, true) => {
             let own = if first.starts_with(&manage) { second } else { first };
+            // An orient of the product's own is what Manage's yields to, once it is marked (D m/105227).
+            let fix = if name == "orient" {
+                "mark this method `orient`, so it is the product's and Manage's yields, or rename it"
+            } else {
+                "rename this method"
+            };
             format!(
                 "{own}: flattened-name-twice: the tool {name} is the SDK's Manage's, a shared verb every product serves \
-                 under that name; rename this method"
+                 under that name; {fix}"
             )
         }
         _ => format!(

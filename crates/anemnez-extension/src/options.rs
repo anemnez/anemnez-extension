@@ -377,6 +377,10 @@ pub struct MethodOptions {
 /// contract (CONTRACT.md §7). Any other name is refused at `check_descriptor`, `stated-by-unknown`.
 pub const STATED_BY_FLAGS: [&str; 4] = ["config_served", "jobs_served", "logs_served", "resources_served"];
 
+/// What a shared contract's orient is withheld for where the product marks one of its own (CONTRACT.md `#one-orient`;
+/// D m/105168): no flag to state, so never one of [`STATED_BY_FLAGS`].
+pub const ORIENT_YIELDS: &str = "orient-yields";
+
 impl ServiceOptions {
     /// Whether this (own) service states `flag`, one of [`STATED_BY_FLAGS`]; any other name reads as unstated.
     #[must_use]

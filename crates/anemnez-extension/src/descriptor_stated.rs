@@ -3,7 +3,7 @@
 //! under one flattened name.
 
 use super::{DescriptorRefusal, Method, Offered, Served, Withheld};
-use crate::options::STATED_BY_FLAGS;
+use crate::options::{ORIENT_YIELDS, STATED_BY_FLAGS};
 
 /// D's must [listed-only-where-it-runs] (m/94616): a shared contract's method is offered, so listed and described on
 /// every face, only where the product's own service states what serves it, never a tool that answers Unimplemented.
@@ -33,11 +33,33 @@ fn unstated_for(method: &Method, served: &[Served]) -> Option<&'static str> {
     needs.filter(|flag| unstated(flag)).find_map(|flag| STATED_BY_FLAGS.iter().copied().find(|known| *known == flag))
 }
 
-/// `methods` as what is offered and what is withheld, each withheld one with its first unstated flag.
-pub(super) fn partitioned(methods: Vec<Method>, served: &[Served]) -> Offered {
+/// The one orient of a descriptor marking `orients` (CONTRACT.md `#one-orient`; D m/105168): the product's own before a
+/// shared contract's, whichever the descriptor names first. Answers the shared one that yields to it, and refuses two of
+/// the product's own, or two shared ones, into `refused` (`orient-twice`).
+pub(super) fn orient_yielding<'o>(
+    orients: &'o [String],
+    served: &[Served],
+    refused: &mut Vec<DescriptorRefusal>,
+) -> Option<&'o str> {
+    let service = |path: &str| path.trim_start_matches('/').split('/').next().unwrap_or_default().to_owned();
+    let (shared, own): (Vec<&String>, Vec<&String>) =
+        orients.iter().partition(|path| served.iter().any(|s| s.options.shared && s.service == service(path)));
+    for of in [&own, &shared] {
+        for later in of.iter().skip(1) {
+            refused.push(DescriptorRefusal::OrientTwice(of[0].clone(), (*later).clone()));
+        }
+    }
+    own.first().and(shared.first()).map(|path| path.as_str())
+}
+
+/// `methods` as what is offered and what is withheld, each withheld one with its first unstated flag, and the shared
+/// orient `yielding` to the product's own.
+pub(super) fn partitioned(methods: Vec<Method>, served: &[Served], yielding: Option<&str>) -> Offered {
     let mut offered = Offered::default();
     for method in methods {
-        match unstated_for(&method, served) {
+        let unstated = unstated_for(&method, served);
+        let yields = yielding.is_some_and(|path| path == method.path).then_some(ORIENT_YIELDS);
+        match unstated.or(yields) {
             Some(flag) => offered.withheld.push(Withheld { path: method.path, flag }),
             None => offered.methods.push(method),
         }
