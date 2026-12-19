@@ -6,15 +6,16 @@ import AppKit
 /// The platform's own text view, holding Markdown as written: undo, marked text (an input method's) and the person's
 /// keys are its own, and nothing it would correct (quotes, dashes) is, since each is Markdown's.
 struct MarkdownWriting: NSViewRepresentable {
-    @Binding var text: String
+    @Binding var draft: MarkdownDraft
     let writer: MarkdownWriter
 
-    func makeCoordinator() -> Coordinator { Coordinator($text) }
+    func makeCoordinator() -> Coordinator { Coordinator($draft) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSTextView.scrollableTextView()
+        let scroll = Composing.scrollableTextView()
         scroll.drawsBackground = false
-        guard let view = scroll.documentView as? NSTextView else { return scroll }
+        guard let view = scroll.documentView as? Composing else { return scroll }
+        view.composed = { [weak coordinator = context.coordinator] in coordinator?.say() }
         view.isRichText = false
         view.allowsUndo = true
         view.drawsBackground = false
@@ -24,7 +25,7 @@ struct MarkdownWriting: NSViewRepresentable {
         view.isAutomaticDashSubstitutionEnabled = false
         view.isAutomaticTextReplacementEnabled = false
         view.isAutomaticLinkDetectionEnabled = false
-        view.string = text
+        view.string = draft.text
         view.delegate = context.coordinator
         context.coordinator.view = view
         view.setAccessibilityIdentifier("markdown.editor.text")
@@ -33,10 +34,12 @@ struct MarkdownWriting: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        context.coordinator.text = $text
+        context.coordinator.draft = $draft
         guard let view = scroll.documentView as? NSTextView else { return }
         writer.view = view
-        // Only what its face put there: never while an input method is composing, which that would cut short.
+        // The draft's is another text only when all that was here is saved: never over words that aren't (MarkdownDraft), nor
+        // while an input method is composing, which that would cut short.
+        let text = draft.text
         guard view.string != text, !view.hasMarkedText() else { return }
         let at = min(view.selectedRange().location, text.utf16.count)
         view.string = text
@@ -45,13 +48,33 @@ struct MarkdownWriting: NSViewRepresentable {
         view.undoManager?.removeAllActions()
     }
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        var text: Binding<String>
+    /// AppKit says no textDidChange of text an input method is still composing. Unsaid, a newer text from elsewhere would
+    /// be taken as the draft's under it, and what was composed then saved over it.
+    final class Composing: NSTextView {
+        var composed: () -> Void = {}
+
+        override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+            super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+            composed()
+        }
+
+        override func unmarkText() {
+            super.unmarkText()
+            composed()
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
+        var draft: Binding<MarkdownDraft>
 
         weak var view: NSTextView?
+        /// The view's own: otherwise it is its window's, and clearing it would clear every other field's.
+        private let undo = UndoManager()
 
-        init(_ text: Binding<String>) {
-            self.text = text
+        func undoManager(for view: NSTextView) -> UndoManager? { undo }
+
+        init(_ draft: Binding<MarkdownDraft>) {
+            self.draft = draft
             super.init()
             // An undo or a redo says no textDidChange, and unsaid, the next update would put back what was undone.
             for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
@@ -66,9 +89,9 @@ struct MarkdownWriting: NSViewRepresentable {
             say()
         }
 
-        private func say() {
-            guard let view, text.wrappedValue != view.string else { return }
-            text.wrappedValue = view.string
+        func say() {
+            guard let view, draft.wrappedValue.text != view.string else { return }
+            draft.wrappedValue.write(view.string)
         }
 
         func textView(_ view: NSTextView, doCommandBy command: Selector) -> Bool {
@@ -91,6 +114,13 @@ struct MarkdownWriting: NSViewRepresentable {
         view.window?.makeFirstResponder(view)
     }
 
+    /// All of it at once, as typing is, so an undo brings back what was there.
+    func replace(with text: String) {
+        guard let view, !view.hasMarkedText() else { return }
+        let end = NSRange(location: text.utf16.count, length: 0)
+        Self.make(MarkdownEdit(range: NSRange(location: 0, length: view.string.utf16.count), with: text, select: end), in: view)
+    }
+
     /// Made as typing is, so it is undone as typing is, by itself.
     static func make(_ edit: MarkdownEdit, in view: NSTextView) {
         view.breakUndoCoalescing()
@@ -105,10 +135,10 @@ import UIKit
 
 /// As the Mac's: the platform's own text view, holding Markdown as written.
 struct MarkdownWriting: UIViewRepresentable {
-    @Binding var text: String
+    @Binding var draft: MarkdownDraft
     let writer: MarkdownWriter
 
-    func makeCoordinator() -> Coordinator { Coordinator($text) }
+    func makeCoordinator() -> Coordinator { Coordinator($draft) }
 
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
@@ -117,7 +147,7 @@ struct MarkdownWriting: UIViewRepresentable {
         view.adjustsFontForContentSizeCategory = true
         view.smartQuotesType = .no
         view.smartDashesType = .no
-        view.text = text
+        view.text = draft.text
         view.delegate = context.coordinator
         view.accessibilityIdentifier = "markdown.editor.text"
         writer.view = view
@@ -125,8 +155,9 @@ struct MarkdownWriting: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
-        context.coordinator.text = $text
+        context.coordinator.draft = $draft
         writer.view = view
+        let text = draft.text
         guard view.text != text, view.markedTextRange == nil else { return }
         let at = min(view.selectedRange.location, text.utf16.count)
         view.text = text
@@ -135,11 +166,11 @@ struct MarkdownWriting: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
-        var text: Binding<String>
+        var draft: Binding<MarkdownDraft>
 
-        init(_ text: Binding<String>) { self.text = text }
+        init(_ draft: Binding<MarkdownDraft>) { self.draft = draft }
 
-        func textViewDidChange(_ view: UITextView) { text.wrappedValue = view.text }
+        func textViewDidChange(_ view: UITextView) { draft.wrappedValue.write(view.text) }
 
         func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText typed: String) -> Bool {
             guard typed == "\n", view.markedTextRange == nil, let edit = MarkdownEdit.newline(view.text, range) else { return true }
@@ -157,6 +188,12 @@ struct MarkdownWriting: UIViewRepresentable {
         guard let view, view.markedTextRange == nil else { return }
         Self.make(action.edit(view.text, view.selectedRange), in: view)
         view.becomeFirstResponder()
+    }
+
+    func replace(with text: String) {
+        guard let view, view.markedTextRange == nil else { return }
+        let end = NSRange(location: text.utf16.count, length: 0)
+        Self.make(MarkdownEdit(range: NSRange(location: 0, length: view.text.utf16.count), with: text, select: end), in: view)
     }
 
     static func make(_ edit: MarkdownEdit, in view: UITextView) {

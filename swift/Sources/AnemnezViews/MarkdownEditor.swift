@@ -1,15 +1,15 @@
 import SwiftUI
 
 /// Markdown written by a person, the one way every face takes it (CONTRACT.md a-face-writes-markdown-by-one-editor): as
-/// typed, or as ``MarkdownView`` will show it. It takes text and gives text. When to save it, and what to do when someone
-/// else changed it meanwhile, is the face's.
+/// typed, or as ``MarkdownView`` will show it. When to save the draft, and within what bound, is the face's; the editor
+/// keeps the person's words through it, and says when they aren't saved.
 public struct MarkdownEditor: View {
-    @Binding private var text: String
+    @Binding private var draft: MarkdownDraft
     @State private var reading = false
     @State private var writer = MarkdownWriter()
 
-    public init(text: Binding<String>) {
-        _text = text
+    public init(_ draft: Binding<MarkdownDraft>) {
+        _draft = draft
     }
 
     public var body: some View {
@@ -29,13 +29,28 @@ public struct MarkdownEditor: View {
             .buttonStyle(.borderless)
             .padding(6)
             Divider()
+            if let said = draft.says {
+                HStack(spacing: 8) {
+                    Label(said, systemImage: "exclamationmark.circle").frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("markdown.editor.unsaved")
+                    if let theirs = draft.theirs {
+                        Button("Use Theirs") { writer.replace(with: theirs) }
+                            .help("Undo brings yours back").accessibilityIdentifier("markdown.editor.theirs")
+                        Button("Keep Mine") { draft.keepMine() }
+                            .help("Saving will replace theirs").accessibilityIdentifier("markdown.editor.mine")
+                    }
+                }
+                .font(.callout).padding(8)
+                Divider()
+            }
             // The writing stays where it is under a preview, with its cursor and what can be undone.
             ZStack {
-                MarkdownWriting(text: $text, writer: writer)
+                MarkdownWriting(draft: $draft, writer: writer)
                     .opacity(reading ? 0 : 1).allowsHitTesting(!reading).accessibilityHidden(reading)
                 if reading {
                     ScrollView {
-                        MarkdownView(text).frame(maxWidth: .infinity, alignment: .topLeading).padding(10)
+                        MarkdownView(draft.text).frame(maxWidth: .infinity, alignment: .topLeading).padding(10)
                     }
                 }
             }
@@ -55,6 +70,18 @@ public struct MarkdownEditor: View {
         .help(action.words).accessibilityLabel(action.words)
         .accessibilityIdentifier("markdown.editor.\(action)")
         if let key = action.key { button.keyboardShortcut(key) } else { button }
+    }
+}
+
+extension MarkdownDraft {
+    /// Why the words here aren't saved, for the person who wrote them; nil when there is nothing to say.
+    var says: String? {
+        if theirs != nil { return "Someone else changed this while you were writing. Your words are still here, not saved." }
+        return switch unsaved {
+        case let .refused(why): "This wasn't saved. \(why)"
+        case .unanswered: "It isn't clear whether this was saved. Your words are still here."
+        case .saved, .changed, nil: nil
+        }
     }
 }
 
