@@ -292,6 +292,46 @@ async fn the_plane_refuses_a_hidden_method_by_the_kernels_why() {
     }
 }
 
+/// J m/104623 withheld-is-still-refused: a method its product declares and doesn't offer, for a flag its own service
+/// doesn't state, is refused by that flag's name, whoever calls, per caller or not, and never reaches the service,
+/// which would run it with no HeldTo, no Resource and no cap. Stated, the same call is judged as any. SEEN RED on
+/// 54e14681 (Land ran unjudged) and with each flag's name left out of the plane's list.
+#[tokio::test]
+async fn a_method_withheld_for_an_unstated_flag_is_refused_by_the_flags_name_and_never_served() {
+    for flag in anemnez_extension::options::STATED_BY_FLAGS {
+        let options =
+            pb::MethodOptions { stated_by: vec![flag.into()], ..land_options(pb::Effect::Write, pb::Callers::Owner) };
+        let name = flag.replace("_served", "-unserved");
+        let withheld = descriptor_of("h.v1", &options);
+        let visible = Visible::of(&withheld, Arc::new(NoGrants)).expect("admitted");
+        for (role, stamped) in [(Role::Agora, true), (Role::Other, false), (Role::Carried, true)] {
+            let (said, ran) = called(&withheld, visible.clone(), role, stamped).await;
+            let said = said.expect("refused");
+            assert!(said.starts_with(&format!("{name}: ")), "{flag}, {role:?}: {said}");
+            assert!(said.contains(&format!("states `{flag}: true`")), "its fix: {said}");
+            assert_eq!(ran, None, "{flag}, {role:?}: the service never ran");
+        }
+        assert!(PLANE_REFUSALS.contains(&name.as_str()), "{name} is a plane refusal");
+    }
+    let product = pb::ServiceOptions {
+        contract: "h".into(),
+        version: "1.0.0".into(),
+        cursor_scope: pb::CursorScope::Swarm as i32,
+        jobs_served: true,
+        ..Default::default()
+    };
+    let options = pb::MethodOptions {
+        stated_by: vec!["jobs_served".into()],
+        ..land_options(pb::Effect::Write, pb::Callers::Owner)
+    };
+    let stated = crate::serve_tests::descriptor_with("h.v1", &options, Some(&product));
+    let visible = Visible::of(&stated, Arc::new(NoGrants)).expect("admitted");
+    let (said, _) = called(&stated, visible.clone(), Role::Agora, true).await;
+    assert_eq!(said.as_deref(), Some(crate::plane::said(NOT_FOR_AGENT).as_str()), "offered, so judged as any");
+    let (said, ran) = called(&stated, visible, Role::Other, false).await;
+    assert_eq!((said, ran.flatten().map(|held| held.permission)), (None, Some(Permission::Ask)), "its owner's, held");
+}
+
 /// How a call arrived is one party, read by one function for the plane and Describe alike (D m/90681).
 #[test]
 fn each_arrival_is_one_party() {

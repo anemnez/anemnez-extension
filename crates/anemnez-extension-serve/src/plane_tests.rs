@@ -155,7 +155,7 @@ async fn the_layer_applies_the_rules_before_any_service() {
 /// A stamp it carries is never believed. No other role is touched by the rule.
 #[test]
 fn a_carried_call_reaches_reads_only() {
-    let reads = Reads(std::sync::Arc::new(std::iter::once(FUNCTIONAL.to_owned()).collect()));
+    let reads = Reads::only(FUNCTIONAL);
     const WRITE: &str = "/minion.v1.Minion/AppsLaunch";
     assert_eq!(carried_admits(Role::Carried, FUNCTIONAL, &reads), Ok(()), "a read");
     assert_eq!(carried_admits(Role::Carried, WRITE, &reads), Err(CARRIED_WRITE_UNBOUND), "a write");
@@ -283,7 +283,7 @@ fn only_a_descriptors_reads_and_writes_can_be_listed_for_claimed_lanes() {
 /// never reads its stamp at all.
 #[test]
 fn a_listed_carried_read_is_attributed_when_its_claim_holds_and_served_when_it_doesnt() {
-    let reads = Reads(std::sync::Arc::new(std::iter::once(LAND.to_owned()).collect()));
+    let reads = Reads::only(LAND);
     let listed = ClaimedMethods::of(&land_descriptor_with(pb::Effect::Read), &[LAND], ours).expect("a read");
     let far = carried(Some("node-b"));
     assert_eq!(
@@ -549,7 +549,7 @@ async fn the_unsealed_mint_is_kept_on_a_bound_decided_method_alone() {
     let decided = deciding(pb::Effect::Read);
     let ours = decided.binder().bind("agent:K".into(), "node-b".into());
     let mut reads = Reads::of(&land_descriptor_as(pb::Effect::Read, pb::Callers::Agent));
-    std::sync::Arc::make_mut(&mut reads.0).insert(FUNCTIONAL.to_owned());
+    std::sync::Arc::make_mut(&mut reads.reads).insert(FUNCTIONAL.to_owned());
     let plane = named_plane(reads).bound_decided(decided);
     assert_eq!(bound_call(&plane, FUNCTIONAL, Some(bound())).await, (http::StatusCode::OK, Some(None)), "stripped");
     assert_eq!(bound_call(&plane, LAND, Some(bound())).await.1, Some(Some(bound())), "kept where decided, until (b)");
@@ -645,7 +645,7 @@ fn a_seal_is_one_planes_and_its_clones() {
 /// it, so reads stay location agnostic whatever the caller sends. A carried stamp to an unlisted write is still refused.
 #[test]
 fn a_carried_read_with_a_stamp_is_admitted_as_a_read_and_its_stamp_unused() {
-    let reads = Reads(std::sync::Arc::new(std::iter::once(FUNCTIONAL.to_owned()).collect()));
+    let reads = Reads::only(FUNCTIONAL);
     let far = carried(Some("node-b"));
     let lane = stamp(Some("K"));
     assert_eq!(plane_admits(Some(&far), FUNCTIONAL, Some(&lane), &reads, &claiming_land()), Ok(None), "a read");
@@ -698,7 +698,9 @@ fn every_plane_refusal_carries_its_teaching_beside_its_house_form_message() {
             "{name}: what was expected, in words"
         );
         let operators = [NOT_JUDGED, CARRIED_NO_PREFACE, anemnez_extension::peer::REMOTE_PLANE_NO_FAR_RULE];
-        let whose = if operators.contains(&name) { Whose::Operator } else { Whose::Caller };
+        // A withheld method's flag is its product's build's to state, never the caller's.
+        let whose =
+            if operators.contains(&name) || name.ends_with("-unserved") { Whose::Operator } else { Whose::Caller };
         assert_eq!(teaching.whose, whose, "{name}");
     }
     let unbound = taught(CARRIED_WRITE_UNBOUND, path);
@@ -711,8 +713,8 @@ fn every_plane_refusal_carries_its_teaching_beside_its_house_form_message() {
 /// `Err((NAME, …))` answers a raw name past it, so a new refusal is said and taught or this row is red.
 #[test]
 fn every_name_the_plane_refuses_with_is_on_its_one_list() {
-    let source = include_str!("plane.rs");
-    let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+    // The whole file: a test-only item between its rules would otherwise hide every rule after it.
+    let production = include_str!("plane.rs");
     let mut raw = std::collections::BTreeSet::new();
     for opener in ["Err(", "ok_or(", "Err(("] {
         for (at, _) in production.match_indices(opener) {
@@ -1201,7 +1203,7 @@ async fn a_carried_calls_body_past_the_cap_is_too_large_by_name() {
 /// refused house-reads-faces-only by name. No other role is touched.
 #[test]
 fn a_house_reader_reaches_the_contracts_faces_only() {
-    let reads = Reads(std::sync::Arc::new(std::iter::once(FUNCTIONAL.to_owned()).collect()));
+    let reads = Reads::only(FUNCTIONAL);
     let none = ClaimedWrites::default();
     let house = judged(Role::HouseReader);
     let health = "/anemnez.extension.v1.Health/Check";

@@ -2,7 +2,8 @@
 //! service states it serves it (CONTRACT.md §7 `a-shared-method-is-listed-only-where-it-runs`), and no two agent methods
 //! under one flattened name.
 
-use super::{DescriptorRefusal, Method, Served};
+use super::{DescriptorRefusal, Method, Offered, Served, Withheld};
+use crate::options::STATED_BY_FLAGS;
 
 /// D's must [listed-only-where-it-runs] (m/94616): a shared contract's method is offered, so listed and described on
 /// every face, only where the product's own service states what serves it, never a tool that answers Unimplemented.
@@ -14,21 +15,34 @@ use super::{DescriptorRefusal, Method, Served};
 ///   method (`Gc`), which a face starts through `Jobs.Start`, only where it states `jobs_served` too.
 ///
 /// A product's own method, and a shared contract's that needs nothing stated (forge), is offered wherever declared.
-pub(super) fn stated_for(method: &Method, served: &[Served]) -> bool {
+///
+/// Answers the first flag `method` needs that the product's own service doesn't state, or `None` when it is offered.
+fn unstated_for(method: &Method, served: &[Served]) -> Option<&'static str> {
     let own = served.iter().find(|s| !s.options.shared).map(|s| &s.options);
-    if !method.options.stated_by.iter().all(|flag| own.is_some_and(|own| own.states(flag))) {
-        return false;
-    }
+    let unstated = |flag: &str| !own.is_some_and(|own| own.states(flag));
     let service = method.path.trim_start_matches('/').split('/').next().unwrap_or_default();
-    if !served.iter().any(|s| s.options.shared && s.service == service) {
-        return true;
-    }
-    let Some(own) = served.iter().find(|s| !s.options.shared).map(|s| &s.options) else { return false };
+    let shared = served.iter().any(|s| s.options.shared && s.service == service);
     let long = method.options.blocks || method.options.runs_to_completion;
-    match service {
-        "anemnez.extension.v1.Resources" => own.resources_served && (!long || own.jobs_served),
-        _ => true,
+    let by_name: &[&str] = match service {
+        "anemnez.extension.v1.Resources" if shared && long => &["resources_served", "jobs_served"],
+        "anemnez.extension.v1.Resources" if shared => &["resources_served"],
+        _ => &[],
+    };
+    let needs = method.options.stated_by.iter().map(String::as_str).chain(by_name.iter().copied());
+    // A name that is no flag is refused at the descriptor check (stated-by-unknown), so every name here is one of them.
+    needs.filter(|flag| unstated(flag)).find_map(|flag| STATED_BY_FLAGS.iter().copied().find(|known| *known == flag))
+}
+
+/// `methods` as what is offered and what is withheld, each withheld one with its first unstated flag.
+pub(super) fn partitioned(methods: Vec<Method>, served: &[Served]) -> Offered {
+    let mut offered = Offered::default();
+    for method in methods {
+        match unstated_for(&method, served) {
+            Some(flag) => offered.withheld.push(Withheld { path: method.path, flag }),
+            None => offered.methods.push(method),
+        }
     }
+    offered
 }
 
 /// D's must [a-flattened-name-is-checked]: no two agent methods take one tool name, named by the one

@@ -31,6 +31,17 @@ pub const CARRIED_WRITE_UNBOUND: &str = "carried-write-unbound";
 /// anything but the contract's faces (Describe, Health, the log's Watch and Events, and its Call by a read's kind):
 /// refused by name, so the grant never reaches a product's own method, whatever its effect.
 pub const HOUSE_READS_FACES_ONLY: &str = "house-reads-faces-only";
+
+/// A call to a method this product declares and doesn't offer, since its own service doesn't state `config_served`
+/// (CONTRACT.md §7 `a-method-is-listed-only-where-its-flags-are-stated`). One name per flag, so whatever withholds the
+/// part, the plane or the part's own unfilled answer, a caller hears one name (D m/104471, J m/104623).
+pub const CONFIG_UNSERVED: &str = "config-unserved";
+/// The same for `jobs_served`.
+pub const JOBS_UNSERVED: &str = "jobs-unserved";
+/// The same for `logs_served`.
+pub const LOGS_UNSERVED: &str = "logs-unserved";
+/// The same for `resources_served`.
+pub const RESOURCES_UNSERVED: &str = "resources-unserved";
 /// A carried caller with no house preface, on a plane whose far rule admits house products alone to the method.
 pub const FAR_CALLER_NOT_HOUSE: &str = "far-caller-not-house";
 /// A carried call to an API plane whose product names no far rule (D m/83077; ergon:M/remote-plane-one-authorize): its

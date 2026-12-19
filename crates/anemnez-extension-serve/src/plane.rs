@@ -41,6 +41,10 @@
 //!   refused with the why it is hidden with; an admitted one carries [`HeldTo`] on the request, its permission and, for
 //!   grants that couldn't be read, `grants-unread`.
 //!
+//! - a call to a method the product declares and doesn't offer, its own service not stating a flag the method needs
+//!   (`stated_by`), is refused by that flag's own name (`logs-unserved`, `resources-unserved`, `jobs-unserved`,
+//!   `config-unserved`), whoever calls: not listed is never the guard.
+//!
 //! Which principal a call then runs as, and whether a grant covers it, is the product's own decision
 //! (`one-decision-per-call-at-the-product`); these rules only say who may reach it at all.
 
@@ -53,13 +57,14 @@ use std::sync::Arc;
 
 use anemnez_extension::mcp::Stamp;
 use anemnez_extension::options::Effect;
+#[cfg(doc)]
 use anemnez_extension::peer::{
-    BOUND_DECIDED_NOT_A_METHOD, CARRIED_CLAIM_NOT_A_LANE, CARRIED_NO_PREFACE, CARRIED_WRITE_UNBOUND,
-    CLAIMED_METHOD_NOT_A_READ_OR_WRITE, CLAIMED_WRITE_NOT_A_WRITE, DESCRIPTOR_UNCHECKED, FABRICD_READS_DESCRIBE_ONLY,
-    FAR_CALLER_NOT_HOUSE, HOUSE_READS_FACES_ONLY, NOT_JUDGED, PRODUCT_CALLER_CONFINED, PRODUCT_CALLER_NOT_ALLOWED,
-    PRODUCT_CALLER_STAMPED, PRODUCT_CALLER_UNPROVEN, PRODUCT_CALLER_UNTRUSTED, PRODUCT_CALLERS_NOT_A_PRODUCT_METHOD,
-    PRODUCT_CALLERS_TWICE, PRODUCT_CALLERS_UNNAMED, REMOTE_PLANE_NO_FAR_RULE, Role, STAMP_NOT_FROM_AGORA,
+    BOUND_DECIDED_NOT_A_METHOD, CARRIED_CLAIM_NOT_A_LANE, CARRIED_NO_PREFACE, CLAIMED_METHOD_NOT_A_READ_OR_WRITE,
+    DESCRIPTOR_UNCHECKED, PRODUCT_CALLER_CONFINED, PRODUCT_CALLER_NOT_ALLOWED, PRODUCT_CALLER_STAMPED,
+    PRODUCT_CALLER_UNPROVEN, PRODUCT_CALLER_UNTRUSTED, PRODUCT_CALLERS_NOT_A_PRODUCT_METHOD, PRODUCT_CALLERS_TWICE,
+    PRODUCT_CALLERS_UNNAMED, REMOTE_PLANE_NO_FAR_RULE,
 };
+use anemnez_extension::peer::{CARRIED_WRITE_UNBOUND, Role};
 use anemnez_extension::teaching::{RetryClass, Teaching, Whose, status_details};
 use anemnez_extension::visible;
 use tonic::body::BoxBody;
@@ -73,283 +78,10 @@ use hydramq_events::wire::RequestKind;
 /// The path prefix of the contract's `Describe` service, the one thing fabricd reads on the API plane.
 pub const DESCRIBE_PREFIX: &str = "/anemnez.extension.v1.Describe/";
 
-/// Every refusal the API plane answers, as one closed list the compiler holds (ergon:H/plane-refusal-enum; D m/31035):
-/// its wire name, its why, and whose it is to fix are exhaustive matches, so a new refusal is said and taught or the
-/// crate doesn't build. The pub fns keep answering `&'static str` names ([`PlaneRefusal::name`]), so no signature moves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum PlaneRefusal {
-    NotJudged,
-    FabricdReadsDescribeOnly,
-    StampNotFromAgora,
-    CarriedWriteUnbound,
-    CarriedNoPreface,
-    CarriedClaimNotALane,
-    ClaimedWriteNotAWrite,
-    ClaimedMethodNotAReadOrWrite,
-    ProductCallerUnproven,
-    ProductCallerUntrusted,
-    ProductCallersUnnamed,
-    ProductCallerNotAllowed,
-    ProductCallerStamped,
-    ProductCallersNotAProductMethod,
-    ProductCallersTwice,
-    DescriptorUnchecked,
-    BoundDecidedNotAMethod,
-    HouseReadsFacesOnly,
-    FarCallerNotHouse,
-    ProductCallerConfined,
-    RemotePlaneNoFarRule,
-    NotForAgent,
-    NotForOwner,
-    NotForProduct,
-    NotListed,
-    DeniedByDefault,
-    DeniedByGrant,
-}
-
-impl PlaneRefusal {
-    /// Every refusal, in the one order [`PLANE_REFUSALS`] lists their names. A slice, so a refusal added later moves
-    /// no type (D m/57800).
-    pub const ALL: &'static [PlaneRefusal] = &REFUSALS;
-}
-
-/// Every refusal, held here sized so [`PLANE_REFUSALS`] can be built at compile time; only its length is private.
-const REFUSALS: [PlaneRefusal; 27] = [
-    PlaneRefusal::NotJudged,
-    PlaneRefusal::FabricdReadsDescribeOnly,
-    PlaneRefusal::StampNotFromAgora,
-    PlaneRefusal::CarriedWriteUnbound,
-    PlaneRefusal::CarriedNoPreface,
-    PlaneRefusal::CarriedClaimNotALane,
-    PlaneRefusal::ClaimedWriteNotAWrite,
-    PlaneRefusal::ClaimedMethodNotAReadOrWrite,
-    PlaneRefusal::ProductCallerUnproven,
-    PlaneRefusal::ProductCallerUntrusted,
-    PlaneRefusal::ProductCallersUnnamed,
-    PlaneRefusal::ProductCallerNotAllowed,
-    PlaneRefusal::ProductCallerStamped,
-    PlaneRefusal::ProductCallersNotAProductMethod,
-    PlaneRefusal::ProductCallersTwice,
-    PlaneRefusal::DescriptorUnchecked,
-    PlaneRefusal::BoundDecidedNotAMethod,
-    PlaneRefusal::HouseReadsFacesOnly,
-    PlaneRefusal::FarCallerNotHouse,
-    PlaneRefusal::ProductCallerConfined,
-    PlaneRefusal::RemotePlaneNoFarRule,
-    PlaneRefusal::NotForAgent,
-    PlaneRefusal::NotForOwner,
-    PlaneRefusal::NotForProduct,
-    PlaneRefusal::NotListed,
-    PlaneRefusal::DeniedByDefault,
-    PlaneRefusal::DeniedByGrant,
-];
-
-impl PlaneRefusal {
-    /// Its name on the wire, as every reader matches it.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            PlaneRefusal::NotJudged => NOT_JUDGED,
-            PlaneRefusal::FabricdReadsDescribeOnly => FABRICD_READS_DESCRIBE_ONLY,
-            PlaneRefusal::StampNotFromAgora => STAMP_NOT_FROM_AGORA,
-            PlaneRefusal::CarriedWriteUnbound => CARRIED_WRITE_UNBOUND,
-            PlaneRefusal::CarriedNoPreface => CARRIED_NO_PREFACE,
-            PlaneRefusal::CarriedClaimNotALane => CARRIED_CLAIM_NOT_A_LANE,
-            PlaneRefusal::ClaimedWriteNotAWrite => CLAIMED_WRITE_NOT_A_WRITE,
-            PlaneRefusal::ClaimedMethodNotAReadOrWrite => CLAIMED_METHOD_NOT_A_READ_OR_WRITE,
-            PlaneRefusal::ProductCallerUnproven => PRODUCT_CALLER_UNPROVEN,
-            PlaneRefusal::ProductCallerUntrusted => PRODUCT_CALLER_UNTRUSTED,
-            PlaneRefusal::ProductCallersUnnamed => PRODUCT_CALLERS_UNNAMED,
-            PlaneRefusal::ProductCallerNotAllowed => PRODUCT_CALLER_NOT_ALLOWED,
-            PlaneRefusal::ProductCallerStamped => PRODUCT_CALLER_STAMPED,
-            PlaneRefusal::ProductCallersNotAProductMethod => PRODUCT_CALLERS_NOT_A_PRODUCT_METHOD,
-            PlaneRefusal::ProductCallersTwice => PRODUCT_CALLERS_TWICE,
-            PlaneRefusal::DescriptorUnchecked => DESCRIPTOR_UNCHECKED,
-            PlaneRefusal::BoundDecidedNotAMethod => BOUND_DECIDED_NOT_A_METHOD,
-            PlaneRefusal::HouseReadsFacesOnly => HOUSE_READS_FACES_ONLY,
-            PlaneRefusal::FarCallerNotHouse => FAR_CALLER_NOT_HOUSE,
-            PlaneRefusal::ProductCallerConfined => PRODUCT_CALLER_CONFINED,
-            PlaneRefusal::RemotePlaneNoFarRule => REMOTE_PLANE_NO_FAR_RULE,
-            PlaneRefusal::NotForAgent => visible::NOT_FOR_AGENT,
-            PlaneRefusal::NotForOwner => visible::NOT_FOR_OWNER,
-            PlaneRefusal::NotForProduct => visible::NOT_FOR_PRODUCT,
-            PlaneRefusal::NotListed => visible::NOT_LISTED,
-            PlaneRefusal::DeniedByDefault => visible::DENIED_BY_DEFAULT,
-            PlaneRefusal::DeniedByGrant => visible::DENIED_BY_GRANT,
-        }
-    }
-
-    /// Why, for a person reading more than the name; None for the one name that is already a sentence.
-    #[must_use]
-    pub const fn why(self) -> Option<&'static str> {
-        match self {
-            PlaneRefusal::NotJudged => None,
-            PlaneRefusal::FabricdReadsDescribeOnly => Some("fabricd reads Describe on the API plane and nothing else"),
-            PlaneRefusal::StampNotFromAgora => Some("a caller's stamp is believed only from Agora's judged peer"),
-            PlaneRefusal::CarriedWriteUnbound => Some(
-                "a call carried from another host reaches reads only, until its caller's principal is bound end to end",
-            ),
-            PlaneRefusal::CarriedNoPreface => {
-                Some("a carried write is admitted for a claimed lane only when aegisd says the node it came from")
-            }
-            PlaneRefusal::CarriedClaimNotALane => {
-                Some("a carried write's stamp must claim one of the product's lanes, by a plain name")
-            }
-            PlaneRefusal::ClaimedWriteNotAWrite => {
-                Some("only a method the descriptor says is a write may be listed for claimed lanes")
-            }
-            PlaneRefusal::ClaimedMethodNotAReadOrWrite => Some(
-                "only a method the descriptor says is a read or a write may be listed for claimed lanes, never an act",
-            ),
-            PlaneRefusal::ProductCallerUnproven => Some(
-                "a carried call to a method products call, or to Health, is admitted only when aegisd says who signed the \
-             far caller",
-            ),
-            PlaneRefusal::ProductCallerUntrusted => Some(
-                "a carried caller of a method products call, or of Health, must be signed by the \
-                                     house's team",
-            ),
-            PlaneRefusal::ProductCallersUnnamed => {
-                Some("a method products call admits a carried caller only once its product names who may")
-            }
-            PlaneRefusal::ProductCallerNotAllowed => {
-                Some("a carried product caller must be one the method's product names as its caller")
-            }
-            PlaneRefusal::ProductCallerStamped => Some(
-                "a call Agora relays for an agent is never Agora's own: only Agora's unstamped call is a product's, and \
-                 one carried from another host only when its Agora says it marks every call it relays (anemnez-marks)",
-            ),
-            PlaneRefusal::ProductCallersNotAProductMethod => Some(
-                "only a method the descriptor says products call may list its callers, and it must name at least one",
-            ),
-            PlaneRefusal::ProductCallersTwice => {
-                Some("a method products call takes one list of its callers, from one place")
-            }
-            PlaneRefusal::DescriptorUnchecked => {
-                Some("methods are named only of a descriptor the contract's check admits: fix what it refused")
-            }
-            PlaneRefusal::BoundDecidedNotAMethod => Some(
-                "only a method of the product's own descriptor that products don't call may be decided for bound callers",
-            ),
-            PlaneRefusal::HouseReadsFacesOnly => Some(
-                "a house reader, admitted by its team alone, reads the contract's faces: Describe, Health and the log's \
-                 events, its Call by a read's kind",
-            ),
-            PlaneRefusal::FarCallerNotHouse => Some(
-                "this plane answers another host's call to this method only from a house product, and this one came \
-                 through aegisd without a preface proving the house's team: call from a team-signed house build, or ask \
-                 the product's owner to name the method in its far rule",
-            ),
-            PlaneRefusal::ProductCallerConfined => Some(
-                "this product caller is confined to the methods its product names it on: it reaches no other path here, \
-                 the log's events and Describe included",
-            ),
-            PlaneRefusal::RemotePlaneNoFarRule => Some(
-                "this plane is reached from another host and its product names no far rule, so no call carried here is \
-                 served: its owner sets one (ApiFaces::far, or far_said to count first; Far::HouseOnly for a house \
-                 product)",
-            ),
-            PlaneRefusal::NotForAgent => Some(
-                "this method is for its product's owner or for other products, never an agent: an agent is never \
-                 shown it, and calls the methods its Describe shows it",
-            ),
-            PlaneRefusal::NotForOwner => Some(
-                "only products call this method, each named on its allow-list: call it from such a product, never from \
-                 the owner's own CLI",
-            ),
-            PlaneRefusal::NotForProduct => Some(
-                "only the product's owner calls this method, from their own CLI: a product never does, nor an agent",
-            ),
-            PlaneRefusal::NotListed => Some(
-                "this method's presence is hidden, so no agent face offers or admits it: its owner calls it from their \
-                 own CLI",
-            ),
-            PlaneRefusal::DeniedByDefault => Some(
-                "this method's own default is DENY and nothing loosens it yet: its product changes the method's \
-                 permission to offer it",
-            ),
-            PlaneRefusal::DeniedByGrant => {
-                Some("the product's grants deny this caller this method: its owner changes the grant to admit it")
-            }
-        }
-    }
-
-    /// Whose it is to fix: this host's wiring for a server that judged nothing or a carried call no aegisd vouched for,
-    /// else the call itself (through Agora, a read, a listed write, a plain lane name).
-    #[must_use]
-    pub const fn whose(self) -> Whose {
-        match self {
-            PlaneRefusal::NotJudged | PlaneRefusal::CarriedNoPreface | PlaneRefusal::RemotePlaneNoFarRule => {
-                Whose::Operator
-            }
-            PlaneRefusal::FabricdReadsDescribeOnly
-            | PlaneRefusal::StampNotFromAgora
-            | PlaneRefusal::CarriedWriteUnbound
-            | PlaneRefusal::CarriedClaimNotALane
-            | PlaneRefusal::ClaimedWriteNotAWrite
-            | PlaneRefusal::ClaimedMethodNotAReadOrWrite
-            | PlaneRefusal::ProductCallerUnproven
-            | PlaneRefusal::ProductCallerUntrusted
-            | PlaneRefusal::ProductCallersUnnamed
-            | PlaneRefusal::ProductCallerNotAllowed
-            | PlaneRefusal::ProductCallerStamped
-            | PlaneRefusal::ProductCallersNotAProductMethod
-            | PlaneRefusal::ProductCallersTwice
-            | PlaneRefusal::DescriptorUnchecked
-            | PlaneRefusal::BoundDecidedNotAMethod
-            | PlaneRefusal::HouseReadsFacesOnly
-            | PlaneRefusal::FarCallerNotHouse
-            | PlaneRefusal::ProductCallerConfined
-            | PlaneRefusal::NotForAgent
-            | PlaneRefusal::NotForOwner
-            | PlaneRefusal::NotForProduct
-            | PlaneRefusal::NotListed
-            | PlaneRefusal::DeniedByDefault
-            | PlaneRefusal::DeniedByGrant => Whose::Caller,
-        }
-    }
-
-    /// Its teaching's code: its name, except the one name that is a sentence.
-    #[must_use]
-    pub const fn code(self) -> &'static str {
-        match self {
-            PlaneRefusal::NotJudged => "not-judged",
-            PlaneRefusal::FabricdReadsDescribeOnly
-            | PlaneRefusal::StampNotFromAgora
-            | PlaneRefusal::CarriedWriteUnbound
-            | PlaneRefusal::CarriedNoPreface
-            | PlaneRefusal::CarriedClaimNotALane
-            | PlaneRefusal::ClaimedWriteNotAWrite
-            | PlaneRefusal::ClaimedMethodNotAReadOrWrite
-            | PlaneRefusal::ProductCallerUnproven
-            | PlaneRefusal::ProductCallerUntrusted
-            | PlaneRefusal::ProductCallersUnnamed
-            | PlaneRefusal::ProductCallerNotAllowed
-            | PlaneRefusal::ProductCallerStamped
-            | PlaneRefusal::ProductCallersNotAProductMethod
-            | PlaneRefusal::ProductCallersTwice
-            | PlaneRefusal::DescriptorUnchecked
-            | PlaneRefusal::BoundDecidedNotAMethod
-            | PlaneRefusal::HouseReadsFacesOnly
-            | PlaneRefusal::FarCallerNotHouse
-            | PlaneRefusal::ProductCallerConfined
-            | PlaneRefusal::RemotePlaneNoFarRule
-            | PlaneRefusal::NotForAgent
-            | PlaneRefusal::NotForOwner
-            | PlaneRefusal::NotForProduct
-            | PlaneRefusal::NotListed
-            | PlaneRefusal::DeniedByDefault
-            | PlaneRefusal::DeniedByGrant => self.name(),
-        }
-    }
-
-    /// The refusal a wire name says, if the plane refuses with it.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<PlaneRefusal> {
-        PlaneRefusal::ALL.iter().copied().find(|r| r.name() == name)
-    }
-}
+#[path = "plane_refusal.rs"]
+mod refusal;
+pub use refusal::PlaneRefusal;
+use refusal::REFUSALS;
 
 /// Whether the API plane serves a call to `path` from the connection `judged` (None: not judged at accept),
 /// carrying a caller's stamp or not. `Err` is the refusal's name. Pure, so every rule has a row of its own.
@@ -393,16 +125,33 @@ const FACE_DECIDED: [&str; 2] = [CURSOR_NEXT, CURSOR_COMMIT];
 /// is built, never per call. A descriptor `check_descriptor` doesn't admit reads as none, so every carried call to a
 /// product method is refused, the safe direction.
 #[derive(Clone, Debug, Default)]
-pub struct Reads(pub(crate) Arc<HashSet<String>>);
+pub struct Reads {
+    pub(crate) reads: Arc<HashSet<String>>,
+    /// The methods the descriptor declares and doesn't offer, each with the refusal a call to it is answered.
+    withheld: Arc<std::collections::HashMap<String, PlaneRefusal>>,
+}
 
 impl Reads {
-    /// The read methods of the encoded `FileDescriptorSet`.
+    /// The read methods of the encoded `FileDescriptorSet`, and those it withholds for an unstated flag.
     #[must_use]
     pub fn of(file_descriptor_set: &[u8]) -> Reads {
-        let reads = anemnez_extension::descriptor::check_descriptor(file_descriptor_set)
-            .map(|methods| methods.into_iter().filter(|m| m.options.effect == Effect::Read).map(|m| m.path).collect())
-            .unwrap_or_default();
-        Reads(Arc::new(reads))
+        let offered = anemnez_extension::descriptor::check_offered(file_descriptor_set).unwrap_or_default();
+        let reads = offered.methods.into_iter().filter(|m| m.options.effect == Effect::Read).map(|m| m.path);
+        let withheld = offered.withheld.into_iter().map(|w| (w.path, PlaneRefusal::unstated(w.flag)));
+        Reads { reads: Arc::new(reads.collect()), withheld: Arc::new(withheld.collect()) }
+    }
+
+    /// A row's own: `path` alone a read, nothing withheld.
+    #[cfg(test)]
+    pub(crate) fn only(path: &str) -> Reads {
+        Reads { reads: Arc::new(std::iter::once(path.to_owned()).collect()), ..Reads::default() }
+    }
+
+    /// Whether a call to `path` may go on to the plane's other rules: the name of its refusal when the descriptor
+    /// declares the method and doesn't offer it. Every gate built from the offered methods (per caller, the resource, the
+    /// reply's caps) knows nothing of it, so it is refused before any of them, never served unjudged (J m/104623).
+    pub(crate) fn offers(&self, path: &str) -> Result<(), &'static str> {
+        self.withheld.get(path).map_or(Ok(()), |refusal| Err(refusal.name()))
     }
 
     /// Whether a call to `path` is a read: one of the descriptor's `read` methods, or a contract face that reads (the
@@ -411,7 +160,7 @@ impl Reads {
     /// reads-are-reads), so a write can never be named a read.
     #[must_use]
     pub fn reads(&self, path: &str) -> bool {
-        self.0.contains(path)
+        self.reads.contains(path)
             || path == WATCH_METHOD
             || path == EVENTS_METHOD
             || path == CURSOR_NEXT
@@ -1270,6 +1019,28 @@ pub struct ApiPlaneService<S> {
     visible: Option<Visible>,
 }
 
+impl<S> ApiPlaneService<S> {
+    /// The rules that stand before every other, in their order: whose call may go on at all, and to what.
+    fn first_rules(&self, request: &http::Request<BoxBody>) -> Result<(), &'static str> {
+        let path = request.uri().path();
+        // The far rule first: a stranger from another host is answered before any service or other rule reads the call.
+        // No far rule at all: a carried call is judged by the plane's own (D m/83077), before any service, every face
+        // alike.
+        match &self.far {
+            Some(rule) => rule.admits(request, self.clock.0.as_ref())?,
+            None => self.unruled.admits(request, self.clock.0.as_ref())?,
+        }
+        // A confined product caller next: it reaches the methods naming it and nothing else, before any other rule
+        // could admit it as a read (O m/67787).
+        if let Some(judged) = request.extensions().get::<Judged>() {
+            self.products.confines(judged, path)?;
+        }
+        // A method the product declares and doesn't offer, for a flag its own service doesn't state: refused by name,
+        // whoever calls, before any rule that reads the offered methods alone.
+        self.reads.offers(path)
+    }
+}
+
 type BoxFuture<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'static>>;
 
 impl<S> tower_service::Service<http::Request<BoxBody>> for ApiPlaneService<S>
@@ -1295,24 +1066,7 @@ where
     /// ([`carried_call_admits`]), the polled inner taken for it and a clone left in its place (tower's rule).
     fn call(&mut self, mut request: http::Request<BoxBody>) -> Self::Future {
         use futures_util::future::Either;
-        // The far rule first: a stranger from another host is answered before any service or other rule reads the call.
-        if let Some(rule) = &self.far
-            && let Err(name) = rule.admits(&request, self.clock.0.as_ref())
-        {
-            return Either::Left(std::future::ready(Ok(forbidden(request.headers(), name, request.uri().path()))));
-        }
-        // No far rule at all: a carried call is judged by the plane's own (D m/83077), before any service, every face
-        // alike.
-        if self.far.is_none()
-            && let Err(name) = self.unruled.admits(&request, self.clock.0.as_ref())
-        {
-            return Either::Left(std::future::ready(Ok(forbidden(request.headers(), name, request.uri().path()))));
-        }
-        // A confined product caller next: it reaches the methods naming it and nothing else, before any other rule
-        // could admit it as a read (O m/67787).
-        if let Some(judged) = request.extensions().get::<Judged>()
-            && let Err(name) = self.products.confines(judged, request.uri().path())
-        {
+        if let Err(name) = self.first_rules(&request) {
             return Either::Left(std::future::ready(Ok(forbidden(request.headers(), name, request.uri().path()))));
         }
         // A bound this plane didn't seal is removed before anything reads it: the rules below, and the product's own

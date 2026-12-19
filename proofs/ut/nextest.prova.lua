@@ -246,6 +246,7 @@ spoken_for("a-shared-method-is-listed-only-where-it-runs", "resources_contract_t
 spoken_for("a-method-is-listed-only-where-its-flags-are-stated", "descriptor::services_tests::a_method_stated_by_an_unstated_flag_is_not_listed")
 spoken_for("a-method-is-listed-only-where-its-flags-are-stated (stated)", "descriptor::services_tests::a_method_whose_flags_are_all_stated_is_listed")
 spoken_for("a-method-is-listed-only-where-its-flags-are-stated (unknown)", "descriptor::services_tests::an_unknown_stated_by_flag_is_refused_by_name")
+spoken_for("a-method-is-listed-only-where-its-flags-are-stated (withheld is refused)", "per_caller::tests::a_method_withheld_for_an_unstated_flag_is_refused_by_the_flags_name_and_never_served")
 spoken_for("a-method-is-listed-only-where-its-flags-are-stated (none)", "descriptor::services_tests::a_descriptor_without_stated_by_lists_as_before")
 spoken_for("the-config-set-tool-is-listed-where-config-is-served", "mcp::tests::a_product_serving_config_lists_the_config_set_tool_and_no_other_does")
 spoken_for("the-config-set-tool-is-listed-where-config-is-served (own option)", "descriptor::services_tests::a_shared_service_carrying_an_own_option_is_refused_by_name")

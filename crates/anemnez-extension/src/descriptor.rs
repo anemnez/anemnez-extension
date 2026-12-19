@@ -19,7 +19,7 @@ use crate::resource_from::Template;
 
 #[path = "descriptor_stated.rs"]
 mod stated;
-use stated::{flattened_twice, stated_for};
+use stated::{flattened_twice, partitioned};
 
 /// The extension field number of `anemnez_method` on `google.protobuf.MethodOptions`.
 pub const METHOD_OPTIONS_FIELD: u32 = 51701;
@@ -711,6 +711,37 @@ fn field_options(file_descriptor_set: &[u8], refused: &mut Vec<DescriptorRefusal
 /// # Errors
 /// Every [`DescriptorRefusal`] found, in descriptor order.
 pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<DescriptorRefusal>> {
+    check_offered(file_descriptor_set).map(|offered| offered.methods)
+}
+
+/// What a checked descriptor offers, and what it declares and withholds ([`check_offered`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Offered {
+    /// The methods it offers, as [`check_descriptor`] answers them.
+    pub methods: Vec<Method>,
+    /// The methods it declares and doesn't offer, in descriptor order.
+    pub withheld: Vec<Withheld>,
+}
+
+/// A method declared and not offered: its product's own service doesn't state a flag it is offered under
+/// (CONTRACT.md §7 `a-method-is-listed-only-where-its-flags-are-stated`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Withheld {
+    /// `/<package>.<Service>/<Method>`.
+    pub path: String,
+    /// The first flag it needs that isn't stated: one of [`STATED_BY_FLAGS`](crate::options::STATED_BY_FLAGS).
+    pub flag: &'static str,
+}
+
+/// [`check_descriptor`], saying the methods it withholds too: what serves a product refuses a call to one by name, since
+/// every gate built from the offered methods alone knows nothing of it (J m/104623; `shown-is-the-admission`, hiding is
+/// never the guard).
+///
+/// # Errors
+/// As [`check_descriptor`]'s.
+pub fn check_offered(file_descriptor_set: &[u8]) -> Result<Offered, Vec<DescriptorRefusal>> {
     let set = FileDescriptorSet::decode(file_descriptor_set)
         .map_err(|e| vec![DescriptorRefusal::Malformed(e.to_string())])?;
     let raw_files = repeated(file_descriptor_set, 1).map_err(|why| vec![DescriptorRefusal::Malformed(why.into())])?;
@@ -806,9 +837,9 @@ pub fn check_descriptor(file_descriptor_set: &[u8]) -> Result<Vec<Method>, Vec<D
     }
     refused.extend(several_contracts_refused(file_descriptor_set));
     let served = services_of(file_descriptor_set).unwrap_or_default();
-    methods.retain(|method| stated_for(method, &served));
-    refused.extend(flattened_twice(&served, &methods));
-    if refused.is_empty() { Ok(methods) } else { Err(refused) }
+    let offered = partitioned(methods, &served);
+    refused.extend(flattened_twice(&served, &offered.methods));
+    if refused.is_empty() { Ok(offered) } else { Err(refused) }
 }
 
 /// A product's several contracts, checked at build too, so a build refuses what a bridge would (CONTRACT.md

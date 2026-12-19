@@ -1333,6 +1333,12 @@ that serves its logs states it, and the SDK's serve_api refuses to start when th
 disagree). `ResourcesUsage`, `Metrics`, `Orient` and the effective-config read state nothing and are listed
 everywhere. A name that is no such flag is refused `stated-by-unknown`, naming the four, never read as one nobody
 states, which would hide the method on every face. `Resources` keeps its by-name rule above until it is gone.
+**A withheld method is refused as well as unlisted** (J m/104623; `shown-is-the-admission`: hiding is never the guard).
+What judges a call is built from the offered methods (who is shown it, its resource, its reply's caps), so a route
+served beside an unstated flag would run unjudged. The API plane answers any call to it, whoever makes it, with the
+first unstated flag's own name, `config-unserved`, `jobs-unserved`, `logs-unserved` or `resources-unserved`, and its
+fix: the same name the part itself answers where it is offered and unfilled. `check_offered` says what a descriptor
+withholds, each with its flag, beside what `check_descriptor` offers.
 **Run a kernel with `stated_by` first** (D's condition, m/104533): a kernel before it skips the option and lists every
 method, so whatever flattens a served descriptor (Agora first, then every face and bridge) takes a kernel with it
 before any product ships on the SDK version whose Manage carries the writes; otherwise its agents meet tools that
