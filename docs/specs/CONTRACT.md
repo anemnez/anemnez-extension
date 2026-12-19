@@ -1123,11 +1123,15 @@ names, whichever product a face takes, as it does the codec's: a face on `Anemne
 neither builds nor links it (seen 2026-12-19, a scratch face on this package by git).
 
 <!-- claim: a-face-writes-markdown-by-one-editor -->
-**A face takes Markdown by one editor** (ergon:K/app-plan-together): `MarkdownEditor(text:)`, beside the view, so every
+**A face takes Markdown by one editor** (ergon:K/app-plan-together): `MarkdownEditor(_:)`, beside the view, so every
 product writes it the same way.
 
-- **It takes text and gives text.** Saving is the face's, and so is what happens when someone else changed the text
-  meanwhile: the editor shows the text its face hands it, except while an input method is composing.
+- **A save never loses the text** (D m/0000000000104836). A face hands the editor a `MarkdownDraft`: what the product last
+  said is saved, and the person's words, which only the editor writes. The face saves what `save()` gives and hands back
+  the answer: saved, changed since it was opened, refused, or no answer within the face's bound. On all but the first the
+  words stay, and the editor says which. A text read from elsewhere replaces what is saved, never what isn't: it is kept
+  beside the person's words, and nothing is sent until they choose. A read that is the save's own words says it landed.
+  Judging a save against what it was opened on is the product's version check.
 - **What is written is what is kept.** The text view is the platform's own with its corrections off, since a quote or a
   dash is Markdown's. A person sees the Markdown as typed, or in a preview drawn by `MarkdownView`, never a third way.
 - **A button's change is undone as typing is.** Each is one replacement made in the text view, and an undo reaches the

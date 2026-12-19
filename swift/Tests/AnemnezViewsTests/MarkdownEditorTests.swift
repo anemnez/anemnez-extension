@@ -7,10 +7,10 @@ import Testing
 
 /// The editor in a window no one sees, and the text its face holds.
 @MainActor private final class Desk {
-    @Observable final class Held { var text: String; init(_ text: String) { self.text = text } }
+    @Observable final class Held { var draft: MarkdownDraft; init(_ text: String) { draft = .init(text) }; var text: String { draft.text } }
     private struct Face: View {
         @Bindable var held: Held
-        var body: some View { MarkdownEditor(text: $held.text) }
+        var body: some View { MarkdownEditor($held.draft) }
     }
     let held: Held
     let window: NSWindow
@@ -69,15 +69,46 @@ struct MarkdownEditorTests {
     @Test func theFacesTextIsShownButNotOverAComposition() throws {
         let desk = try Desk("long words")
         desk.view.setSelectedRange(NSRange(location: 10, length: 0))
-        desk.held.text = "new"
+        desk.held.draft.read("new")
         desk.settle()
         #expect(desk.view.string == "new" && desk.view.selectedRange().location == 3)
         desk.view.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 3, length: 0))
-        desk.held.text = "theirs"
+        #expect(desk.held.text == "newに", "composing is writing: it isn't saved")
+        desk.held.draft.read("theirs")
         desk.settle()
         #expect(desk.view.string == "newに" && desk.view.hasMarkedText())
         desk.writer.act(.bold)
         #expect(desk.view.string == "newに", "no button writes into it either")
+    }
+
+    /// A newer text from elsewhere never takes what was typed and isn't saved, nor what can be undone (W
+    /// m/0000000000105472). Theirs is taken by the person, and an undo brings theirs back to the person's own.
+    @Test func whatIsTypedAndNotSavedStays() throws {
+        let desk = try Desk("plan")
+        desk.view.insertText(" of mine", replacementRange: NSRange(location: 4, length: 0))
+        desk.held.draft.read("their plan")
+        desk.settle()
+        #expect(desk.view.string == "plan of mine" && desk.held.draft.theirs == "their plan" && desk.held.draft.says != nil)
+        desk.writer.replace(with: "their plan")
+        desk.settle()
+        #expect(desk.view.string == "their plan" && !desk.held.draft.isChanged && desk.held.draft.says == nil)
+        desk.view.undoManager?.undo()
+        desk.settle()
+        #expect(desk.view.string == "plan of mine" && desk.held.text == "plan of mine" && desk.held.draft.canSave)
+    }
+
+    /// A text handed in clears this view's undo, and no other field's in its window.
+    @Test func undoIsItsOwn() throws {
+        final class Other { var undone = false }
+        let (desk, other) = (try Desk("a"), Other())
+        let shared = try #require(desk.window.undoManager)
+        #expect(desk.view.undoManager !== shared)
+        shared.registerUndo(withTarget: other) { $0.undone = true }
+        desk.held.draft.read("b")
+        desk.settle()
+        #expect(desk.view.string == "b" && shared.canUndo)
+        shared.undo()
+        #expect(other.undone)
     }
 }
 #endif
