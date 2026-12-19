@@ -8,6 +8,8 @@ package anemnez.extension.v1;
 
 import "anemnez/extension/v1/teaching.proto";
 
+// Deprecated: anemnez.service.v1.Manage's JobStart, JobGet and JobList (anemnez-service 0.14) take its place. Nothing new is written on this
+// service; it goes with the extension's next breaking minor (D m/104744).
 service Jobs {
   // Start one call of a long method (`blocks` or `runs_to_completion`) as a job, and answer its name at once. The
   // method's gates (its caller, consent, the router's) are judged here first, as a direct call of it judges them: a

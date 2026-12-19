@@ -1367,7 +1367,9 @@ serves `Config` (`config.proto`), whose one call `Set` sets or unsets one knob, 
 is judged by the product against the call's proven actor, never a field. A refusal is answered as `refused` with every
 unmet precondition typed in `unmet` ({name, fix}), so every face reads the one list. `set_id` is the caller's, given on the
 first call (the tool says so: a call that times out has no answer to take one from) and kept when it asks again,
-so a write that landed reads as its own. A product with no knobs lists no such tool, so no other
+so a write that landed reads as its own. Where the descriptor offers Manage's
+`ConfigSet` (`/anemnez.service.v1.Manage/ConfigSet`, by its path), that is the tool and this one is not listed; any other
+method of that name, on a product serving its configuration, is refused `flattened-name-twice` (D m/104744). A product with no knobs lists no such tool, so no other
 tool list moves. `config_served` is the product's own option, and a shared contract stating it is
 `shared-carries-own-option`.
 

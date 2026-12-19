@@ -12,6 +12,8 @@ syntax = "proto3";
 
 package anemnez.extension.v1;
 
+// Deprecated: anemnez.service.v1.Manage's LogsTail and LogsQuery (anemnez-service 0.14) take its place. Nothing new is written on this
+// service; it goes with the extension's next breaking minor (D m/104744).
 service Logs {
   // The newest lines, a page at most, newest last: each file read from its end within the read's budget, so a tail
   // never reads a whole log. `back_to` says how far back it read, and `bounded` that it stopped at its budget, never

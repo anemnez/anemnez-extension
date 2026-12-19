@@ -255,6 +255,8 @@ spoken_for("a-call-carried-by-another-is-judged-as-its-own (a served plane)", "p
 spoken_for("a-call-carried-by-another-is-judged-as-its-own (its reply)", "plane::direct::tests::a_reply_past_its_cap_is_refused_as_a_served_one_is")
 spoken_for("a-call-carried-by-another-is-judged-as-its-own (no such path)", "plane::direct::tests::a_path_that_is_no_grpc_path_is_unimplemented")
 spoken_for("the-config-set-tool-is-listed-where-config-is-served", "mcp::tests::a_product_serving_config_lists_the_config_set_tool_and_no_other_does")
+spoken_for("the-config-set-tool-is-listed-where-config-is-served (one of a name)", "mcp::tests::only_manages_config_set_takes_the_tool_of_that_name")
+spoken_for("the-config-set-tool-is-listed-where-config-is-served (at build)", "descriptor::services_tests::a_products_own_config_set_is_refused_where_config_is_served")
 spoken_for("the-config-set-tool-is-listed-where-config-is-served (own option)", "descriptor::services_tests::a_shared_service_carrying_an_own_option_is_refused_by_name")
 spoken_for("the-routes-tool-is-listed-where-routes-run", "mcp::tests::a_product_running_routes_lists_the_routes_tool_and_no_other_does")
 spoken_for("the-routes-tool-is-listed-where-routes-run (own option)", "descriptor::services_tests::a_shared_service_carrying_an_own_option_is_refused_by_name")

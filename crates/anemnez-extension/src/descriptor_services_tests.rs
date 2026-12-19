@@ -290,6 +290,29 @@ fn a_product_method_by_a_shared_verbs_name_is_refused_naming_manage() {
     );
 }
 
+/// D's must only-manage-takes-config-set (m/104744), at build: a product serving its configuration that has a
+/// `ConfigSet` of its own is refused, and the same method on a product serving none is its own tool as before.
+#[test]
+fn a_products_own_config_set_is_refused_where_config_is_served() {
+    let check = |config_served: bool| {
+        let own = wire::ServiceOptions { config_served, ..herald() };
+        check_descriptor(&super::tests::served_set(vec![(
+            "Herald",
+            Some(&own),
+            vec![agent_method("ConfigSet", "Own.")],
+        )]))
+    };
+    assert_eq!(
+        check(true).expect_err("the name is the SDK's"),
+        [DescriptorRefusal::FlattenedNameTwice(
+            "config_set".into(),
+            "/anemnez.extension.v1.Config/Set".into(),
+            "/herald.v2.Herald/ConfigSet".into()
+        )]
+    );
+    assert!(check(false).is_ok(), "a product serving no configuration keeps its own");
+}
+
 /// A forge method `Gc` stated by `flags`, beside herald's own `Land` (whose service states `own`), read through the
 /// kernel's real path: what check_descriptor admits, and the tools flatten_served lists from it.
 fn listed_with(

@@ -5,6 +5,8 @@ syntax = "proto3";
 
 package anemnez.extension.v1;
 
+// Deprecated: anemnez.service.v1.Manage's ConfigSet (anemnez-service 0.14) takes its place. Nothing new is written on this
+// service; it goes with the extension's next breaking minor (D m/104744).
 service Config {
   // Set or unset one knob (CONFIG_STANDARD §2): judged before any write (the key is a knob, the caller is its `who`,
   // the target is one its scope admits, every host in scope is at its floor), then written to the product's own knob

@@ -2,7 +2,8 @@ use serde_json::json;
 
 use super::{
     CONFIG_SET_BOUND_SECS, CONFIG_SET_PATH, CONFIG_SET_TOOL, EVENTS_PATH, EVENTS_TOOL, FlattenRefusal, LOG_PATH,
-    LOG_TOOL, ROUTES_PATH, ROUTES_TOOL, Stamp, StampLease, ToolKind, flatten, instructions, op_name, resolve,
+    LOG_TOOL, MANAGE_CONFIG_SET_PATH, ROUTES_PATH, ROUTES_TOOL, Stamp, StampLease, ToolKind, flatten, instructions,
+    op_name, resolve,
 };
 use crate::descriptor::{Field, FieldKind, Method};
 use crate::options::{
@@ -471,6 +472,23 @@ fn a_product_serving_config_lists_the_config_set_tool_and_no_other_does() {
     let alone = ServiceOptions { config_served: true, ..service(0) };
     let names: Vec<String> = flatten(&alone, &[]).expect("flattens").into_iter().map(|t| t.name).collect();
     assert_eq!(names, [CONFIG_SET_TOOL], "a product keeping no events still lists its config_set");
+}
+
+/// D's must only-manage-takes-config-set (m/104744): the face's config_set gives way to Manage's ConfigSet by its path,
+/// so one tool is listed and it is Manage's. A product's own method of that name is refused, never listed beside it or in
+/// its place. Red with the face's tool listed beside Manage's, and with any method of the name taking it.
+#[test]
+fn only_manages_config_set_takes_the_tool_of_that_name() {
+    let set = |path: &str| method(path, agent("Set one knob.", Effect::Write, Permission::Allow), Vec::new());
+    let serves = ServiceOptions { config_served: true, ..service(0) };
+    let tools = flatten(&serves, &[set(MANAGE_CONFIG_SET_PATH)]).expect("flattens");
+    let named: Vec<(&str, &str, ToolKind)> = tools.iter().map(|t| (t.name.as_str(), t.path.as_str(), t.kind)).collect();
+    assert_eq!(named, [(CONFIG_SET_TOOL, "/anemnez.service.v1.Manage/ConfigSet", ToolKind::Call)]);
+    let own = "/herald.v2.Herald/ConfigSet";
+    assert_eq!(
+        flatten(&serves, &[set(own)]).expect_err("a product's own"),
+        [FlattenRefusal::NameCollision(CONFIG_SET_TOOL.into(), CONFIG_SET_PATH.into(), own.into())]
+    );
 }
 
 /// [a-product-holds-its-long-calls] (D m/87209): serving `Jobs` moves no tool. A long method's tool is the same job

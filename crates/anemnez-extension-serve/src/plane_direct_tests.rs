@@ -161,6 +161,10 @@ async fn who_calls_goes_over_so_a_denied_principal_is_denied_and_a_bound_one_is_
     let direct = AsDirect::of(&carrier).expect("admitted");
     let unproven = direct.judge(&carrier, LAND, Bytes::new()).expect("nobody denied");
     assert_eq!(unproven.extensions().get::<HeldTo>().map(|held| held.permission), Some(Permission::Ask));
+    assert!(
+        unproven.extensions().get::<crate::plane::ThroughAnother>().is_some(),
+        "and it says it came through another"
+    );
     let code = Ok(Code { identifier: "ai.anemnez.x".into(), team: "TEAM1".into() });
     let presented = Presented { token: Token::Verified(principal()), ..Presented::default() };
     let accept = Accept { role: Role::Agora, code: &code, carried: None };

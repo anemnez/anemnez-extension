@@ -9,6 +9,8 @@ package anemnez.extension.v1;
 
 import "anemnez/extension/v1/options.proto";
 
+// Deprecated: anemnez.service.v1.Manage's ResourcesUsage and ResourcesGc (anemnez-service 0.14) take its place. Nothing new is written on this
+// service; it goes with the extension's next breaking minor (D m/104744).
 service Resources {
   // A contract many products serve, beside each one's own (CONTRACT.md one-describe-serves-several-contracts): shared,
   // so its methods are named `resources_<op>` on every face (`resources_gc`, as `config_set` reads `config set`), and a

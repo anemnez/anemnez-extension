@@ -46,10 +46,15 @@ pub(super) fn partitioned(methods: Vec<Method>, served: &[Served]) -> Offered {
 }
 
 /// D's must [a-flattened-name-is-checked]: no two agent methods take one tool name, named by the one
-/// [`crate::mcp::tool_name`] a bridge flattens by, so a build refuses what would shadow a tool, never a bridge.
+/// [`crate::mcp::tool_name`] a bridge flattens by, so a build refuses what would shadow a tool, never a bridge. On a
+/// product serving its configuration the face's `config_set` holds that name too: only Manage's ConfigSet may take it.
 pub(super) fn flattened_twice(served: &[Served], methods: &[Method]) -> Vec<DescriptorRefusal> {
     let mut named: Vec<(String, &str)> = Vec::new();
     let mut refused = Vec::new();
+    let serves_config = served.iter().any(|s| !s.options.shared && s.options.config_served);
+    if serves_config && !methods.iter().any(|m| m.path == crate::mcp::MANAGE_CONFIG_SET_PATH) {
+        named.push((crate::mcp::CONFIG_SET_TOOL.into(), crate::mcp::CONFIG_SET_PATH));
+    }
     for method in methods.iter().filter(|m| crate::exposure::exposure(&m.options).face == crate::exposure::Face::Agent)
     {
         let name = crate::mcp::tool_name(&method.path, served);

@@ -34,6 +34,9 @@ pub const CONFIG_SET_TOOL: &str = "config_set";
 /// The path the config_set tool calls (`config.proto`).
 pub const CONFIG_SET_PATH: &str = "/anemnez.extension.v1.Config/Set";
 
+/// The SDK's Manage's own `ConfigSet`: the one method this face's config_set tool gives way to, by its path (D m/104744).
+pub const MANAGE_CONFIG_SET_PATH: &str = "/anemnez.service.v1.Manage/ConfigSet";
+
 /// How long a knob's set may take, said as the tool's bound: the product's wait for its instances to show it (20 s,
 /// anemnez-service's `SET_ANSWER_WITHIN`) with room for the write, under MCP's 60 s call bound.
 pub const CONFIG_SET_BOUND_SECS: u32 = 30;
@@ -292,7 +295,14 @@ fn flatten_named(
         tools.push(routes_tool());
     }
     if serves_config {
-        tools.push(config_set_tool());
+        match resolve(&tools, CONFIG_SET_TOOL).map(|t| t.path.clone()) {
+            None => tools.push(config_set_tool()),
+            // Manage's ConfigSet is the tool: the face's own steps aside, for it alone.
+            Some(path) if path == MANAGE_CONFIG_SET_PATH => {}
+            Some(path) => {
+                return Err(vec![FlattenRefusal::NameCollision(CONFIG_SET_TOOL.into(), CONFIG_SET_PATH.into(), path)]);
+            }
+        }
     }
     Ok(tools)
 }
