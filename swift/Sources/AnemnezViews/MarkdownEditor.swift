@@ -81,6 +81,8 @@ extension MarkdownDraft {
     /// Why the words here aren't saved, for the person who wrote them; nil when there is nothing to say.
     var says: String? {
         if theirs != nil { return "Someone else changed this while you were writing. Your words are still here, not saved." }
+        // Undone back to what is saved, there is nothing to save and so nothing to say.
+        guard isChanged else { return nil }
         return switch unsaved {
         case let .refused(why): "This wasn't saved. \(why)"
         case .unanswered: "It isn't clear whether this was saved. Your words are still here."

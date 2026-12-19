@@ -26,6 +26,12 @@ struct MarkdownDraftTests {
             #expect(draft.text == "mine" && draft.isChanged && draft.says != nil, "\(answer)")
         }
         #expect(typed().says == nil)
+        // Undone back to what is saved, nothing is said: there is nothing to save.
+        var undone = typed()
+        _ = undone.save()
+        undone.answered(.refused("It is too long."))
+        undone.write("old", over: undone.text)
+        #expect(!undone.isChanged && undone.says == nil)
     }
 
     /// An unanswered save is settled by the read: our words there, it landed; the old ones, it is sent again.
