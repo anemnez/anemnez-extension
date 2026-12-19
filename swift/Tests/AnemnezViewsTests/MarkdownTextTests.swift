@@ -100,6 +100,17 @@ struct LinkQuestionTests {
         #expect(fake.detail.hasPrefix("This name has characters that can imitate another."))
     }
 
+    /// A mail link that adds people in its query says so (J m/0000000000105330, M m/0000000000105339).
+    @Test(arguments: [
+        ("cc=x@evil.example", true), ("subject=a&BCC=x@evil.example", true), ("%62cc=x@evil.example", true), ("to=x@evil.example", true),
+        ("subject=cc", false), ("subject=to=x", false), ("cc=", false),
+    ])
+    func aMailLinkSaysItAddsPeople(query: String, adds: Bool) throws {
+        let mail = try asked("mailto:jane@a.example?\(query)")
+        #expect(mail.title == "Write to jane@a.example\(adds ? " and others" : "")?")
+        #expect(mail.detail.contains("adds people") == adds)
+    }
+
     /// Refused however it was made; some the parser already drops, leaving only their words.
     @Test(arguments: ["file:///etc/passwd", "x-apple.systempreferences:a", "smb://h/s", "ssh://h", "../x", "https:", "javascript:1", "mailto:?to=x@evil.example"])
     func anythingElseIsRefused(link: String) throws {

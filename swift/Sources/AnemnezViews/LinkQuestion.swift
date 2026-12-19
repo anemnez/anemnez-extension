@@ -24,10 +24,12 @@ struct LinkQuestion: Equatable {
             detail = "Only web and mail links open from here, and each has to name where it goes.\n\n\(url.absoluteString)"
             return
         }
-        title = mail ? "Write to \(name)?" : "Open \(name)?"
+        let others = mail && url.writesToOthers
+        title = mail ? "Write to \(name)\(others ? " and others" : "")?" : "Open \(name)?"
         let hidden = name.contains("%") || name.lowercased().split { ".@,".contains($0) }.contains { $0.hasPrefix("xn--") }
         let warning = hidden ? "This name has characters that can imitate another. Check it is the one you mean.\n\n" : ""
-        detail = warning + url.absoluteString
+        let more = others ? "This link adds people to write to, in its own text below.\n\n" : ""
+        detail = warning + more + url.absoluteString
     }
 }
 
@@ -46,6 +48,17 @@ extension URL {
     var namedMailbox: String {
         let address = absoluteString.drop { $0 != ":" }.dropFirst().prefix { $0 != "?" && $0 != "#" }
         return address.addingPercentEncoding(withAllowedCharacters: Self.printable) ?? ""
+    }
+
+    /// Whether a mail link's query adds people to the one its address names (RFC 6068: `to`, `cc` and `bcc`, in any case
+    /// and however it escapes them).
+    var writesToOthers: Bool {
+        let query = absoluteString.drop { $0 != "?" }.dropFirst().prefix { $0 != "#" }
+        return query.split(separator: "&").contains { field in
+            let parts = field.split(separator: "=", maxSplits: 1)
+            let name = String(parts.first ?? "")
+            return parts.count == 2 && ["to", "cc", "bcc"].contains((name.removingPercentEncoding ?? name).lowercased())
+        }
     }
 
     /// Printable ASCII: all of a link's own text that is drawn as it is, `%` among it.
