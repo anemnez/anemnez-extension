@@ -1108,7 +1108,8 @@ the plugin links that file, never a copy. Proven the consumer's way on 2026-12-1
 - **Nothing is loaded.** An image becomes its words and the host it names, `[image from a.example, not loaded]`, and no
   address is left in what the engine is given, so there is no loader to switch off.
 - **A link opens only on the person's yes.** The question names the host, or whom a mail link writes to, in
-  ASCII as the link spells it, so a look-alike reads as its encoded name and is called out. Only `http`, `https` and
+  ASCII as the link spells it, so a look-alike reads as its encoded name and is called out. A mail link that adds people
+  in its query (`to`, `cc`, `bcc`) says "and others". Only `http`, `https` and
   `mailto` open; any other, and one that names nobody, is refused, saying so.
 - **No words are lost.** Raw HTML is the characters it is, and a text the parser refuses is shown as written.
 - **A code block's language is dropped**, since it would run the engine's own JavaScript highlighter on the text.
@@ -1120,6 +1121,17 @@ Substrate's `SafeMarkdown.swift` and `SubstrateMarkdownTheme.swift` are the copi
 deletes them. SwiftPM fetches every dependency this package
 names, whichever product a face takes, as it does the codec's: a face on `AnemnezEvents` alone fetches Textual, and
 neither builds nor links it (seen 2026-12-19, a scratch face on this package by git).
+
+<!-- claim: a-face-writes-markdown-by-one-editor -->
+**A face takes Markdown by one editor** (ergon:K/app-plan-together): `MarkdownEditor(text:)`, beside the view, so every
+product writes it the same way.
+
+- **It takes text and gives text.** Saving is the face's, and so is what happens when someone else changed the text
+  meanwhile: the editor shows the text its face hands it, except while an input method is composing.
+- **What is written is what is kept.** The text view is the platform's own with its corrections off, since a quote or a
+  dash is Markdown's. A person sees the Markdown as typed, or in a preview drawn by `MarkdownView`, never a third way.
+- **A button's change is undone as typing is.** Each is one replacement made in the text view, and an undo reaches the
+  face as typing does. Return goes on with the list its line opens, and on an empty item ends it.
 
 ## 5. A name a person reads: `label::plain_label` (D, H, 2026-11-09)
 
