@@ -5,11 +5,16 @@ import SwiftUI
 /// keeps the person's words through it, and says when they aren't saved.
 public struct MarkdownEditor: View {
     @Binding private var draft: MarkdownDraft
-    @State private var reading = false
+    @State private var reading: Bool
     @State private var writer = MarkdownWriter()
 
     public init(_ draft: Binding<MarkdownDraft>) {
+        self.init(draft, reading: false)
+    }
+
+    init(_ draft: Binding<MarkdownDraft>, reading: Bool) {
         _draft = draft
+        _reading = State(initialValue: reading)
     }
 
     public var body: some View {
@@ -46,7 +51,7 @@ public struct MarkdownEditor: View {
             }
             // The writing stays where it is under a preview, with its cursor and what can be undone.
             ZStack {
-                MarkdownWriting(draft: $draft, writer: writer)
+                MarkdownWriting(draft: $draft, writer: writer, reading: reading)
                     .opacity(reading ? 0 : 1).allowsHitTesting(!reading).accessibilityHidden(reading)
                 if reading {
                     ScrollView {

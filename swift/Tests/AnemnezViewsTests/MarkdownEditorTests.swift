@@ -7,17 +7,18 @@ import Testing
 
 /// The editor in a window no one sees, and the text its face holds.
 @MainActor private final class Desk {
-    @Observable final class Held { var draft: MarkdownDraft; init(_ text: String) { draft = .init(text) }; var text: String { draft.text } }
+    @Observable final class Held { var draft: MarkdownDraft; var reading = false; init(_ text: String) { draft = .init(text) }; var text: String { draft.text } }
     private struct Face: View {
         @Bindable var held: Held
-        var body: some View { MarkdownEditor($held.draft) }
+        var body: some View { MarkdownEditor($held.draft, reading: held.reading) }
     }
     let held: Held
     let window: NSWindow
     let view: NSTextView
 
-    init(_ text: String) throws {
+    init(_ text: String, reading: Bool = false) throws {
         held = Held(text)
+        held.reading = reading
         let host = NSHostingView(rootView: Face(held: held))
         window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 480, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -63,6 +64,7 @@ struct MarkdownEditorTests {
         let view = try Desk("").view
         #expect(!view.isAutomaticQuoteSubstitutionEnabled && !view.isAutomaticDashSubstitutionEnabled)
         #expect(!view.isAutomaticTextReplacementEnabled && !view.isRichText)
+        #expect(!view.smartInsertDeleteEnabled && !view.isAutomaticLinkDetectionEnabled)
     }
 
     /// The face's own new text is shown, the cursor kept within it; one an input method is composing is never cut short.
@@ -79,6 +81,36 @@ struct MarkdownEditorTests {
         #expect(desk.view.string == "newに" && desk.view.hasMarkedText())
         desk.writer.act(.bold)
         #expect(desk.view.string == "newに", "no button writes into it either")
+    }
+
+    /// Read before, during or between: theirs outlives what an input method composes, committed or only let go (M
+    /// m/0000000000105479).
+    @Test(arguments: [true, false]) func theirsOutlivesAComposition(committed: Bool) throws {
+        let desk = try Desk("mine")
+        desk.view.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 4, length: 0))
+        desk.held.draft.read("theirs")
+        desk.settle()
+        if committed { desk.view.insertText("日", replacementRange: desk.view.markedRange()) } else { desk.view.unmarkText() }
+        desk.settle()
+        #expect(desk.view.string == (committed ? "mine日" : "mineに") && desk.held.text == desk.view.string)
+        #expect(desk.held.draft.theirs == "theirs" && !desk.held.draft.canSave, "never saved over theirs unasked")
+        // Read, and typed over before it was drawn.
+        let quick = try Desk("mine")
+        quick.held.draft.read("theirs")
+        quick.view.insertText("!", replacementRange: NSRange(location: 4, length: 0))
+        quick.settle()
+        #expect(quick.view.string == "mine!" && quick.held.draft.theirs == "theirs" && quick.held.draft.saved == "mine")
+    }
+
+    @Test func aPreviewIsNotTypedInto() throws {
+        let desk = try Desk("plan", reading: true)
+        desk.settle()
+        desk.view.insertText("X", replacementRange: NSRange(location: 0, length: 0))
+        desk.view.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: desk.window.windowNumber, context: nil, characters: "X", charactersIgnoringModifiers: "X", isARepeat: false, keyCode: 7)))
+        #expect(!desk.view.isEditable && desk.held.text == "plan")
+        desk.writer.replace(with: "theirs")
+        #expect(desk.held.text == "theirs" && !desk.view.isEditable, "what they choose there is still theirs to choose")
     }
 
     /// A newer text from elsewhere never takes what was typed and isn't saved, nor what can be undone (W

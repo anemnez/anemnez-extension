@@ -75,8 +75,13 @@ public struct MarkdownDraft: Equatable, Sendable {
         self.theirs = nil
     }
 
-    /// The editor's, of what the person typed.
-    mutating func write(_ text: String) {
+    /// The editor's, of what the person typed, over the words they were shown. Where those aren't the draft's, a newer text
+    /// was read and not shown yet, so it is someone else's, and never what these words are a change to.
+    mutating func write(_ text: String, over shown: String) {
+        if shown != self.text, text != self.text {
+            theirs = theirs ?? self.text
+            saved = shown
+        }
         self.text = text
         if let theirs, theirs == text { landed(theirs) }
     }
