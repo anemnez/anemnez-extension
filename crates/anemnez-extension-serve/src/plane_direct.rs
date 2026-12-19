@@ -22,6 +22,11 @@ use bytes::Bytes;
 use super::{ApiPlaneLayer, CarriedBound, PlaneRefusal, carry, refused};
 use crate::accepted::Judged;
 
+/// On a request [`AsDirect::judge`] answered: no digest is on it, since its message came inside another call's, so a
+/// verifier can say that rather than fault the token (E m/104695).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ThroughAnother;
+
 /// What judges another method of this plane for the caller in hand: on every call the plane admitted, read with
 /// [`AsDirect::of`]. Cheap to clone.
 #[derive(Clone, Debug)]
@@ -43,7 +48,8 @@ impl AsDirect {
     }
 
     /// `message`, the encoded request of the method at `path`, as the request a direct call of it by `carrier`'s caller
-    /// would have reached its handler as.
+    /// would have reached its handler as. The contract's own `Events/Call` from a carried or a house caller is admitted by
+    /// the kind in its message, read only where the call itself arrives, so asked about here it is refused.
     ///
     /// # Errors
     /// The refusal a direct call would have heard: the plane's, by its name; the resource's; and UNIMPLEMENTED, as the
@@ -83,6 +89,7 @@ impl AsDirect {
             asked.extensions_mut().insert(resource);
         }
         asked.extensions_mut().insert(self.clone());
+        asked.extensions_mut().insert(ThroughAnother);
         let (parts, _) = asked.into_parts();
         Ok(tonic::Request::from_parts(
             tonic::metadata::MetadataMap::from_headers(parts.headers),

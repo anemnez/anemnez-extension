@@ -3,10 +3,11 @@
 
 use std::sync::{Arc, Mutex};
 
+use anemnez_extension::caller::{self, Accept, Presented, Principal, Token};
 use anemnez_extension::mcp::STAMP_METADATA_KEY;
 use anemnez_extension::options::Permission;
-use anemnez_extension::peer::Role;
-use anemnez_extension::visible::NoGrants;
+use anemnez_extension::peer::{Code, Role};
+use anemnez_extension::visible::{Granted, Grants, NoGrants, Party};
 use bytes::Bytes;
 use tonic::body::BoxBody;
 use tower_layer::Layer as _;
@@ -14,7 +15,7 @@ use tower_service::Service as _;
 
 use super::AsDirect;
 use crate::per_caller::{HeldTo, Visible};
-use crate::plane::{ApiPlaneLayer, Claimed, Far, ProductCallers, Reads};
+use crate::plane::{ApiPlaneLayer, BoundDecided, CarriedBound, Claimed, Far, ProductCallers, Reads};
 use crate::plane_tests::{Handler, carried, judged};
 use crate::reply_cap::ReplyCapLayer;
 use crate::reply_cap::tests::{capped_descriptor, reply};
@@ -131,6 +132,53 @@ async fn a_method_asked_about_is_answered_as_a_direct_call_of_it_is() {
         "every way these rows mean to keep one"
     );
     assert_eq!(admitted, 6, "the agent's to the agent and to the owner, the owner's to the owner, under each far rule");
+}
+
+/// Grants that deny [`LAND`] to one principal, and set nothing for anyone else.
+struct Denies(Principal);
+
+impl Grants for Denies {
+    fn granted(&self, _: Party, principal: Option<&Principal>, _: &str) -> Granted {
+        if principal == Some(&self.0) { Granted::Set(Permission::Deny) } else { Granted::Unset }
+    }
+
+    fn generation(&self) -> u64 {
+        0
+    }
+}
+
+/// J m/104702 [who-calls-goes-over-is-unproven]: who calls goes over with the carrier, so a principal whose grant denies
+/// the method is denied it when it is asked about, never judged as nobody by the method's own default; and a bound this
+/// plane sealed admits the method it decides, and is on the request answered. Red with the Caller left out of what goes
+/// over (admitted), and with the CarriedBound left out (`carried-write-unbound`).
+#[tokio::test]
+async fn who_calls_goes_over_so_a_denied_principal_is_denied_and_a_bound_one_is_itself() {
+    let set = land_descriptor_as(pb::Effect::Write, pb::Callers::Agent);
+    let principal = || Principal::new("anemnez", "agent-a").expect("a principal");
+    let visible = Visible::of(&set, Arc::new(Denies(principal()))).expect("admitted");
+    let plane = ApiPlaneLayer::new(Reads::of(&set)).visible(visible);
+    let mut carrier = arrived(&plane, judged(Role::Agora), true, CARRIER).await.expect("a read");
+    let direct = AsDirect::of(&carrier).expect("admitted");
+    let unproven = direct.judge(&carrier, LAND, Bytes::new()).expect("nobody denied");
+    assert_eq!(unproven.extensions().get::<HeldTo>().map(|held| held.permission), Some(Permission::Ask));
+    let code = Ok(Code { identifier: "ai.anemnez.x".into(), team: "TEAM1".into() });
+    let presented = Presented { token: Token::Verified(principal()), ..Presented::default() };
+    let accept = Accept { role: Role::Agora, code: &code, carried: None };
+    carrier.extensions_mut().insert(caller::judge(Some(accept), presented).expect("a caller"));
+    let denied = direct.judge(&carrier, LAND, Bytes::new()).expect_err("denied by its grant");
+    assert!(denied.message().starts_with("denied-by-grant"), "{}", denied.message());
+
+    let decided = BoundDecided::of(&set, &[LAND]).expect("a method");
+    let bound = decided.binder().bind("agent-a".into(), "node-b".into());
+    let plane = ApiPlaneLayer::new(Reads::of(&set)).bound_decided(decided).far(Far::Named(&[CARRIER, LAND]));
+    let mut carrier = arrived(&plane, carried(Some("node-b")), true, CARRIER).await.expect("a read");
+    let direct = AsDirect::of(&carrier).expect("admitted");
+    let unbound = direct.judge(&carrier, LAND, Bytes::new()).expect_err("unbound");
+    assert!(unbound.message().starts_with("carried-write-unbound"), "{}", unbound.message());
+    carrier.extensions_mut().insert(bound);
+    let admitted = direct.judge(&carrier, LAND, Bytes::new()).expect("its product decides it");
+    let held = admitted.extensions().get::<CarriedBound>().expect("the bound goes over");
+    assert_eq!((held.principal.as_str(), held.via.as_str()), ("agent-a", "node-b"));
 }
 
 /// The request answered is the direct call's: its own resource, filled from its own message, and never what the

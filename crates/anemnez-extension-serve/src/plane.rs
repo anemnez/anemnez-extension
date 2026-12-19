@@ -862,6 +862,7 @@ pub(crate) use far::{FarRule, Unruled};
 #[path = "plane_direct.rs"]
 mod direct;
 pub use direct::AsDirect;
+pub(crate) use direct::ThroughAnother;
 
 /// The API plane's rules as a layer on the product's server: each call is admitted by [`api_admits`] and
 /// [`carried_admits`] or answered PERMISSION_DENIED with the refusal's name and why ([`said`]), before any service

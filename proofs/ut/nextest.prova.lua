@@ -249,6 +249,7 @@ spoken_for("a-method-is-listed-only-where-its-flags-are-stated (unknown)", "desc
 spoken_for("a-method-is-listed-only-where-its-flags-are-stated (withheld is refused)", "per_caller::tests::a_method_withheld_for_an_unstated_flag_is_refused_by_the_flags_name_and_never_served")
 spoken_for("a-method-is-listed-only-where-its-flags-are-stated (none)", "descriptor::services_tests::a_descriptor_without_stated_by_lists_as_before")
 spoken_for("a-call-carried-by-another-is-judged-as-its-own", "plane::direct::tests::a_method_asked_about_is_answered_as_a_direct_call_of_it_is")
+spoken_for("a-call-carried-by-another-is-judged-as-its-own (who calls)", "plane::direct::tests::who_calls_goes_over_so_a_denied_principal_is_denied_and_a_bound_one_is_itself")
 spoken_for("a-call-carried-by-another-is-judged-as-its-own (its own request)", "plane::direct::tests::the_request_answered_carries_the_methods_own_resource_and_nothing_of_the_carriers")
 spoken_for("a-call-carried-by-another-is-judged-as-its-own (a served plane)", "plane::direct::tests::a_served_planes_handler_asks_with_the_planes_own_resources_and_caps")
 spoken_for("a-call-carried-by-another-is-judged-as-its-own (its reply)", "plane::direct::tests::a_reply_past_its_cap_is_refused_as_a_served_one_is")

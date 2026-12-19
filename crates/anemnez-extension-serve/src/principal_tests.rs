@@ -661,7 +661,7 @@ async fn a_host_asleep_past_the_key_age_reads_the_record_again_and_sees_a_revoke
 }
 
 /// A refusal's status says which of its reasons the caller met, in the house form `name: detail`, so a caller refused
-/// `malformed` learns whether it sent no token, an unreadable one, or reached a method no digest covers (H direct m/6:
+/// `malformed` learns whether it sent no token, an unreadable one, or reached a method no digest covers, or asked for it through another call (H direct m/6:
 /// three lanes guessed for half an hour at a bare "malformed"). The token's own bytes never appear. Red with the
 /// message as the name alone.
 #[tokio::test]
@@ -680,6 +680,19 @@ async fn a_refusal_says_which_reason_and_never_the_token() {
     let said = status(&refused);
     assert_eq!(said.message(), "malformed: the principal token isn't visible ASCII");
     assert!(!said.message().contains("zqx"), "the token's bytes never appear");
+
+    let mut through = tonic::Request::new(crate::pb::EventsRequest::default());
+    through.metadata_mut().insert(principal::GRPC_METADATA_KEY, "a-token".parse().expect("ascii"));
+    let undigested = closed.check_grpc(METHOD, &through).await.expect_err("refused");
+    assert!(status(&undigested).message().starts_with("malformed: no request digest"), "{undigested:?}");
+    through.extensions_mut().insert(crate::plane::ThroughAnother);
+    let refused = closed.check_grpc(METHOD, &through).await.expect_err("refused");
+    let said = status(&refused);
+    assert!(
+        said.message().contains("asked for through another call carries none"),
+        "what happened: {}",
+        said.message()
+    );
 
     let mut garbled = tonic::Request::new(crate::pb::EventsRequest::default());
     // A digest, so the call reaches decode (E m/88516 [rows-reach-decode]); `~` is outside base64url.

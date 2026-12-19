@@ -564,7 +564,13 @@ impl Verifier {
             Carried::Token(token) => token,
         };
         let RequestDigest(body) = *request.extensions().get::<RequestDigest>().ok_or_else(|| {
-            Refusal::Malformed("no request digest: serve the method through DigestLayer, uncompressed".into())
+            // Its message came inside another call's: the token is bound to a request this plane never saw.
+            let why = if request.extensions().get::<crate::plane::ThroughAnother>().is_some() {
+                "its token binds a request, and one asked for through another call carries none: call the method directly"
+            } else {
+                "no request digest: serve the method through DigestLayer, uncompressed"
+            };
+            Refusal::Malformed(why.into())
         })?;
         let admitted = self.verify(token, method, &body).await?;
         if let Some(fields) = self.callers.get(method) {
