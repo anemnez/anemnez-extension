@@ -79,9 +79,12 @@ pub use door::{ByDoor, Door};
 /// directly. Minion, agora, artichoke and the product archetype have moved. Ten still construct it themselves, so on a
 /// swarm they admit every call with no token: ergon and typhond (O), iris (I), stoa (A), herald (R), horai (L), ladon
 /// and prosopon (N), themis (G), and fabricd (J, which reads its own replica, since its own socket is circular at boot).
-/// Each is asked of its owner in Ergon. Ends 2026-12-23 (renewed once by its owner, J m/92759, from 2026-12-19: M's
-/// census on 2026-12-14 found eight more than the four this named. A second renewal isn't planned: the date forces the
-/// last one). Earlier: moved by its owner on 2026-12-07; renewed by M (2026-11-29) and K (2026-11-22) while the adoption
+/// Each is asked of its owner in Ergon. Ends 2027-01-31. Renewed by D's ruling (ergon:M/principal-sunset-renewed,
+/// 2026-12-19), from 2026-12-23: most of the owners named here have been paused since 2026-12-18 by the User's capacity
+/// order, so the nearer date could move no one and would only have stopped this repository's own heads. Each product
+/// leaves this as part of its SDK 0.14 crossing, when it takes `keys_by_door` and mounts `bare_callers`, and nothing new
+/// takes it meanwhile. Earlier: renewed by J (m/92759, from 2026-12-19, on M's census of 2026-12-14); moved by its owner
+/// on 2026-12-07; renewed by M (2026-11-29) and K (2026-11-22) while the adoption
 /// was unbuilt (J m/15234; D m/15228, E m/15226). Until then a product on this interim says so in Health
 /// ([`UNPUBLISHED`]), and past the date the sunset row in proofs/quality is red by name.
 pub struct Unpublished;
