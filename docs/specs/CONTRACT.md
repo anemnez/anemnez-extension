@@ -1134,7 +1134,8 @@ product writes it the same way.
   beside the person's words, and nothing is sent until they choose. Once they keep theirs, a save already on its way
   lands behind it, so their words are still to save. A read that is the save's own words says it landed. A face takes
   `mark` as a read begins and hands it back with the text: a read begun before the product last said something new isn't
-  taken, and `read` says so, for the face to read again.
+  taken, and `read` says so, for the face to read again. Texts are the same byte for byte, but for blank space at their
+  ends, which a product may drop as it stores them.
 - **A product that takes these saves judges each by its own version check**: it saves the words only where it still holds
   the text they are over, and otherwise answers with what it holds. The order above rests on that (W
   m/0000000000105663): where the last write wins, our words can land after someone else's while the editor shows theirs

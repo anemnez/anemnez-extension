@@ -117,6 +117,21 @@ struct MarkdownDraftTests {
         #expect(word.text.utf8.elementsEqual("cafe\u{301}".utf8))
     }
 
+    /// Ergon keeps a description without the blank space at its ends, so read back it is the words that were saved.
+    @Test func blankEndsDroppedByTheProductAreNoOnesChange() {
+        var draft = typed("mine\n")
+        _ = draft.save()
+        draft.write("mine\nand more", over: draft.text)
+        draft.answered(.saved)
+        draft.read("mine")
+        #expect(draft.theirs == nil && draft.canSave)
+        var still = typed("mine\n")
+        _ = still.save()
+        still.answered(.unanswered)
+        still.read("mine")
+        #expect(still.text == "mine\n" && !still.isChanged && still.says == nil)
+    }
+
     /// Someone else's text read while a save is on its way came after it when it landed, and refused it when it didn't.
     @Test func theirsReadDuringASave() {
         var landed = typed()
