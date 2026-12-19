@@ -158,11 +158,18 @@ public struct MarkdownDraft: Hashable, Sendable {
     }
 }
 
-/// A text the same only byte for byte: to Swift an accent written as one character or as two is one text, and to what
-/// stores it they differ.
+/// A text the same only byte for byte, but for blank space at its ends. To Swift an accent written as one character or as
+/// two is one text, and to what stores it they differ. What stores it may drop blank ends, which is no one's change.
 fileprivate struct Exact: Hashable, Sendable {
     let text: String
     init(_ text: String) { self.text = text }
-    static func == (a: Exact, b: Exact) -> Bool { a.text.utf8.elementsEqual(b.text.utf8) }
-    func hash(into hasher: inout Hasher) { for byte in text.utf8 { hasher.combine(byte) } }
+    private var said: Substring.UnicodeScalarView {
+        let all = text.unicodeScalars
+        guard let first = all.firstIndex(where: { !$0.properties.isWhitespace }),
+            let last = all.lastIndex(where: { !$0.properties.isWhitespace })
+        else { return all[all.endIndex...] }
+        return all[first...last]
+    }
+    static func == (a: Exact, b: Exact) -> Bool { a.said.elementsEqual(b.said) }
+    func hash(into hasher: inout Hasher) { for scalar in said { hasher.combine(scalar) } }
 }
