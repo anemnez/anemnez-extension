@@ -100,7 +100,7 @@ struct MarkdownEditorTests {
         gone.held.draft.read("theirs")
         gone.view.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: gone.view.markedRange())
         gone.settle()
-        #expect(gone.view.string == "theirs" && gone.held.draft == MarkdownDraft("theirs"))
+        #expect(gone.view.string == "theirs" && !gone.held.draft.isChanged && gone.held.draft.theirs == nil)
         // Read, and typed over before it was drawn.
         let quick = try Desk("mine")
         quick.held.draft.read("theirs")

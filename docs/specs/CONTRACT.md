@@ -1127,11 +1127,18 @@ neither builds nor links it (seen 2026-12-19, a scratch face on this package by 
 product writes it the same way.
 
 - **A save never loses the text** (D m/0000000000104836). A face hands the editor a `MarkdownDraft`: what the product last
-  said is saved, and the person's words, which only the editor writes. The face saves what `save()` gives and hands back
-  the answer: saved, changed since it was opened, refused, or no answer within the face's bound. On all but the first the
-  words stay, and the editor says which. A text read from elsewhere replaces what is saved, never what isn't: it is kept
-  beside the person's words, and nothing is sent until they choose. A read that is the save's own words says it landed.
-  Judging a save against what it was opened on is the product's version check.
+  said is saved, and the person's words, which only the editor writes. The face sends what `save()` gives, the words and
+  the text they are over, and hands that save back with its answer: saved, changed since it was opened, refused, or no
+  answer within the face's bound. On all but the first the words stay, and the editor says which. An answer to any save
+  but the one on its way says nothing. A text read from elsewhere replaces what is saved, never what isn't: it is kept
+  beside the person's words, and nothing is sent until they choose. Once they keep theirs, a save already on its way
+  lands behind it, so their words are still to save. A read that is the save's own words says it landed. A face takes
+  `mark` as a read begins and hands it back with the text: a read begun before the product last said something new isn't
+  taken, and `read` says so, for the face to read again.
+- **A product that takes these saves judges each by its own version check**: it saves the words only where it still holds
+  the text they are over, and otherwise answers with what it holds. The order above rests on that (W
+  m/0000000000105663): where the last write wins, our words can land after someone else's while the editor shows theirs
+  as saved, until the next read. So no face saves by it to a product without one.
 - **What is written is what is kept.** The text view is the platform's own, and nothing Markdown reads is
   changed in it: quotes, dashes, spaces and links stay as typed. Correcting spelling and capitals stays the person's own
   setting. Nothing is typed under a preview. A person sees the Markdown as typed, or in a preview drawn by `MarkdownView`, never a third way.
