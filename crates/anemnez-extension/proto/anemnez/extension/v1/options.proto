@@ -60,6 +60,13 @@ message MethodOptions {
   // option; IRIS.md §4.2). Beside permission, never inside it: a read with no consent still names its resource.
   // Absent: the method names no resource from its call.
   optional ResourceFrom resource_from = 19;
+  // The product's own-service flags this method is offered under (CONTRACT.md §7,
+  // a-method-is-listed-only-where-its-flags-are-stated): listed and described on every face only where the product's own
+  // service states every one, so a shared contract's method whose part the product doesn't fill is never offered. Each
+  // is one of `config_served`, `jobs_served`, `logs_served` or `resources_served`; another name is refused at the
+  // descriptor check, stated-by-unknown. Empty: offered wherever declared, as before. A kernel before this option skips
+  // it and lists every method, so whatever flattens a served descriptor runs a kernel with it first.
+  repeated string stated_by = 20;
 }
 
 // A call's resource, built from its request by -serve before anything judges it (CONTRACT.md §1, resource_from).

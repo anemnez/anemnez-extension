@@ -259,6 +259,7 @@ pub(crate) fn good() -> wire::MethodOptions {
         causes: Vec::new(),
         repeat: None,
         resource_from: None,
+        stated_by: Vec::new(),
     }
 }
 

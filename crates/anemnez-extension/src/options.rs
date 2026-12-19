@@ -365,6 +365,30 @@ pub struct MethodOptions {
     /// the descriptor check into [`crate::descriptor::Method::resource_from`], which -serve fills. Absent: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource_from: Option<String>,
+    /// The own-service flags this method is offered under (option 20; CONTRACT.md §7
+    /// `a-method-is-listed-only-where-its-flags-are-stated`): listed only where the product's own service states every
+    /// one, each among [`STATED_BY_FLAGS`] (checked at `check_descriptor`, `stated-by-unknown`). Empty: offered wherever
+    /// declared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stated_by: Vec<String>,
+}
+
+/// The own-service flags a method's `stated_by` may name: what a product states to say it fills a part of a shared
+/// contract (CONTRACT.md §7). Any other name is refused at `check_descriptor`, `stated-by-unknown`.
+pub const STATED_BY_FLAGS: [&str; 4] = ["config_served", "jobs_served", "logs_served", "resources_served"];
+
+impl ServiceOptions {
+    /// Whether this (own) service states `flag`, one of [`STATED_BY_FLAGS`]; any other name reads as unstated.
+    #[must_use]
+    pub fn states(&self, flag: &str) -> bool {
+        match flag {
+            "config_served" => self.config_served,
+            "jobs_served" => self.jobs_served,
+            "logs_served" => self.logs_served,
+            "resources_served" => self.resources_served,
+            _ => false,
+        }
+    }
 }
 
 /// Whether a repeated call is the same call (CONTRACT.md §1's `repeat`; nomos ROUTING.md §3.3). A route targets only
@@ -457,6 +481,7 @@ impl MethodOptions {
             causes: Vec::new(),
             repeat: Repeat::None,
             resource_from: None,
+            stated_by: Vec::new(),
         }
     }
 

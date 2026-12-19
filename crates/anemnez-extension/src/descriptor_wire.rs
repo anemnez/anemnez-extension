@@ -36,6 +36,8 @@ pub struct MethodOptions {
     pub repeat: Option<Repeat>,
     #[prost(message, optional, tag = "19")]
     pub resource_from: Option<ResourceFrom>,
+    #[prost(string, repeated, tag = "20")]
+    pub stated_by: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

@@ -289,3 +289,86 @@ fn a_product_method_by_a_shared_verbs_name_is_refused_naming_manage() {
          product serves under that name; rename this method"
     );
 }
+
+/// A forge method `Gc` stated by `flags`, beside herald's own `Land` (whose service states `own`), read through the
+/// kernel's real path: what check_descriptor admits, and the tools flatten_served lists from it.
+fn listed_with(
+    flags: &[&str],
+    own: &wire::ServiceOptions,
+) -> Result<(Vec<String>, Vec<String>), Vec<DescriptorRefusal>> {
+    let stated = wire::MethodOptions {
+        description: "Collect a store's garbage.".into(),
+        stated_by: flags.iter().map(|f| (*f).to_owned()).collect(),
+        ..super::tests::good()
+    };
+    let gc = super::tests::method("Gc", ".herald.v2.LandRequest", ".herald.v2.LandReply", Some(&stated));
+    let fds = super::tests::served_set(vec![
+        ("Herald", Some(own), vec![agent_method("Land", "Land a train.")]),
+        ("Discovery", Some(&forge()), vec![gc]),
+    ]);
+    let methods = check_descriptor(&fds)?;
+    let served = services_of(&fds).expect("served");
+    let tools =
+        crate::mcp::flatten_served(&served, &methods, &crate::describe::Registry::Undeclared).expect("flattens");
+    Ok((methods.into_iter().map(|m| m.path).collect(), tools.into_iter().map(|t| t.name).collect()))
+}
+
+/// D m/104471, m/104533 [a-method-is-listed-only-where-its-flags-are-stated]: a method stated by a flag the product's own
+/// service doesn't state is checked but never offered, on no face: not among the methods, not among the tools. SEEN RED
+/// with stated_by unread (forge_gc listed).
+#[test]
+fn a_method_stated_by_an_unstated_flag_is_not_listed() {
+    for own in [herald(), wire::ServiceOptions { resources_served: true, ..herald() }] {
+        let (methods, tools) = listed_with(&["resources_served", "jobs_served"], &own).expect("admitted");
+        assert_eq!(methods, ["/herald.v2.Herald/Land"], "{own:?}");
+        assert!(!tools.iter().any(|t| t == "forge_gc") && tools.iter().any(|t| t == "land"), "{tools:?}");
+    }
+}
+
+/// The same method, once the product's own service states every flag it names, is listed and flattened as any other.
+/// SEEN RED with a stated flag read as unstated (ServiceOptions::states answering false).
+#[test]
+fn a_method_whose_flags_are_all_stated_is_listed() {
+    let own = wire::ServiceOptions { resources_served: true, jobs_served: true, ..herald() };
+    let (methods, tools) = listed_with(&["resources_served", "jobs_served"], &own).expect("admitted");
+    assert_eq!(methods, ["/herald.v2.Herald/Land", "/herald.v2.Discovery/Gc"]);
+    assert!(tools.iter().any(|t| t == "forge_gc"), "{tools:?}");
+    for flag in crate::options::STATED_BY_FLAGS {
+        let own = wire::ServiceOptions {
+            config_served: flag == "config_served",
+            jobs_served: flag == "jobs_served",
+            logs_served: flag == "logs_served",
+            resources_served: flag == "resources_served",
+            ..herald()
+        };
+        let (methods, _) = listed_with(&[flag], &own).expect("admitted");
+        assert!(methods.iter().any(|m| m == "/herald.v2.Discovery/Gc"), "{flag} stated: {methods:?}");
+    }
+}
+
+/// rule 15: a flag name no own service states is refused at the check by name, the method and the name said with the
+/// flags there are, never read as a flag nobody states (which would hide the method everywhere). SEEN RED with the
+/// name unchecked (admitted, and listed nowhere).
+#[test]
+fn an_unknown_stated_by_flag_is_refused_by_name() {
+    let refused = listed_with(&["resource_served"], &herald()).expect_err("refused");
+    assert_eq!(
+        refused,
+        vec![DescriptorRefusal::StatedByUnknown("/herald.v2.Discovery/Gc".into(), "resource_served".into())]
+    );
+    assert_eq!(refused[0].name(), "stated-by-unknown");
+    let said = refused[0].to_string();
+    assert!(said.starts_with("/herald.v2.Discovery/Gc: stated-by-unknown: \"resource_served\" "), "{said}");
+    assert!(said.contains("config_served, jobs_served, logs_served, resources_served"), "{said}");
+}
+
+/// A descriptor stating no `stated_by` lists as before: the shared method offered wherever declared, whatever the own
+/// service states. SEEN RED with an empty stated_by read as unstated (nothing shared listed).
+#[test]
+fn a_descriptor_without_stated_by_lists_as_before() {
+    for own in [herald(), wire::ServiceOptions { jobs_served: true, ..herald() }] {
+        let (methods, tools) = listed_with(&[], &own).expect("admitted");
+        assert_eq!(methods, ["/herald.v2.Herald/Land", "/herald.v2.Discovery/Gc"], "{own:?}");
+        assert!(tools.iter().any(|t| t == "forge_gc") && tools.iter().any(|t| t == "land"), "{tools:?}");
+    }
+}

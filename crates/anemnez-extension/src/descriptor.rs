@@ -306,6 +306,9 @@ pub enum DescriptorRefusal {
     /// A `resource_from` template that doesn't read whole from the request (the path, and why, naming the
     /// placeholder): a field that isn't a top-level string, no field at all, or an unclosed brace (M m/93708).
     ResourceFrom(String, String),
+    /// A method's `stated_by` names a flag no product's own service states (the path, and the name): a misspelt flag
+    /// would hide the method everywhere, so it is refused, naming the ones there are.
+    StatedByUnknown(String, String),
     /// A method's `causes` names a kind the registry doesn't declare (the path, and the kind); with the registry
     /// undeclared, every cause is (CONTRACT.md §1a).
     CauseUndeclared(String, String),
@@ -390,6 +393,7 @@ impl DescriptorRefusal {
             Self::RepeatField(..) => "repeat-field",
             Self::RepeatUnknown(_) => "repeat-unknown",
             Self::ResourceFrom(..) => "resource-from",
+            Self::StatedByUnknown(..) => "stated-by-unknown",
             Self::CauseUndeclared(..) => "cause-undeclared",
             Self::EntryUnread(..) => "entry-unread",
             Self::EntryNotAnEntry(..) => "entry-not-an-entry",
@@ -426,6 +430,11 @@ impl DescriptorRefusal {
             Self::SharedCarriesOwnOption(service, option) => format!(
                 "{service}: shared-carries-own-option: a shared contract states {option}, which is the product's own; \
                  state it on the product's own service"
+            ),
+            Self::StatedByUnknown(path, flag) => format!(
+                "{path}: stated-by-unknown: {flag:?} is no flag a product's own service states: name one of {}, or \
+                 drop it",
+                crate::options::STATED_BY_FLAGS.join(", ")
             ),
             Self::AskBoundOverCap(path, secs) => format!(
                 "{path}: ask-bound-over-cap: ask_within_secs {secs} is past the cap of {}",
@@ -516,7 +525,8 @@ impl DescriptorRefusal {
             | Self::ForeignNotText(_)
             | Self::ForeignMapOfText(_)
             | Self::SaidAndForeign(_)
-            | Self::SaidMissing(..) => f.write_str(self.name()),
+            | Self::SaidMissing(..)
+            | Self::StatedByUnknown(..) => f.write_str(self.name()),
             Self::FilledUnknown(path, number) => {
                 write!(f, "{path}: filled-unknown: {number} is not CALLER (1) or FACE (2)")
             }
@@ -882,6 +892,33 @@ fn collection_refused(
     refused
 }
 
+/// What an `orient` method may not be: a write, one that takes input, an unbounded answer, or one not for agents.
+fn orient_refused(
+    path: &str,
+    raw: &wire::MethodOptions,
+    input: Option<&DescriptorProto>,
+    (effect, result, callers): (Option<Effect>, Option<ResultShape>, Option<crate::options::Callers>),
+) -> Vec<DescriptorRefusal> {
+    let p = || path.to_owned();
+    let mut refused = Vec::new();
+    if !raw.orient {
+        return refused;
+    }
+    if effect.is_some_and(|e| e != Effect::Read) {
+        refused.push(DescriptorRefusal::OrientNotARead(p()));
+    }
+    if input.is_some_and(|i| !i.field.is_empty()) {
+        refused.push(DescriptorRefusal::OrientTakesInput(p()));
+    }
+    if result.is_some() && result != Some(ResultShape::Bound(1)) {
+        refused.push(DescriptorRefusal::OrientUnbounded(p()));
+    }
+    if callers.is_some_and(|c| c != crate::options::Callers::Agent) {
+        refused.push(DescriptorRefusal::OrientNotForAgents(p()));
+    }
+    refused
+}
+
 /// A method's `resource_from` template, as its options name it.
 fn template_of(raw: &wire::MethodOptions) -> Option<&str> {
     raw.resource_from.as_ref().map(|r| r.template.as_str())
@@ -925,20 +962,10 @@ fn check_method(
         }
     }
     refused.extend(bounds_refused(path, &raw));
-    if raw.orient {
-        if effect.is_some_and(|e| e != Effect::Read) {
-            refused.push(DescriptorRefusal::OrientNotARead(p()));
-        }
-        if input.is_some_and(|i| !i.field.is_empty()) {
-            refused.push(DescriptorRefusal::OrientTakesInput(p()));
-        }
-        if result.is_some() && result != Some(ResultShape::Bound(1)) {
-            refused.push(DescriptorRefusal::OrientUnbounded(p()));
-        }
-        if callers.is_some_and(|c| c != crate::options::Callers::Agent) {
-            refused.push(DescriptorRefusal::OrientNotForAgents(p()));
-        }
+    for flag in raw.stated_by.iter().filter(|flag| !crate::options::STATED_BY_FLAGS.contains(&flag.as_str())) {
+        refused.push(DescriptorRefusal::StatedByUnknown(p(), flag.clone()));
     }
+    refused.extend(orient_refused(path, &raw, input, (effect, result, callers)));
     let repeat = repeat_of(path, &raw, input, &mut refused);
     let resource_from = crate::resource_from::checked(path, template_of(&raw), input, &mut refused);
     let mut route_key = None;
@@ -985,6 +1012,7 @@ fn check_method(
                 causes: raw.causes,
                 repeat,
                 resource_from: resource_from.as_ref().map(|t| t.text().to_owned()),
+                stated_by: raw.stated_by,
             },
             route_key,
             resource_from,

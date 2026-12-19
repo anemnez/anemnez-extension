@@ -6,10 +6,19 @@ use super::{DescriptorRefusal, Method, Served};
 
 /// D's must [listed-only-where-it-runs] (m/94616): a shared contract's method is offered, so listed and described on
 /// every face, only where the product's own service states what serves it, never a tool that answers Unimplemented.
-/// `Resources` is served where the product states `resources_served`, and its long method (`Gc`), which a face starts
-/// through `Jobs.Start`, only where it states `jobs_served` too. A product's own method, and a shared contract that
-/// needs nothing stated (forge), is offered wherever it is declared.
+///
+/// - **A method's own `stated_by`** (option 20; D m/104471, m/104533): offered only where the product's own service
+///   states every flag it names, whichever service declares it. How the SDK's Manage says which of its methods need a
+///   part the product fills (`ResourcesGc`, the jobs, `ConfigSet`, the logs), with no package named here.
+/// - **`Resources`, by name, until it is gone**: served where the product states `resources_served`, and its long
+///   method (`Gc`), which a face starts through `Jobs.Start`, only where it states `jobs_served` too.
+///
+/// A product's own method, and a shared contract's that needs nothing stated (forge), is offered wherever declared.
 pub(super) fn stated_for(method: &Method, served: &[Served]) -> bool {
+    let own = served.iter().find(|s| !s.options.shared).map(|s| &s.options);
+    if !method.options.stated_by.iter().all(|flag| own.is_some_and(|own| own.states(flag))) {
+        return false;
+    }
     let service = method.path.trim_start_matches('/').split('/').next().unwrap_or_default();
     if !served.iter().any(|s| s.options.shared && s.service == service) {
         return true;

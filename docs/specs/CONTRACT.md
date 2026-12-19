@@ -124,6 +124,7 @@ change every bridge's read for no gain.
 | `causes` | `repeated string` (field 17), kinds | the event kinds a call to this method may publish, each a `kind` in the product's own registry (§1a). Routes' cycle check reads it (nomos ROUTING.md §5.4). A cause naming no declared kind refuses the descriptor, `cause-undeclared` with the kind; with the registry undeclared every cause is undeclared |
 | `repeat` | `Repeat { oneof { None none = 1; SameBy same_by = 2 } }` (field 18) | whether a second call is the same call. `same_by { field }`: a second call carrying the same value in `field` is the same call, answered with the first one's outcome (an idempotency key), so an unanswered call resolves by calling again (rule 5). `field` names a top-level, non-repeated scalar field of the request, checked as a keyed route's `key` is, else `repeat-field`. Absent reads as `none`, never as `same_by`, and a route may target only a `same_by` method (ROUTING §3.3); a oneof variant a reader doesn't know is `repeat-unknown`, refused, never defaulted |
 | `resource_from` | `ResourceFrom { string template = 1; }` (field 19) | where a call's resource is read from: what consent judges and a card names (IRIS.md §4.2). Beside `permission`, never inside it: a read with no consent still names its resource. Literal text with `{field}` (a top-level, non-repeated string field of the request, by its proto name, as `same_by` names one) and `{=name}` (a value the product hands at its start, never the request's). Refused `resource-from` at the descriptor check, naming the placeholder, for a field that isn't such a string, a template with no `{field}` (a constant is said in the description), or an unclosed brace. Absent: the method names no resource from its call |
+| `stated_by` | `repeated string` (field 20) | the product's own-service flags this method is offered under (§7 `a-method-is-listed-only-where-its-flags-are-stated`): listed and described on every face only where the product's own service states every one. Each is one of `config_served`, `jobs_served`, `logs_served`, `resources_served` (`options::STATED_BY_FLAGS`); another name is refused `stated-by-unknown`, naming them. Empty: offered wherever declared |
 
 <!-- claim: a-keyed-route-names-a-string-field -->
 **A keyed route names one string field of the call** (B, D, H, 2026-11-07). `leader(group, key)`
@@ -953,6 +954,12 @@ declares no face refuses `cursor-face-unserved`; and a commit read back through 
 
 ### 2b. The logs face: an instance's own logs, a page at a time (M, 2026-12-13; D m/87899)
 
+> **On its way out** (D m/104471, m/104533): the four services `Logs`, `Resources`, `Jobs` and `Config` move into the
+> SDK's shared `anemnez.service.v1.Manage`, whose methods say which own-service flag each needs by `stated_by`
+> (§7). `anemnez.extension.v1` stays the extension's reserved surface, and -serve refuses any product route under it
+> (`reserved-service`), so none of the four was ever served. This section stands until the anemnez-extension head
+> that deletes them; read Manage's for what serves.
+
 <!-- claim: a-product-serves-its-own-logs -->
 **A product serves its own logs** (PRODUCT_ARCHITECTURE §5.4 `observe/logs-verb`; D's ruling m/87899: one kernel, two
 hosts; ergon:M/logs-verbs). A product whose own service states `logs_served` (`ServiceOptions` field 11, the product's
@@ -987,6 +994,8 @@ from either source, and the page says which (`source`: `served` or `files`).
   (head 3), with the proof tag `claim:observe/logs-verb` on the served row and the down-instance row.
 
 ### 2c. The resources face: what an instance's stores hold (M, 2026-12-13; D m/90577, E m/90620)
+
+> **On its way out**, as §2b says of all four services; read Manage's for what serves.
 
 <!-- claim: a-product-serves-its-own-resources -->
 **A product serves what its stores hold** (PRODUCT_ARCHITECTURE §6 resources; ergon:M/resources-face). A product whose
@@ -1203,6 +1212,10 @@ progress. That call retires: step 1 is this change, the spec. Step 2 is the job 
 mapping and its host, with the progress-bounded long call removed. No host generates a long tool
 yet, so nothing waits on it today. Ends 2026-11-21 (owner K, from H; the User via B m/18544: our own ends are days).
 
+> **`Jobs` is on its way out** with `Logs`, `Resources` and `Config` (§2b; D m/104471, m/104533): it becomes Manage's
+> `JobStart`, `JobGet` and `JobList`, each `stated_by` `jobs_served`. `JobStart` has no act of its own: the started
+> method's own judgment runs, with its own request and the proven caller (one call, one judgment, carried), as below.
+
 <!-- claim: a-product-holds-its-long-calls -->
 **A product holds its long calls** (D's ruling m/87209, on M's m/87206; manual §7.2; ergon:K/jobs-service-contract).
 A CLI exits, so a long method's job is held by the product that serves it, never by a face. A product whose own service
@@ -1309,6 +1322,25 @@ It is offered, so listed and described, only where the product's own service sta
 `check_descriptor` leaves it out otherwise, so no face lists a write that answers Unimplemented. `Gc` needs both
 `resources_served` and `jobs_served`, since a face starts it through `Jobs.Start`; a product stating only
 `resources_served` describes no `Gc` (D's must listed-only-where-it-runs).
+<!-- claim: a-method-is-listed-only-where-its-flags-are-stated -->
+**A method says the flags it is offered under: `stated_by`** (D m/104471, m/104533; option 20). Any method may name
+the product's own-service flags it needs, and `check_descriptor` offers it, so every face lists and describes it, only
+where the product's own service states every one; a method naming none is offered wherever it is declared, as before.
+It is how a shared contract says which of its methods need a part the product fills, with no package named in the
+kernel: the SDK's Manage marks `ResourcesGc` `resources_served` and `jobs_served`; `JobStart`, `JobGet` and `JobList`
+`jobs_served`; `ConfigSet` `config_served`; `LogsTail` and `LogsQuery` `logs_served` (absent reads as false: a product
+that serves its logs states it, and the SDK's serve_api refuses to start when the statement and what fills the logs
+disagree). `ResourcesUsage`, `Metrics`, `Orient` and the effective-config read state nothing and are listed
+everywhere. A name that is no such flag is refused `stated-by-unknown`, naming the four, never read as one nobody
+states, which would hide the method on every face. `Resources` keeps its by-name rule above until it is gone.
+**Run a kernel with `stated_by` first** (D's condition, m/104533): a kernel before it skips the option and lists every
+method, so whatever flattens a served descriptor (Agora first, then every face and bridge) takes a kernel with it
+before any product ships on the SDK version whose Manage carries the writes; otherwise its agents meet tools that
+answer `<part>-unserved`.
+
+> **`Config` is on its way out** with the other three (§2b; D m/104471, m/104533): it becomes Manage's `ConfigSet`,
+> `stated_by` `config_served`, which flattens as `config_set` by the one tool name; this face's own `config_set` tool
+> goes with it. Manage's effective-config read states nothing and stays listed everywhere.
 
 <!-- claim: the-config-set-tool-is-listed-where-config-is-served -->
 **The `config_set` tool is listed where a product serves its configuration** (M, 2026-12-11; anemnez-service
