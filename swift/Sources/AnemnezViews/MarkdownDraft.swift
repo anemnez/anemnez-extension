@@ -42,8 +42,8 @@ public struct MarkdownDraft: Hashable, Sendable {
     /// The save on its way.
     var sending: Save? { sent }
     private var sent: Save?
-    /// The last save no answer came for: it may land yet, and read back it is these words, never someone else's.
-    private var unheard: Exact?
+    /// The saves no answer came for: one may land yet, and read back it is these words, never someone else's.
+    private var unheard: [Exact] = []
     /// Why the last save isn't known to have landed, until one is.
     private(set) var unsaved: Answer?
     /// How many saves were sent, and how often the product said something new.
@@ -79,7 +79,7 @@ public struct MarkdownDraft: Hashable, Sendable {
         switch answer {
         case .saved:
             taken += 1
-            if chosen { (unsaved, unheard) = (nil, nil) } else { landed(save.words) }
+            if chosen { (unsaved, unheard) = (nil, []) } else { landed(save.words) }
         case let .changed(now):
             taken += 1
             // With another text read since, which of the two is newer isn't known: the next read says, and a save is judged
@@ -89,9 +89,10 @@ public struct MarkdownDraft: Hashable, Sendable {
             } else if other == nil, isChanged {
                 // There is no one's text to choose against: these words can go again, and weren't saved.
                 unsaved = answer
+                if !chosen { held = Exact(now) }
             }
         case .refused: unsaved = answer
-        case .unanswered: (unsaved, unheard) = (answer, save.words)
+        case .unanswered: (unsaved, unheard) = (answer, unheard + [save.words])
         }
     }
 
@@ -105,7 +106,10 @@ public struct MarkdownDraft: Hashable, Sendable {
         guard mark.taken == taken else { return false }
         let now = Exact(now)
         // What it was before a save still on its way, or before someone else's: nothing new.
-        guard now != held else { return true }
+        guard now != held else {
+            held = now
+            return true
+        }
         taken += 1
         came(now)
         return true
@@ -137,14 +141,14 @@ public struct MarkdownDraft: Hashable, Sendable {
     private mutating func landed(_ now: Exact) {
         let clean = words == now
         held = now
-        (unsaved, unheard) = (nil, nil)
+        (unsaved, unheard) = (nil, [])
         // Come after these words were saved, so it replaced them.
         if let other, other != now, clean { (words, held) = (other, other) }
         if clean || other == now { other = nil }
     }
 
     private mutating func came(_ now: Exact) {
-        if now == sent?.words || now == unheard || now == words {
+        if now == sent?.words || unheard.contains(now) || now == words {
             // Our own words there: the save landed, whatever its answer says.
             if now == sent?.words { sent = nil }
             other = nil
@@ -158,17 +162,16 @@ public struct MarkdownDraft: Hashable, Sendable {
     }
 }
 
-/// A text the same only byte for byte, but for blank space at its ends. To Swift an accent written as one character or as
-/// two is one text, and to what stores it they differ. What stores it may drop blank ends, which is no one's change.
+/// A text the same only byte for byte, but for blank space at its end. To Swift an accent written as one character or as
+/// two is one text, and to what stores it they differ. What stores it may drop a blank end, which is no one's change; a
+/// blank start can be a code block's.
 fileprivate struct Exact: Hashable, Sendable {
     let text: String
     init(_ text: String) { self.text = text }
     private var said: Substring.UnicodeScalarView {
         let all = text.unicodeScalars
-        guard let first = all.firstIndex(where: { !$0.properties.isWhitespace }),
-            let last = all.lastIndex(where: { !$0.properties.isWhitespace })
-        else { return all[all.endIndex...] }
-        return all[first...last]
+        guard let last = all.lastIndex(where: { !$0.properties.isWhitespace }) else { return all[all.endIndex...] }
+        return all[...last]
     }
     static func == (a: Exact, b: Exact) -> Bool { a.said.elementsEqual(b.said) }
     func hash(into hasher: inout Hasher) { for scalar in said { hasher.combine(scalar) } }

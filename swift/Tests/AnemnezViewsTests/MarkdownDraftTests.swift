@@ -138,6 +138,39 @@ struct MarkdownDraftTests {
         #expect(still.text == "mine\n" && !still.isChanged && still.says == nil)
     }
 
+    /// M's [over-is-the-products-own-text]: the next save is over the product's own bytes, learned from a read or from a
+    /// refusal, or a product that judges by them would refuse it for good.
+    @Test func aSaveIsOverTheProductsOwnText() {
+        for byRead in [true, false] {
+            var draft = typed("mine\n")
+            _ = draft.save()
+            draft.answered(.saved)
+            if byRead { draft.read("mine") }
+            draft.write("mine\nand more", over: draft.text)
+            let first = draft.save()
+            if !byRead { draft.answered(.changed("mine")) }
+            let over = byRead ? first?.over : draft.save()?.over
+            #expect(over?.utf8.elementsEqual("mine".utf8) == true, "by a read: \(byRead)")
+        }
+    }
+
+    /// M's [an-indent-is-a-change]: four spaces before the first line make it code.
+    @Test func blankSpaceAtTheStartIsAChange() {
+        #expect(typed("    old").canSave && !typed("old  \n").isChanged)
+    }
+
+    /// M's [two-unheard]: either of two saves never answered may be what is read back.
+    @Test func everySaveNotAnsweredIsTheirsToReadBack() {
+        var draft = typed("a")
+        for text in ["ab", "abc"] {
+            _ = draft.save()
+            draft.answered(.unanswered)
+            draft.write(text, over: draft.text)
+        }
+        draft.read("a")
+        #expect(draft.theirs == nil && draft.saved == "a" && draft.canSave)
+    }
+
     /// Someone else's text read while a save is on its way came after it when it landed, and refused it when it didn't.
     @Test func theirsReadDuringASave() {
         var landed = typed()
