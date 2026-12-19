@@ -1099,6 +1099,28 @@ dropped) is `extension-proto-orphaned` under `--check`, and named, never deleted
 the plugin links that file, never a copy. Proven the consumer's way on 2026-12-11: a scratch face importing
 `options.proto` failed `File not found`, built after `anemnez-protos`, and `--check` refused an edited copy.
 
+## 4b. What every face shows a person the same way: `AnemnezViews` (D m/104836, M m/104835; the User, 2026-12-19)
+
+<!-- claim: a-face-shows-markdown-by-one-view -->
+**A face shows Markdown by one view** (ergon:K/shared-markdown): `MarkdownView(text)`, in the Swift product
+`AnemnezViews`. What a lane, a peer or a product wrote is data, so the text is made safe before any view sees it:
+
+- **Nothing is loaded.** An image becomes its words and the host it names, `[image from a.example, not loaded]`, and no
+  address is left in what the engine is given, so there is no loader to switch off.
+- **A link opens only on the person's yes.** The question names the host, or whom a mail link writes to, in
+  ASCII as the link spells it, so a look-alike reads as its encoded name and is called out. Only `http`, `https` and
+  `mailto` open; any other, and one that names nobody, is refused, saying so.
+- **No words are lost.** Raw HTML is the characters it is, and a text the parser refuses is shown as written.
+- **A code block's language is dropped**, since it would run the engine's own JavaScript highlighter on the text.
+  Highlighting comes as a hook a face hands in, with the first face that needs it (Substrate's).
+
+The engine is Textual, pinned exactly, and no type of it is in this API. It was taken over MarkdownUI, which Substrate
+uses, because MarkdownUI's author has put that in maintenance and names Textual as where its development goes on.
+Substrate's `SafeMarkdown.swift` and `SubstrateMarkdownTheme.swift` are the copies this replaces: it takes this view and
+deletes them. SwiftPM fetches every dependency this package
+names, whichever product a face takes, as it does the codec's: a face on `AnemnezEvents` alone fetches Textual, and
+neither builds nor links it (seen 2026-12-19, a scratch face on this package by git).
+
 ## 5. A name a person reads: `label::plain_label` (D, H, 2026-11-09)
 
 <!-- claim: a-name-is-judged-by-one-check-from-unicodes-own-data -->
